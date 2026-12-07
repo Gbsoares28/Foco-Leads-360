@@ -167,6 +167,7 @@ export function MinisiteEditorPreview({
   const [showAddBlock, setShowAddBlock] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [draftSavedNotice, setDraftSavedNotice] = useState(false);
   const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedChannelKey, setCopiedChannelKey] = useState<string | null>(null);
@@ -333,6 +334,7 @@ export function MinisiteEditorPreview({
       setMinisite(res.minisite);
       setSlug(res.minisite.slug || minisite.slug || '');
       setSaveStatus('saved');
+      setDraftSavedNotice(true);
       return true;
     } catch (err) {
       setSaveStatus('error');
@@ -356,19 +358,27 @@ export function MinisiteEditorPreview({
   const markDirty = useCallback(() => {
     if (!hydratedRef.current) return;
     setSaveStatus('dirty');
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-    if (!isDemoSession && profile) {
-      autosaveTimerRef.current = setTimeout(() => {
-        persistSave();
-      }, 1600);
-    }
-  }, [isDemoSession, persistSave, profile]);
+    setDraftSavedNotice(false);
+  }, []);
 
   useEffect(() => {
     return () => {
       if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     };
   }, []);
+
+  // Debounce after React has committed the latest edits. Scheduling from each input event
+  // could send the previous closure and persist the state *before* the last icon/text change.
+  useEffect(() => {
+    if (saveStatus !== 'dirty' || isDemoSession || !profile || !minisite) return;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = setTimeout(() => {
+      void persistSave();
+    }, 1200);
+    return () => {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    };
+  }, [isDemoSession, minisite, persistSave, profile, saveStatus]);
 
   useEffect(() => {
     const activeSlug = slug || minisite?.slug || '';
@@ -1039,6 +1049,17 @@ export function MinisiteEditorPreview({
           )}
         </div>
       </div>
+
+      {draftSavedNotice && minisite.status === 'publicado' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900" role="status" aria-live="polite">
+          <span><strong>Rascunho salvo.</strong> A prévia já mostra as alterações; o link público continuará com a versão anterior até você clicar em <strong>Republicar</strong>.</span>
+          {profile?.role === 'administrador' && !isDemoSession && (
+            <button type="button" onClick={handlePublishSnapshot} disabled={publishingAction} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50">
+              {publishingAction ? 'Publicando…' : 'Republicar agora'}
+            </button>
+          )}
+        </div>
+      )}
 
       {saveError && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between">
