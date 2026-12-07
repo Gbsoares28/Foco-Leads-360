@@ -15,6 +15,7 @@ import { CrmPipelineView } from './views/CrmPipelineView';
 import { QrCodesView } from './views/QrCodesView';
 import { ScriptsView } from './views/ScriptsView';
 import { ConfiguracoesView } from './views/ConfiguracoesView';
+import { InstallAppView } from './views/InstallAppView';
 import { extractPublicMinisiteSlugFromPath } from './lib/slug-utils';
 
 const ROADMAP_MODULES: Record<
@@ -265,6 +266,9 @@ function AppRouter() {
     }
     if (currentPath === '/configuracoes') {
       return <ConfiguracoesView />;
+    }
+    if (currentPath === '/instalar') {
+      return <InstallAppView />;
     }
     if (currentPath === '/empresas') {
       return <BusinessesView onNavigate={navigate} />;

@@ -6,6 +6,7 @@ import {
   Building2,
   Calendar,
   CreditCard,
+  Download,
   FileCheck2,
   FileText,
   FolderKanban,
@@ -74,6 +75,7 @@ export const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
       { path: '/relatorios', label: 'Relatórios', icon: BarChart3, phase: 5 },
       { path: '/equipe', label: 'Equipe', icon: Users },
       { path: '/configuracoes', label: 'Config', icon: Settings },
+      { path: '/instalar', label: 'Instalar aplicativo', icon: Download },
       { path: '/integracoes', label: 'Integrações', icon: Plug, phase: 2 },
       { path: '/logs', label: 'Logs', icon: Briefcase },
     ],
@@ -114,16 +116,19 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
 
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full bg-[#10253D] text-white">
-      <div className="px-5 py-5 border-b border-white/10 flex items-center justify-between">
+      <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
         <button
           type="button"
           onClick={() => handleNav('/')}
           className="text-left cursor-pointer focus:outline-none"
         >
-          <div className="text-base font-bold tracking-tight text-white whitespace-nowrap">
-            Foco Leads 360
+          <div className="flex items-center gap-2.5">
+            <img src="/brand/foco-leads-360-logo.png" alt="Foco Leads 360" className="h-9 w-9 rounded-xl object-contain bg-white p-1 shadow-sm" />
+            <div>
+              <div className="text-base font-bold tracking-tight text-white whitespace-nowrap">Foco Leads 360</div>
+              <div className="text-xs text-slate-400 whitespace-nowrap">Feed em Foco 360</div>
+            </div>
           </div>
-          <div className="text-xs text-slate-400 whitespace-nowrap">Feed em Foco 360</div>
         </button>
         <button
           type="button"

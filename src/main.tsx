@@ -2,6 +2,12 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import { extractPublicMinisiteSlugFromPath } from './lib/slug-utils';
 
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js');
+  });
+}
+
 (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
   window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
 };

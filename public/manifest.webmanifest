@@ -1,0 +1,10 @@
+{
+  "name": "Foco Leads 360",
+  "short_name": "Foco Leads",
+  "description": "Plataforma de criação de minisites, prospecção e leads.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F1F5F9",
+  "theme_color": "#10253D",
+  "icons": [{ "src": "/brand/foco-leads-360-logo.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}
