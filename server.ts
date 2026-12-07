@@ -9,6 +9,7 @@ import {
   createBusinessRecord,
   createMinisiteRecord,
   deleteMinisiteRecord,
+  deleteBusinessRecord,
   getBusinessById,
   getDashboardData,
   getMediaAssetByFilename,
@@ -26,6 +27,7 @@ import {
   SlugValidationError,
   unpublishMinisite,
   updateBusinessGoogleData,
+  updateBusinessRecord,
   updateMinisiteFull,
   updateMinisiteStatus,
   updateProfileRoleAndStatus,
@@ -471,6 +473,11 @@ const createBusinessSchema = z.object({
   isDemo: z.boolean().optional().default(false),
 });
 
+const deleteBusinessSchema = z.object({
+  confirm: z.literal(true),
+  cascadeConfirmed: z.literal(true),
+});
+
 const googlePlaceDataSchema = z
   .object({
     description: z.string().optional(),
@@ -663,6 +670,58 @@ app.post(
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Erro ao enviar arquivo.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
+
+app.patch(
+  '/api/businesses/:id',
+  requireAuth,
+  requirePermission('business:edit'),
+  async (req: AuthRequest, res) => {
+    try {
+      const businessId = Number(req.params.id);
+      if (!Number.isInteger(businessId) || businessId <= 0) {
+        return res.status(400).json({ error: 'Empresa inválida.' });
+      }
+      const parsed = createBusinessSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos.' });
+      }
+      const business = await updateBusinessRecord({
+        ...parsed.data,
+        businessId,
+        actorId: req.profile!.id,
+      });
+      if (!business) return res.status(404).json({ error: 'Empresa não encontrada.' });
+      res.json({ business });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Erro ao atualizar empresa.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
+
+app.delete(
+  '/api/businesses/:id',
+  requireAuth,
+  requirePermission('business:delete'),
+  async (req: AuthRequest, res) => {
+    try {
+      const businessId = Number(req.params.id);
+      if (!Number.isInteger(businessId) || businessId <= 0) {
+        return res.status(400).json({ error: 'Empresa inválida.' });
+      }
+      const parsed = deleteBusinessSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Confirme a exclusão e seus vínculos antes de continuar.' });
+      }
+      const deleted = await deleteBusinessRecord({ businessId, actorId: req.profile!.id });
+      if (!deleted) return res.status(404).json({ error: 'Empresa não encontrada.' });
+      res.json({ deleted: true, minisiteCount: deleted.minisiteCount });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Erro ao excluir empresa.';
       res.status(500).json({ error: message });
     }
   }

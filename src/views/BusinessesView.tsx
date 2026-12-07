@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Building2, Plus, Search, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Building2, ExternalLink, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 interface Business {
@@ -29,6 +29,10 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editingBusiness, setEditingBusiness] = useState<Business | null>(null);
+  const [deletingBusiness, setDeletingBusiness] = useState<Business | null>(null);
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Manual form fields
   const [name, setName] = useState('');
@@ -45,6 +49,21 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [creatingForId, setCreatingForId] = useState<number | null>(null);
+  const canEdit = Boolean(profile && !isDemoSession && profile.role !== 'operacional');
+  const canDelete = Boolean(profile && !isDemoSession && profile.role === 'administrador');
+
+  const resetForm = () => {
+    setEditingBusiness(null);
+    setName(''); setCategory(''); setCity(''); setNeighborhood(''); setStateUf(''); setAddress('');
+    setPhone(''); setWhatsapp(''); setWebsite(''); setInstagram(''); setGoogleMapsUrl(''); setFormError(null);
+  };
+
+  const openEdit = (biz: Business) => {
+    setEditingBusiness(biz);
+    setName(biz.name); setCategory(biz.category); setCity(biz.city); setNeighborhood(biz.neighborhood); setStateUf(biz.state);
+    setAddress(biz.address); setPhone(biz.phone); setWhatsapp(biz.whatsapp); setWebsite(biz.website); setInstagram(biz.instagram); setGoogleMapsUrl(biz.googleMapsUrl || '');
+    setFormError(null); setShowForm(true);
+  };
 
   const loadBusinesses = useCallback(async () => {
     setLoading(true);
@@ -71,15 +90,15 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
     e.preventDefault();
     setFormError(null);
 
-    if (isDemoSession || !profile) {
+    if (!canEdit) {
       setFormError('Entre com sua conta Google corporativa para cadastrar empresas.');
       return;
     }
 
     setSaving(true);
     try {
-      await apiFetch('/api/businesses', {
-        method: 'POST',
+      await apiFetch(editingBusiness ? `/api/businesses/${editingBusiness.id}` : '/api/businesses', {
+        method: editingBusiness ? 'PATCH' : 'POST',
         body: JSON.stringify({
           name,
           category,
@@ -92,26 +111,34 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
           website,
           instagram,
           googleMapsUrl,
-          isDemo: effectiveDemo,
+          isDemo: editingBusiness?.isDemo ?? effectiveDemo,
         }),
       });
-      setName('');
-      setCategory('');
-      setCity('');
-      setNeighborhood('');
-      setStateUf('');
-      setAddress('');
-      setPhone('');
-      setWhatsapp('');
-      setWebsite('');
-      setInstagram('');
-      setGoogleMapsUrl('');
+      resetForm();
       setShowForm(false);
       await loadBusinesses();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Falha ao salvar empresa.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deletingBusiness || !deleteConfirmed || !canDelete) return;
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/businesses/${deletingBusiness.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ confirm: true, cascadeConfirmed: true }),
+      });
+      setDeletingBusiness(null);
+      setDeleteConfirmed(false);
+      await loadBusinesses();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao excluir empresa.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -150,10 +177,11 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500">
+      <div className="rounded-3xl border border-slate-200 bg-gradient-to-br from-white to-blue-50/70 p-5 sm:p-7 shadow-[0_18px_45px_-34px_rgba(15,23,42,0.38)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[#10253D] tracking-tight">Empresas</h1>
+          <div className="mb-2 inline-flex rounded-full bg-blue-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#1677F2]">Base comercial</div>
+          <h1 className="text-2xl font-extrabold text-[#10253D] tracking-tight">Empresas e oportunidades</h1>
           <p className="mt-1 text-sm text-slate-600">
             Cadastro manual e gerenciamento de empresas vinculadas aos minisites e projetos.
           </p>
@@ -161,8 +189,9 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
 
         <button
           type="button"
-          onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={() => { if (showForm) { setShowForm(false); resetForm(); } else { resetForm(); setShowForm(true); } }}
+          disabled={!canEdit}
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-[#1677F2] hover:bg-[#1262CA] active:scale-[.98] text-white text-sm font-bold transition-all shadow-lg shadow-blue-500/20 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
         >
           {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
           <span>{showForm ? 'Cancelar cadastro' : 'Cadastrar empresa manualmente'}</span>
@@ -172,11 +201,11 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
       {showForm && (
         <form
           onSubmit={handleSaveBusiness}
-          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          className="bg-white border border-slate-200 rounded-3xl p-6 space-y-4 shadow-[0_18px_45px_-34px_rgba(15,23,42,0.32)]"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-[#10253D]">
-              Novo cadastro manual de empresa
+              {editingBusiness ? `Editar: ${editingBusiness.name}` : 'Novo cadastro manual de empresa'}
             </h2>
           </div>
 
@@ -324,7 +353,7 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setShowForm(false)}
+              onClick={() => { setShowForm(false); resetForm(); }}
               className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 cursor-pointer"
             >
               Cancelar
@@ -334,7 +363,7 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
               disabled={saving}
               className="px-5 py-2 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
             >
-              {saving ? 'Salvando...' : 'Salvar empresa'}
+              {saving ? 'Salvando...' : editingBusiness ? 'Salvar alterações' : 'Salvar empresa'}
             </button>
           </div>
         </form>
@@ -359,7 +388,7 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
       )}
 
       {/* Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-[0_18px_45px_-34px_rgba(15,23,42,0.32)]">
         {loading ? (
           <div className="p-6 space-y-3">
             {Array.from({ length: 3 }).map((_, i) => (
@@ -385,11 +414,11 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {items.map((biz) => (
-                  <tr key={biz.id} className="hover:bg-slate-50 transition-colors">
+                  <tr key={biz.id} className="group hover:bg-blue-50/35 transition-colors">
                     <td className="py-3 px-4">
                       <div className="font-semibold text-[#10253D]">{biz.name}</div>
                       {biz.instagram && (
-                        <div className="text-xs text-slate-500">{biz.instagram}</div>
+                        <div className="flex items-center gap-2 text-xs text-slate-500">{biz.instagram}{biz.googleMapsUrl && <a href={biz.googleMapsUrl} target="_blank" rel="noreferrer" className="text-[#1677F2]" title="Abrir Google Maps"><ExternalLink className="w-3.5 h-3.5" /></a>}</div>
                       )}
                     </td>
                     <td className="py-3 px-4 text-slate-600">{biz.category}</td>
@@ -409,6 +438,8 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>{creatingForId === biz.id ? 'Gerando...' : 'Criar minisite'}</span>
                       </button>
+                      <button type="button" onClick={() => openEdit(biz)} disabled={!canEdit} title="Editar empresa" className="ml-2 inline-flex rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:border-[#1677F2] hover:bg-blue-50 hover:text-[#1677F2] active:scale-95 disabled:opacity-40"><Pencil className="w-3.5 h-3.5" /></button>
+                      <button type="button" onClick={() => { setDeletingBusiness(biz); setDeleteConfirmed(false); }} disabled={!canDelete} title="Excluir empresa" className="ml-1 inline-flex rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 active:scale-95 disabled:opacity-40"><Trash2 className="w-3.5 h-3.5" /></button>
                     </td>
                   </tr>
                 ))}
@@ -417,6 +448,17 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
           </div>
         )}
       </div>
+      {deletingBusiness && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-5 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-50 text-red-600"><AlertTriangle className="h-5 w-5" /></div>
+            <h2 className="mt-4 text-xl font-extrabold text-[#10253D]">Excluir “{deletingBusiness.name}”?</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">A exclusão é permanente e pode remover minisites e oportunidades vinculados.</p>
+            <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700"><input type="checkbox" checked={deleteConfirmed} onChange={(e) => setDeleteConfirmed(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#1677F2]" /><span>Entendo que esta ação não pode ser desfeita.</span></label>
+            <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => setDeletingBusiness(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600">Cancelar</button><button type="button" disabled={!deleteConfirmed || deleting} onClick={handleDelete} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-40">{deleting ? 'Excluindo...' : 'Excluir empresa'}</button></div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

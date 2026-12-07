@@ -616,6 +616,73 @@ export async function updateBusinessGoogleData(params: {
   return updated ?? null;
 }
 
+export async function updateBusinessRecord(params: {
+  businessId: number;
+  name: string;
+  category: string;
+  city?: string;
+  neighborhood?: string;
+  state?: string;
+  address?: string;
+  phone?: string;
+  whatsapp?: string;
+  website?: string;
+  instagram?: string;
+  googleMapsUrl?: string;
+  actorId: number;
+}) {
+  const [updated] = await db
+    .update(businesses)
+    .set({
+      name: params.name,
+      category: params.category,
+      city: params.city ?? '',
+      neighborhood: params.neighborhood ?? '',
+      state: params.state ?? '',
+      address: params.address ?? '',
+      phone: params.phone ?? '',
+      whatsapp: params.whatsapp ?? '',
+      website: params.website ?? '',
+      instagram: params.instagram ?? '',
+      googleMapsUrl: params.googleMapsUrl || null,
+      updatedAt: new Date(),
+    })
+    .where(eq(businesses.id, params.businessId))
+    .returning();
+
+  if (updated) {
+    await db.insert(auditLogs).values({
+      actorId: params.actorId,
+      action: 'business.updated',
+      entityType: 'business',
+      entityId: String(params.businessId),
+      metadata: { name: updated.name },
+    });
+  }
+  return updated ?? null;
+}
+
+export async function deleteBusinessRecord(params: { businessId: number; actorId: number }) {
+  const existing = await getBusinessById(params.businessId);
+  if (!existing) return null;
+
+  const linked = await db
+    .select({ total: count() })
+    .from(minisites)
+    .where(eq(minisites.businessId, params.businessId));
+  const minisiteCount = Number(linked[0]?.total || 0);
+
+  await db.delete(businesses).where(eq(businesses.id, params.businessId));
+  await db.insert(auditLogs).values({
+    actorId: params.actorId,
+    action: 'business.deleted',
+    entityType: 'business',
+    entityId: String(params.businessId),
+    metadata: { name: existing.name, minisiteCount },
+  });
+  return { business: existing, minisiteCount };
+}
+
 export async function createMinisiteRecord(params: {
   businessId: number;
   title: string;

@@ -305,7 +305,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
           </div>
         )}
 
-        <main className="flex-1 p-4 lg:p-8 pb-20 lg:pb-8 max-w-[1400px] w-full mx-auto">
+        <main key={currentPath} className="app-page-enter flex-1 p-4 lg:p-8 pb-20 lg:pb-8 max-w-[1400px] w-full mx-auto">
           {children}
         </main>
 

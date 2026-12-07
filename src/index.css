@@ -24,3 +24,26 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes app-page-enter {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.app-page-enter {
+  animation: app-page-enter 220ms ease-out both;
+}
+
+button, a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible, a:focus-visible, input:focus-visible {
+  outline: 3px solid rgb(22 119 242 / 30%);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button:not(:disabled) { transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease; }
+  button:not(:disabled):active { transform: translateY(1px) scale(.985); }
+}

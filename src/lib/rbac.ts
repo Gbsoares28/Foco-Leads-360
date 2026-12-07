@@ -23,6 +23,8 @@ export type Permission =
   | 'minisite:toggle_active'
   | 'business:read'
   | 'business:create'
+  | 'business:edit'
+  | 'business:delete'
   | 'team:manage'
   | 'logs:read';
 
@@ -36,6 +38,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'minisite:toggle_active',
     'business:read',
     'business:create',
+    'business:edit',
+    'business:delete',
     'team:manage',
     'logs:read',
   ],
@@ -47,6 +51,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'minisite:toggle_active',
     'business:read',
     'business:create',
+    'business:edit',
     'logs:read',
   ],
   consultor_comercial: [
@@ -56,6 +61,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'minisite:edit',
     'business:read',
     'business:create',
+    'business:edit',
   ],
   operacional: [
     'dashboard:read',
