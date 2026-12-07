@@ -44,6 +44,32 @@ function isPgUniqueViolation(error: unknown): boolean {
   return e.code === '23505' || e.cause?.code === '23505';
 }
 
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+    .join(',')}}`;
+}
+
+function publicBusinessShape(business: Record<string, unknown> | null | undefined) {
+  const source = business || {};
+  return {
+    name: source.name || '', category: source.category || '', address: source.address || '',
+    phone: source.phone || '', whatsapp: source.whatsapp || '', website: source.website || '',
+    instagram: source.instagram || '', city: source.city || '', state: source.state || '',
+  };
+}
+
+function publicBlocksShape(blocks: Array<Record<string, unknown>>) {
+  return blocks.map((block) => ({
+    blockType: block.blockType || '', position: Number(block.position || 0),
+    visible: Boolean(block.visible), content: block.content || {},
+  }));
+}
+
 export async function generateUniqueSlug(
   title: string,
   isDemo: boolean,
@@ -472,11 +498,31 @@ export async function getMinisiteDetail(params: {
       .where(eq(minisiteBlocks.minisiteId, record.minisite.id))
       .orderBy(minisiteBlocks.position);
 
+    // Compare the actual public payload rather than timestamps. Timestamps can have equal
+    // precision in a quick save/publish cycle, which used to hide a draft that differed
+    // from the published snapshot.
+    const publishedSnapshot = record.minisite.publishedSnapshot as Record<string, unknown> | null;
+    const currentPublicState = {
+      title: record.minisite.title,
+      slug: record.minisite.slug,
+      templateId: record.minisite.templateId,
+      theme: record.minisite.theme || {},
+      seo: record.minisite.seo || {},
+      business: publicBusinessShape(record.business as unknown as Record<string, unknown>),
+      blocks: publicBlocksShape(blocks as unknown as Array<Record<string, unknown>>),
+    };
+    const publishedPublicState = publishedSnapshot
+      ? {
+          title: publishedSnapshot.title || '', slug: publishedSnapshot.slug || '',
+          templateId: publishedSnapshot.templateId || '', theme: publishedSnapshot.theme || {},
+          seo: publishedSnapshot.seo || {},
+          business: publicBusinessShape(publishedSnapshot.business as Record<string, unknown> | undefined),
+          blocks: publicBlocksShape(Array.isArray(publishedSnapshot.blocks) ? publishedSnapshot.blocks as Array<Record<string, unknown>> : []),
+        }
+      : null;
     const hasUnpublishedChanges = Boolean(
       record.minisite.status === 'publicado' &&
-        record.minisite.publishedAt &&
-        new Date(record.minisite.updatedAt).getTime() >
-          new Date(record.minisite.publishedAt).getTime() + 1000
+      (!publishedPublicState || stableJson(currentPublicState) !== stableJson(publishedPublicState))
     );
 
     const slugAliasesRows = await db

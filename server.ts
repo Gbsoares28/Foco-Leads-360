@@ -1757,20 +1757,10 @@ app.get('/api/public/site/:slug', async (req, res) => {
       });
     }
 
-    const updatedMs = new Date(lookup.updatedAt).getTime();
-    const publishedMs = lookup.publishedAt ? new Date(lookup.publishedAt).getTime() : 0;
-    const etag = `W/"ms-${lookup.minisiteId}-${lookup.canonicalSlug}-${updatedMs}-${publishedMs}"`;
-
-    res.setHeader('ETag', etag);
-    res.setHeader(
-      'Cache-Control',
-      'public, max-age=30, s-maxage=120, stale-while-revalidate=300'
-    );
+    // A minisite must reflect a completed republish immediately. Do not allow a CDN or
+    // browser to serve a previous published snapshot while the editor says it is current.
+    res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
     res.setHeader('Vary', 'Accept-Encoding');
-
-    if (req.headers['if-none-match'] === etag) {
-      return res.status(304).end();
-    }
 
     res.json({
       minisite: lookup.minisite,

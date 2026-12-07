@@ -40,7 +40,7 @@ export function MinisitePublicPreview({
           ? `/api/public/site/${encodeURIComponent(normalized)}`
           : `/api/public/minisite/${encodeURIComponent(normalized)}`;
 
-      const res = await fetch(endpoint);
+      const res = await fetch(endpoint, { cache: 'no-store' });
       const json = await res.json();
       if (!res.ok) {
         throw new Error(json.error || 'Minisite não encontrado ou não publicado.');
