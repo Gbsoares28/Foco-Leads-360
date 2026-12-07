@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -29,8 +29,6 @@ import {
   type MinisiteTheme,
 } from '../lib/minisite-types';
 import { groupWeekdayHours } from '../lib/minisite-builder';
-import { preloadImageBatch } from '../lib/image-cache';
-import { PlaceMap } from './PlaceMap';
 import { ResilientImage } from './ResilientImage';
 import {
   FacebookLogo,
@@ -40,6 +38,8 @@ import {
   YouTubeLogo,
   type SocialNetworkKey,
 } from './SocialIcons';
+
+const LazyPlaceMap = lazy(() => import('./PlaceMap').then((module) => ({ default: module.PlaceMap })));
 
 export interface RenderableMinisite {
   id?: number;
@@ -111,9 +111,11 @@ function isDarkHex(hex?: string): boolean {
 export function MinisiteRenderer({
   minisite,
   compact = false,
+  publicPage = false,
 }: {
   minisite: RenderableMinisite;
   compact?: boolean;
+  publicPage?: boolean;
 }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [formState, setFormState] = useState({ name: '', message: '' });
@@ -210,14 +212,6 @@ export function MinisiteRenderer({
   const heroSubtitle = String(
     coverBlock?.content?.subtitle || minisite.business?.category || ''
   );
-
-  useEffect(() => {
-    const galleryBlock = minisite.blocks.find((b) => b.blockType === 'galeria' && b.visible);
-    const galleryUrls = Array.isArray(galleryBlock?.content?.images)
-      ? (galleryBlock.content.images as GalleryPhotoItem[]).map((g) => g.url)
-      : [];
-    void preloadImageBatch([coverImage, logoImage, ...galleryUrls], 3);
-  }, [coverImage, logoImage, minisite.blocks]);
 
   const whatsappBlock = minisite.blocks.find((b) => b.blockType === 'whatsapp' && b.visible);
   const rawWhatsappDigits = String(
@@ -427,6 +421,7 @@ export function MinisiteRenderer({
                             src={image}
                             alt={serviceName}
                             variant="thumb"
+                            loading="lazy"
                             referrerPolicy="no-referrer"
                             className="w-10 h-10 rounded-xl object-cover border"
                             style={{ borderColor: inkBorder }}
@@ -802,6 +797,7 @@ export function MinisiteRenderer({
                                   src={rev.authorPhotoUri}
                                   alt={rev.authorName}
                                   variant="avatar"
+                                  loading="lazy"
                                   referrerPolicy="no-referrer"
                                   className="w-6 h-6 rounded-full object-cover shrink-0 border"
                                   style={{ borderColor: inkBorder }}
@@ -902,6 +898,7 @@ export function MinisiteRenderer({
                           src={img.url}
                           alt={img.caption || `${heroTitle} foto ${gIdx + 1}`}
                           variant="gallery"
+                          loading="lazy"
                           fallbackLabel="Imagem indisponível"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
@@ -966,12 +963,13 @@ export function MinisiteRenderer({
             );
             const loc = c.location as { lat?: number; lng?: number } | null | undefined;
             const showMap =
-              c.showMap !== false && typeof loc?.lat === 'number' && typeof loc?.lng === 'number';
+              !publicPage && c.showMap !== false && typeof loc?.lat === 'number' && typeof loc?.lng === 'number';
 
             return (
               <div key={key} className="rounded-2xl overflow-hidden" style={cardStyle}>
                 {showMap && loc && (
-                  <PlaceMap
+                  <Suspense fallback={<div className={`${compact ? 'h-40' : 'h-48'} bg-slate-100 animate-pulse`} />}>
+                    <LazyPlaceMap
                     lat={loc.lat!}
                     lng={loc.lng!}
                     businessName={heroTitle}
@@ -980,7 +978,8 @@ export function MinisiteRenderer({
                     primaryColor={primaryColor}
                     heightClass={compact ? 'h-40' : 'h-48'}
                     flush
-                  />
+                    />
+                  </Suspense>
                 )}
 
                 <div className="p-4 space-y-2">
