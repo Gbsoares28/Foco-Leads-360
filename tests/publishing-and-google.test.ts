@@ -796,7 +796,11 @@ test('extractCleanBrandTitle, formatOpenBadgeText, groupWeekdayHours, and Place 
     })
   );
   assert.match(rendered, /Aberto agora · até 17h/);
-  assert.match(rendered, /Segunda a sexta/);
+  // The renderer highlights the actual day; keep the assertion stable regardless
+  // of the weekday on which the suite runs.
+  for (const row of groupWeekdayHours(sampleWeekdays, new Date().getDay())) {
+    assert.ok(rendered.includes(row.label), `Expected rendered schedule to include ${row.label}`);
+  }
   assert.match(rendered, /9h às 19h/);
   assert.doesNotMatch(rendered, /Foto:/);
 

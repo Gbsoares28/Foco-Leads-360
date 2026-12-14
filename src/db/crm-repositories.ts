@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   auditLogs,
@@ -25,32 +25,6 @@ export const CRM_STAGES = [
 export type CrmStage = (typeof CRM_STAGES)[number]['id'];
 
 // ---- PROSPECTING ----
-
-export async function getMonthlyProspectingUsage(profileId?: number | null) {
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  startOfMonth.setHours(0, 0, 0, 0);
-
-  const conditions = [gte(prospectingSearches.createdAt, startOfMonth)];
-  if (profileId) {
-    conditions.push(eq(prospectingSearches.createdBy, profileId));
-  }
-
-  const [res] = await db
-    .select({
-      used: sql<number>`coalesce(sum(${prospectingSearches.requestsUsed}), 0)`,
-    })
-    .from(prospectingSearches)
-    .where(and(...conditions));
-
-  const monthlyLimit = 30;
-  const used = Number(res?.used ?? 0);
-  return {
-    used,
-    limit: monthlyLimit,
-    remaining: Math.max(0, monthlyLimit - used),
-  };
-}
 
 export async function saveProspectingSearch(params: {
   country: string;

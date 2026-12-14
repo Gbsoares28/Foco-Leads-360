@@ -425,7 +425,9 @@ export async function searchPlacesProspecting(params: {
   requestsUsed: number;
   topCompetitor: { name: string; reviews: number; rating: number | null } | null;
 }> {
-  const neighborhoods = params.neighborhoods.filter((n) => n.trim().length > 0).slice(0, 3);
+  // Every neighborhood supplied by the operator is searched. There is no product-side
+  // monthly or per-search cap; provider-side availability/quota errors are surfaced normally.
+  const neighborhoods = params.neighborhoods.filter((n) => n.trim().length > 0);
   const queries =
     neighborhoods.length > 0
       ? neighborhoods.map((b) =>

@@ -79,7 +79,6 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
   const [neighborhoods, setNeighborhoods] = useState('');
   const [onlyWithoutWebsite, setOnlyWithoutWebsite] = useState(false);
 
-  const [usage, setUsage] = useState({ used: 0, limit: 30, remaining: 30 });
   const [history, setHistory] = useState<SearchHistoryItem[]>([]);
   const [results, setResults] = useState<ProspectResult[]>([]);
   const [topCompetitor, setTopCompetitor] = useState<{
@@ -94,13 +93,11 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
   const [sentToLeadIds, setSentToLeadIds] = useState<Record<string, boolean>>({});
   const [busyPlaceId, setBusyPlaceId] = useState<string | null>(null);
 
-  const loadUsage = useCallback(async () => {
+  const loadHistory = useCallback(async () => {
     try {
       const res = await apiFetch<{
-        usage: { used: number; limit: number; remaining: number };
         history: SearchHistoryItem[];
       }>(`/api/prospeccao/usage?demo=${showDemoData}`);
-      setUsage(res.usage);
       setHistory(res.history || []);
     } catch {
       // ignore initial non-blocking load failure
@@ -108,8 +105,8 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
   }, [apiFetch, showDemoData]);
 
   useEffect(() => {
-    loadUsage();
-  }, [loadUsage]);
+    loadHistory();
+  }, [loadHistory]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,7 +122,6 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
         results: ProspectResult[];
         requestsUsed: number;
         topCompetitor: { name: string; reviews: number; rating: number | null } | null;
-        usage: { used: number; limit: number; remaining: number };
       }>('/api/prospeccao/buscar', {
         method: 'POST',
         body: JSON.stringify({
@@ -139,8 +135,7 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
       });
       setResults(res.results || []);
       setTopCompetitor(res.topCompetitor || null);
-      if (res.usage) setUsage(res.usage);
-      await loadUsage();
+      await loadHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao buscar comércios.');
     } finally {
@@ -252,8 +247,6 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
     ? results.filter((r) => !r.hasWebsite)
     : results;
 
-  const usagePercent = Math.min(100, Math.round((usage.used / Math.max(1, usage.limit)) * 100));
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -273,27 +266,6 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
           <Link2 className="w-4 h-4 text-[#1677F2]" />
           <span>Criar site pelo link do Google</span>
         </button>
-      </div>
-
-      {/* Monthly Request Meter */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1 flex-1 min-w-[240px]">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-[#10253D]">Uso no mês (buscas Places API)</span>
-            <span className="font-mono tabular-nums text-slate-600">
-              {usage.used} / {usage.limit} requisições
-            </span>
-          </div>
-          <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-            <div
-              className="h-full bg-[#1677F2] transition-all"
-              style={{ width: `${usagePercent}%` }}
-            />
-          </div>
-        </div>
-        <div className="text-xs text-slate-500">
-          Cada bairro informado conta 1 requisição (máximo de 3 bairros por busca).
-        </div>
       </div>
 
       {/* Search Form */}

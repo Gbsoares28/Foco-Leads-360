@@ -40,7 +40,6 @@ import {
   deleteCommercialScript,
   deleteCrmLead,
   deleteQrCode,
-  getMonthlyProspectingUsage,
   getOperatorSettings,
   listCommercialScripts,
   listCrmLeads,
@@ -1902,9 +1901,8 @@ app.get('/api/prospeccao/usage', optionalAuthOrDemo, async (req: AuthRequest, re
   try {
     const requestedDemo = req.query.demo === 'true';
     const isDemo = req.isDemoSession ? true : requestedDemo;
-    const usage = await getMonthlyProspectingUsage(req.profile?.id ?? null);
     const history = await listProspectingSearches(isDemo);
-    res.json({ usage, history });
+    res.json({ history });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Erro ao consultar uso.';
     res.status(500).json({ error: message });
@@ -1929,8 +1927,7 @@ app.post('/api/prospeccao/buscar', optionalAuthOrDemo, async (req: AuthRequest, 
     const neighborhoodsList = parsed.data.neighborhoods
       .split(',')
       .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 3);
+      .filter(Boolean);
 
     const searchResult = await searchPlacesProspecting({
       country: parsed.data.country,
@@ -1959,11 +1956,7 @@ app.post('/api/prospeccao/buscar', optionalAuthOrDemo, async (req: AuthRequest, 
       actorId: req.profile?.id ?? null,
     });
 
-    const usage = await getMonthlyProspectingUsage(req.profile?.id ?? null);
-    res.json({
-      ...searchResult,
-      usage,
-    });
+    res.json(searchResult);
   } catch (error: unknown) {
     if (error instanceof GoogleMapsQuotaError) {
       return res.status(429).json({ error: error.message, code: error.code });
