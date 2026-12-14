@@ -291,22 +291,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await syncProfile(cred.user);
         return true;
       } catch (err) {
-        if (isProviderDisabledFirebaseError(err)) {
-          try {
-            return await authenticateViaServerSession(
-              validation.normalizedEmail,
-              password
-            );
-          } catch (serverErr) {
-            setAuthError(
-              serverErr instanceof Error
-                ? serverErr.message
-                : 'Falha na autenticação.'
-            );
-            return false;
-          }
-        }
-
         const code = getFirebaseAuthErrorCode(err);
         if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
           try {
@@ -318,27 +302,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             await syncProfile(created.user);
             return true;
           } catch (createErr) {
-            if (isProviderDisabledFirebaseError(createErr)) {
-              try {
-                return await authenticateViaServerSession(
-                  validation.normalizedEmail,
-                  password
-                );
-              } catch (serverErr) {
-                setAuthError(
-                  serverErr instanceof Error
-                    ? serverErr.message
-                    : 'Falha na autenticação.'
-                );
-                return false;
-              }
+            // Uma tentativa de criar uma conta pode falhar porque ela já
+            // existe no Firebase. Isso não invalida a sessão administrativa
+            // própria, que é a fonte de verdade para este painel.
+            try {
+              return await authenticateViaServerSession(
+                validation.normalizedEmail,
+                password
+              );
+            } catch (serverErr) {
+              setAuthError(
+                serverErr instanceof Error
+                  ? serverErr.message
+                  : mapFirebaseAuthError(createErr)
+              );
+              return false;
             }
-            setAuthError(mapFirebaseAuthError(createErr));
-            return false;
           }
         }
-        setAuthError(mapFirebaseAuthError(err));
-        return false;
+
+        // A conta pode existir no Firebase com uma credencial antiga ou com
+        // provedor de e-mail desabilitado. Nesses casos, a credencial do
+        // administrador continua sendo validada pelo endpoint interno; não
+        // interrompemos o login por um estado legado do Firebase.
+        try {
+          return await authenticateViaServerSession(
+            validation.normalizedEmail,
+            password
+          );
+        } catch (serverErr) {
+          setAuthError(
+            serverErr instanceof Error
+              ? serverErr.message
+              : mapFirebaseAuthError(err)
+          );
+          return false;
+        }
       } finally {
         setSigningIn(false);
       }
