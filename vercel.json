@@ -65,6 +65,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/prospeccao",
+      "destination": "/index.html"
+    },
+    {
       "source": "/:slug((?!api$|admin$|painel$|dashboard$|login$|logout$|auth$|signin$|signup$|register$|oauth$|callback$|assets$|uploads$|public$|static$|health$|q$|m$|demo$|site$|s$|linkfoco$|minisites$|minisite$|criar-minisite$|prospeccao$|crm$|qr-codes$|qrcodes$|scripts$|configuracoes$|config$|empresas$|equipe$|logs$|diagnosticos$|propostas$|whatsapp$|fluxos$|agenda$|projetos$|clientes$|cobrancas$|relatorios$|integracoes$|ajuda$)[a-z0-9-]{3,64})",
       "destination": "/index.html"
     }
