@@ -34,6 +34,60 @@
   animation: app-page-enter 220ms ease-out both;
 }
 
+@keyframes mobile-drawer-enter {
+  from { opacity: 0; transform: translateX(-18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.mobile-drawer-enter { animation: mobile-drawer-enter 220ms cubic-bezier(.2,.8,.2,1) both; }
+
+.surface-card {
+  background: rgba(255,255,255,.9);
+  border: 1px solid rgba(226,232,240,.92);
+  border-radius: 1.25rem;
+  box-shadow: 0 12px 30px rgba(15,23,42,.055);
+}
+
+.premium-action { box-shadow: 0 10px 24px rgba(22,119,242,.22); }
+
+.mobile-nav-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mobile-create-button {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: #10253D;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mobile-create-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-top: -22px;
+  border: 4px solid #eef4fc;
+  border-radius: 15px;
+  color: white;
+  background: linear-gradient(135deg, #1677F2, #5b4cf0);
+  box-shadow: 0 10px 22px rgba(22,119,242,.34);
+}
+
 button, a {
   -webkit-tap-highlight-color: transparent;
 }
@@ -46,4 +100,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 @media (prefers-reduced-motion: no-preference) {
   button:not(:disabled) { transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease; }
   button:not(:disabled):active { transform: translateY(1px) scale(.985); }
+  .surface-card { transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease; }
+  .surface-card:hover { transform: translateY(-2px); box-shadow: 0 16px 34px rgba(15,23,42,.08); }
 }

@@ -114,9 +114,12 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
     setMobileMenuOpen(false);
   };
 
+  const isPathActive = (path: string) =>
+    currentPath === path || (path === '/minisites' && currentPath.startsWith('/minisites/'));
+
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-[#10253D] text-white">
-      <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+    <div className="flex flex-col h-full bg-[#081b33] text-white shadow-2xl shadow-slate-950/20">
+      <div className="px-5 py-5 border-b border-white/10 flex items-center justify-between bg-[radial-gradient(circle_at_top_left,rgba(22,119,242,.28),transparent_52%)]">
         <button
           type="button"
           onClick={() => handleNav('/')}
@@ -133,7 +136,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden p-2 text-slate-300 hover:text-white cursor-pointer"
+          className="lg:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
           aria-label="Fechar menu"
         >
           <X className="w-5 h-5" />
@@ -158,7 +161,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
                     key={item.path}
                     type="button"
                     onClick={() => handleNav(item.path)}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all cursor-pointer whitespace-nowrap ${
                       isActive
                         ? 'bg-[#1677F2] text-white font-semibold'
                         : item.primary
@@ -194,7 +197,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
               type="button"
               onClick={logout}
               title="Sair"
-              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+              className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
               aria-label="Sair"
             >
               <LogOut className="w-4 h-4" />
@@ -217,7 +220,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
   );
 
   return (
-    <div className="min-h-screen bg-[#F1F5F9] flex">
+    <div className="min-h-screen bg-[#eef4fc] bg-[radial-gradient(circle_at_80%_-10%,rgba(22,119,242,.14),transparent_28%),radial-gradient(circle_at_20%_22%,rgba(56,189,248,.12),transparent_24%)] flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         {renderSidebarContent()}
@@ -227,22 +230,22 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/50"
+            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative w-72 max-w-[85vw] h-full z-10">{renderSidebarContent()}</div>
+          <div className="relative w-72 max-w-[85vw] h-full z-10 mobile-drawer-enter">{renderSidebarContent()}</div>
         </div>
       )}
 
       {/* Main Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar Contract */}
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 bg-white/88 backdrop-blur-xl border-b border-white/80 shadow-[0_1px_0_rgba(15,23,42,.05)] px-4 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-[#10253D] cursor-pointer"
+              className="lg:hidden p-2 -ml-2 rounded-xl text-slate-600 hover:text-[#10253D] hover:bg-slate-100 cursor-pointer"
               aria-label="Abrir menu"
             >
               <Menu className="w-5 h-5" />
@@ -285,10 +288,11 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
             <button
               type="button"
               onClick={() => handleNav('/minisites')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#1677F2] hover:bg-[#1262CA] text-white text-xs sm:text-sm font-semibold shadow-lg shadow-blue-500/20 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4 shrink-0" />
-              <span>Criar minisite com IA</span>
+              <span className="hidden sm:inline">Criar minisite com IA</span>
+              <span className="sm:hidden">Criar</span>
             </button>
           </div>
         </header>
@@ -310,50 +314,58 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
           </div>
         )}
 
-        <main key={currentPath} className="app-page-enter flex-1 p-4 lg:p-8 pb-20 lg:pb-8 max-w-[1400px] w-full mx-auto">
+        <main key={currentPath} className="app-page-enter flex-1 p-4 sm:p-5 lg:p-8 pb-28 lg:pb-8 max-w-[1400px] w-full mx-auto">
           {children}
         </main>
 
-        {/* Mobile Bottom Navigation (compact <= 56px) */}
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white border-t border-slate-200 grid grid-cols-4">
+        {/* Mobile Bottom Navigation */}
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[76px] pb-[env(safe-area-inset-bottom)] bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-8px_28px_rgba(15,23,42,.08)] grid grid-cols-5">
           <button
             type="button"
             onClick={() => handleNav('/')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
-              currentPath === '/' ? 'text-[#1677F2] font-semibold' : 'text-slate-600'
+            className={`mobile-nav-item ${
+              isPathActive('/') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
             }`}
           >
-            <LayoutDashboard className="w-4 h-4" />
+            <LayoutDashboard className="w-[19px] h-[19px]" />
             <span>Painel</span>
           </button>
           <button
             type="button"
-            onClick={() => handleNav('/minisites')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
-              currentPath === '/minisites' ? 'text-[#1677F2] font-semibold' : 'text-slate-600'
+            onClick={() => handleNav('/prospeccao')}
+            className={`mobile-nav-item ${
+              isPathActive('/prospeccao') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
             }`}
           >
-            <Globe className="w-4 h-4" />
-            <span>Minisites</span>
+            <Search className="w-[19px] h-[19px]" />
+            <span>Buscar</span>
           </button>
           <button
             type="button"
             onClick={() => handleNav('/criar-minisite')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
-              currentPath === '/criar-minisite' ? 'text-[#1677F2] font-semibold' : 'text-slate-600'
+            className="mobile-create-button"
+          >
+            <span className="mobile-create-icon"><Plus className="w-5 h-5" /></span>
+            <span>Criar</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleNav('/minisites')}
+            className={`mobile-nav-item ${
+              isPathActive('/minisites') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
             }`}
           >
-            <Sparkles className="w-4 h-4" />
-            <span>Criar IA</span>
+            <Globe className="w-[19px] h-[19px]" />
+            <span>Sites</span>
           </button>
           <button
             type="button"
             onClick={() => handleNav('/empresas')}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
-              currentPath === '/empresas' ? 'text-[#1677F2] font-semibold' : 'text-slate-600'
+            className={`mobile-nav-item ${
+              isPathActive('/empresas') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
             }`}
           >
-            <Building2 className="w-4 h-4" />
+            <Building2 className="w-[19px] h-[19px]" />
             <span>Empresas</span>
           </button>
         </nav>

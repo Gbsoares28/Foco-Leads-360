@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, ExternalLink, Plus } from 'lucide-react';
+import { AlertCircle, ArrowRight, Building2, ExternalLink, Globe, Plus, Search, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { StatusIndicator } from '../components/StatusIndicator';
 
@@ -114,10 +114,34 @@ export function DashboardView({ onNavigate }: { onNavigate: (path: string) => vo
     { label: 'Tarefas pendentes', value: data.kpis.pendingTasks },
   ];
 
+  const quickActions = [
+    {
+      label: 'Criar com IA',
+      description: 'Cole o link do Google e gere a primeira versão.',
+      icon: Sparkles,
+      path: '/criar-minisite',
+      accent: 'from-[#1677F2] to-[#5b4cf0]',
+    },
+    {
+      label: 'Buscar empresas',
+      description: 'Encontre oportunidades e leve para o CRM.',
+      icon: Search,
+      path: '/prospeccao',
+      accent: 'from-sky-500 to-cyan-500',
+    },
+    {
+      label: 'Gerir empresas',
+      description: 'Edite cadastros e crie um minisite manualmente.',
+      icon: Building2,
+      path: '/empresas',
+      accent: 'from-indigo-500 to-violet-500',
+    },
+  ];
+
   return (
     <div className="space-y-8">
       {/* Header & Main CTA */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="surface-card overflow-hidden px-5 py-5 sm:px-6 sm:py-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-[radial-gradient(circle_at_84%_0%,rgba(22,119,242,.14),transparent_37%)]">
         <div>
           <h1 className="text-2xl font-bold text-[#10253D] tracking-tight">
             Visão geral da operação
@@ -130,19 +154,49 @@ export function DashboardView({ onNavigate }: { onNavigate: (path: string) => vo
         <button
           type="button"
           onClick={() => onNavigate('/minisites')}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="premium-action inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#1677F2] hover:bg-[#1262CA] text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>+ Criar minisite com IA</span>
         </button>
       </div>
 
+      <section>
+        <div className="flex items-end justify-between gap-3 mb-3">
+          <div>
+            <h2 className="text-base font-bold text-[#10253D]">Comece por aqui</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Três atalhos para avançar pelo celular sem procurar menus.</p>
+          </div>
+          <Globe className="w-5 h-5 text-[#1677F2]" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {quickActions.map((action) => {
+            const Icon = action.icon;
+            return (
+              <button
+                key={action.path}
+                type="button"
+                onClick={() => onNavigate(action.path)}
+                className="surface-card group text-left p-4 sm:p-5 cursor-pointer"
+              >
+                <span className={`mb-4 inline-grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br ${action.accent} text-white shadow-lg shadow-slate-300/50`}>
+                  <Icon className="w-5 h-5" />
+                </span>
+                <span className="block text-sm font-bold text-[#10253D]">{action.label}</span>
+                <span className="mt-1 block text-xs leading-relaxed text-slate-500">{action.description}</span>
+                <span className="mt-3 flex items-center gap-1 text-xs font-bold text-[#1677F2]">Abrir <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" /></span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* KPI Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4">
         {kpiCards.map((item) => (
           <div
             key={item.label}
-            className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between"
+            className="surface-card p-4 flex flex-col justify-between"
           >
             <div className="text-xs font-medium text-slate-500">{item.label}</div>
             <div className="mt-2 text-2xl font-bold text-[#10253D] tabular-nums">
@@ -154,7 +208,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (path: string) => vo
 
       {/* Chart + Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6">
+        <div className="surface-card lg:col-span-2 p-5 sm:p-6">
           <div className="flex items-center justify-between gap-2 mb-6">
             <div>
               <h2 className="text-base font-semibold text-[#10253D]">
@@ -190,7 +244,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (path: string) => vo
         </div>
 
         {/* Alerts */}
-        <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
+        <div className="surface-card p-5 sm:p-6 flex flex-col">
           <h2 className="text-base font-semibold text-[#10253D]">Alertas operacionais</h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Itens que requerem revisão ou acompanhamento
@@ -232,7 +286,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (path: string) => vo
       </div>
 
       {/* Recent Minisites */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="surface-card overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-[#10253D]">Minisites recentes</h2>
