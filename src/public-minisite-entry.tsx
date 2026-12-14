@@ -20,7 +20,16 @@ export function PublicMinisiteEntry({ slug, mode }: { slug: string; mode: Public
       const endpoint = mode === 'public'
         ? `/api/public/site/${encodeURIComponent(normalized)}`
         : `/api/public/minisite/${encodeURIComponent(normalized)}`;
-      const response = await fetch(endpoint, { cache: 'force-cache' });
+      // The public page must always read the last snapshot created by
+      // “Publicar/Republicar”. A forced browser cache could keep a previous
+      // block (such as an old Instagram URL/icon) visible after publication.
+      // The cache-busting version also protects against intermediary caches
+      // that do not honor the API's no-store response header.
+      const separator = endpoint.includes('?') ? '&' : '?';
+      const response = await fetch(`${endpoint}${separator}published=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+      });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Minisite não encontrado ou não publicado.');
 
