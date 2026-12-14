@@ -283,11 +283,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSigningIn(true);
       setAuthError(null);
       try {
-        const cred = await signInWithEmailAndPassword(
+        let firebaseTimeout: number | undefined;
+        const firebaseSignIn = signInWithEmailAndPassword(
           auth,
           validation.normalizedEmail,
           password
         );
+        const firebaseTimeoutPromise = new Promise<never>((_, reject) => {
+          firebaseTimeout = window.setTimeout(
+            () => reject({ code: 'auth/network-request-failed' }),
+            5_000
+          );
+        });
+        let cred: Awaited<ReturnType<typeof signInWithEmailAndPassword>>;
+        try {
+          cred = await Promise.race([firebaseSignIn, firebaseTimeoutPromise]);
+        } finally {
+          if (firebaseTimeout !== undefined) window.clearTimeout(firebaseTimeout);
+        }
         await syncProfile(cred.user);
         return true;
       } catch (err) {
