@@ -293,6 +293,8 @@ export const LEGACY_VIDEOS_SUBTITLE =
   'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.';
 export const LEGACY_SERVICES_SUBTITLE =
   'Direto do perfil: o que a marca faz e mostra no dia a dia.';
+/** Título genérico antigo da seção de vídeos: substituído na renderização. */
+export const LEGACY_VIDEOS_TITLE = 'O trabalho em movimento';
 
 function normalizeWord(word: string): string {
   return word
@@ -451,6 +453,37 @@ export function resolveVideosSubtitle(
 ): string {
   const clean = String(stored || '').trim();
   if (!clean || clean === LEGACY_VIDEOS_SUBTITLE) return brandValuePhrase(params);
+  return clean;
+}
+
+/**
+ * Título da seção de vídeos valorizando diretamente o trabalho da empresa,
+ * gerado do nome/categoria/nicho (varia entre marcas, sem inventar fatos).
+ */
+export function brandVideosTitle(params: { name: string; category?: string }): string {
+  const name = talkNameForBusiness(params.name, params.category || '');
+  const category = String(params.category || '').trim().toLowerCase();
+  if (!name) return 'Qualidade que se vê de perto';
+  const de = contractedArticle(name);
+  const variants = [
+    `O cuidado ${de} ${name} de perto`,
+    `Qualidade e dedicação em cada atendimento ${de} ${name}`,
+    `Veja o padrão de trabalho ${de} ${name}`,
+    `${name}: compromisso e carinho em cada detalhe`,
+  ];
+  if (category && !/^(empresa|negocio|negócio|loja)$/.test(category)) {
+    variants.push(`Referência em ${category}: o trabalho ${de} ${name} de perto`);
+  }
+  return variants[hashCode(`videos:${name.toLowerCase()}`) % variants.length];
+}
+
+/** Resolve o título da seção de vídeos trocando só o genérico antigo/vazio. */
+export function resolveVideosTitle(
+  stored: string,
+  params: { name: string; category?: string }
+): string {
+  const clean = String(stored || '').trim();
+  if (!clean || clean === LEGACY_VIDEOS_TITLE) return brandVideosTitle(params);
   return clean;
 }
 
@@ -714,6 +747,69 @@ export function tileIconKeyFor(kind: QuickTileKind, niche: BusinessNiche): TileI
 /** Rótulo do tile de serviços por nicho ("Trabalhos" na tatuagem, como nos exemplos). */
 export function servicesTileLabel(niche: BusinessNiche): string {
   return niche === 'tatuagem' ? 'Trabalhos' : 'Serviços';
+}
+
+/**
+ * Paleta viva de cada ícone de tile: disco em gradiente saturado + ícone
+ * branco, no mesmo nível de evidência das logos de WhatsApp/Instagram —
+ * nunca contorno apagado na cor clara do tema (ilegível sobre o fundo).
+ * As cores são fixas por significado (pin vermelho, estrela dourada…) para
+ * garantir contraste em qualquer paleta de negócio.
+ */
+export const TILE_ICON_PALETTE: Record<TileIconKey, { from: string; to: string; glow: string }> = {
+  whatsapp: { from: '#2FE07A', to: '#128C4B', glow: 'rgba(37,211,102,0.55)' },
+  instagram: { from: '#FEDA75', to: '#962FBF', glow: 'rgba(214,41,118,0.55)' },
+  pin: { from: '#FF6B5E', to: '#D92D20', glow: 'rgba(240,68,56,0.55)' },
+  stars: { from: '#FFC94D', to: '#F79009', glow: 'rgba(247,144,9,0.55)' },
+  clock: { from: '#38BDF8', to: '#0369A1', glow: 'rgba(2,132,199,0.55)' },
+  clapper: { from: '#A78BFA', to: '#6D28D9', glow: 'rgba(124,58,237,0.55)' },
+  camera: { from: '#FB7185', to: '#E11D48', glow: 'rgba(225,29,72,0.55)' },
+  paw: { from: '#FB923C', to: '#EA580C', glow: 'rgba(234,88,12,0.55)' },
+  scissors: { from: '#2DD4BF', to: '#0F766E', glow: 'rgba(13,148,136,0.55)' },
+  sparkles: { from: '#F472B6', to: '#C026D3', glow: 'rgba(192,38,211,0.55)' },
+  tattoo: { from: '#F43F5E', to: '#881337', glow: 'rgba(190,18,60,0.55)' },
+  car: { from: '#60A5FA', to: '#1D4ED8', glow: 'rgba(37,99,235,0.55)' },
+  health: { from: '#34D399', to: '#047857', glow: 'rgba(5,150,105,0.55)' },
+  food: { from: '#FBBF24', to: '#D97706', glow: 'rgba(217,119,6,0.55)' },
+  fitness: { from: '#A3E635', to: '#4D7C0F', glow: 'rgba(101,163,13,0.55)' },
+  education: { from: '#818CF8', to: '#4338CA', glow: 'rgba(79,70,229,0.55)' },
+  home: { from: '#F59E0B', to: '#B45309', glow: 'rgba(217,119,6,0.55)' },
+  fashion: { from: '#E879F9', to: '#A21CAF', glow: 'rgba(162,28,175,0.55)' },
+  kids: { from: '#FACC15', to: '#F97316', glow: 'rgba(249,115,22,0.55)' },
+  scale: { from: '#94A3B8', to: '#334155', glow: 'rgba(71,85,105,0.55)' },
+  generic: { from: '#38BDF8', to: '#7C3AED', glow: 'rgba(99,102,241,0.55)' },
+};
+
+export function tileIconPalette(key: TileIconKey): { from: string; to: string; glow: string } {
+  return TILE_ICON_PALETTE[key] || TILE_ICON_PALETTE.generic;
+}
+
+/**
+ * Distribui os vídeos do perfil entre a seção Serviços e a seção Vídeos do
+ * perfil SEM repetir o mesmo vídeo nas duas. Serviços recebe até um vídeo
+ * por card; o restante vai para Vídeos do perfil. Fallback quando há poucos
+ * vídeos: com 1 só, ele fica em Vídeos do perfil (Serviços usa foto); com
+ * 2+, reserva ao menos 1 para Vídeos do perfil e os cards de serviço sem
+ * vídeo usam foto — nunca repete se houver alternativa.
+ */
+export function distributeProfileVideos<T extends { url: string }>(
+  videos: T[],
+  serviceCount: number
+): { serviceVideos: T[]; profileVideos: T[] } {
+  const seen = new Set<string>();
+  const unique = videos.filter((v) => {
+    if (!v?.url || seen.has(v.url)) return false;
+    seen.add(v.url);
+    return true;
+  });
+  if (unique.length <= 1 || serviceCount <= 0) {
+    return { serviceVideos: [], profileVideos: unique };
+  }
+  const serviceTake = Math.min(serviceCount, unique.length - 1);
+  return {
+    serviceVideos: unique.slice(0, serviceTake),
+    profileVideos: unique.slice(serviceTake),
+  };
 }
 
 /**

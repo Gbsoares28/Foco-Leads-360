@@ -489,7 +489,7 @@ export const BLOCK_CATALOG: Array<{
     label: 'Vídeos',
     description: 'Vídeos reais do perfil (MP4) em carrossel; o subtítulo valoriza a marca.',
     defaultContent: {
-      title: 'O trabalho em movimento',
+      title: '', // resolvido na renderização valorizando a marca
       subtitle: '',
       videos: [],
     },

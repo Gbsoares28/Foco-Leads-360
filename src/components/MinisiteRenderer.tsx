@@ -59,8 +59,11 @@ import {
   nicheForBusiness,
   primaryCtaLabelFor,
   prioritizeRealProfileMedia,
+  distributeProfileVideos,
   resolveServicesSubtitle,
   resolveVideosSubtitle,
+  resolveVideosTitle,
+  tileIconPalette,
   servicesTileLabel,
   splitBrandTitle,
   tileIconKeyFor,
@@ -397,8 +400,8 @@ export function MinisiteRenderer({
         : []
     ).filter((v) => v && typeof v.url === 'string' && v.url)
   );
-  const coverVideo =
-    theme.coverVideo || String(coverBlock?.content?.video || '') || videoItems[0]?.url || '';
+  const explicitCoverVideo = theme.coverVideo || String(coverBlock?.content?.video || '');
+  const coverVideo = explicitCoverVideo || videoItems[0]?.url || '';
   const logoImage = theme.logoImage || '';
   const heroTitle =
     minisite.title || String(coverBlock?.content?.title || minisite.business?.name || 'Empresa');
@@ -529,6 +532,14 @@ export function MinisiteRenderer({
     (b) => b.blockType === 'texto' && String(b.content?.body || '').trim()
   );
 
+  // Vídeos do perfil distribuídos sem repetir: Serviços mostra vídeos do
+  // Instagram nos cards; Vídeos do perfil fica com os demais. O vídeo da
+  // capa sai do acervo para não aparecer de novo nas seções.
+  const { serviceVideos, profileVideos } = distributeProfileVideos(
+    videoItems.filter((v) => v.url !== explicitCoverVideo),
+    services.length
+  );
+
   const imagePool = [
     ...galleryImages.map((img) => img.url),
     ...services.map((svc) => svc.image).filter(Boolean),
@@ -582,7 +593,7 @@ export function MinisiteRenderer({
     hasRating: rating !== null,
     hasHours: weekdayDescriptions.length > 0,
     hasServices: services.length > 0,
-    hasVideos: videoItems.length > 0,
+    hasVideos: profileVideos.length > 0,
     hasGallery: galleryImages.length > 0,
     images: imagePool,
     servicesLabel: servicesTileLabel(businessNiche),
@@ -596,7 +607,7 @@ export function MinisiteRenderer({
           : '',
       hours: openStatus.label || weekdayDescriptions[0]?.split(':').slice(1).join(':').trim() || '',
       services: services.length > 0 ? `${services.length} opções` : '',
-      videos: videoItems.length > 0 ? `${videoItems.length} vídeos` : '',
+      videos: profileVideos.length > 0 ? `${profileVideos.length} vídeos` : '',
       gallery: galleryImages.length > 0 ? `${galleryImages.length} fotos` : '',
     },
   });
@@ -707,25 +718,24 @@ export function MinisiteRenderer({
   // Ícone dominante do tile (padrão dos exemplos de referência): grande,
   // central, na cor de destaque da identidade; logos oficiais em WhatsApp e
   // Instagram, símbolo do nicho em Serviços.
-  const tileIconAccent = mixHexColors(secondaryColor, '#FFFFFF', 0.25);
   const tileIcon = (kind: QuickTileKind) => {
     const key = tileIconKeyFor(kind, businessNiche);
-    const big = 'w-14 h-14';
+    const palette = tileIconPalette(key);
+    // Disco colorido vivo + ícone branco preenchido: mesmo nível de
+    // evidência das logos de WhatsApp/Instagram, em qualquer paleta.
     const themed = (Icon: typeof Sparkles, filled = false) => (
       <span
-        className="relative flex items-center justify-center w-[68px] h-[68px] rounded-full"
+        className="relative flex items-center justify-center w-[68px] h-[68px] rounded-full text-white"
         style={{
-          background:
-            'radial-gradient(circle at 35% 30%, rgba(255,255,255,0.22), rgba(255,255,255,0.06) 65%)',
-          boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.22), 0 10px 24px rgba(0,0,0,0.35), 0 0 26px ${secondaryColor}55`,
-          color: tileIconAccent,
+          background: `radial-gradient(circle at 32% 28%, ${palette.from}, ${palette.to} 74%)`,
+          boxShadow: `inset 0 0 0 1.5px rgba(255,255,255,0.45), inset 0 -8px 16px rgba(0,0,0,0.22), 0 10px 24px rgba(0,0,0,0.4), 0 0 28px ${palette.glow}`,
         }}
       >
         <Icon
-          className={big}
-          strokeWidth={1.5}
-          fill={filled ? tileIconAccent : 'none'}
-          style={{ filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.45))' }}
+          className="w-10 h-10"
+          strokeWidth={2.1}
+          fill={filled ? '#FFFFFF' : 'none'}
+          style={{ filter: 'drop-shadow(0 3px 6px rgba(0,0,0,0.4))' }}
         />
       </span>
     );
@@ -1206,6 +1216,7 @@ export function MinisiteRenderer({
             className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
           >
             {services.map((svc, idx) => {
+              const serviceVideo = serviceVideos[idx] || null;
               const image =
                 svc.image || (imagePool.length > 0 ? imagePool[idx % imagePool.length] : '');
               const lightboxImages = services
@@ -1220,6 +1231,7 @@ export function MinisiteRenderer({
                   type="button"
                   aria-label={`Ver ${svc.name}`}
                   onClick={() =>
+                    !serviceVideo &&
                     image &&
                     setLightbox({
                       images: lightboxImages,
@@ -1232,7 +1244,15 @@ export function MinisiteRenderer({
                     boxShadow: '0 12px 30px rgba(15,23,42,0.14)',
                   }}
                 >
-                  {image && (
+                  {serviceVideo ? (
+                    <AutoplayVideo
+                      src={serviceVideo.url}
+                      poster={serviceVideo.posterUrl || undefined}
+                      label={serviceVideo.caption || `Vídeo de ${svc.name}`}
+                      reducedMotion={reducedMotion}
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                  ) : image ? (
                     <ResilientImage
                       src={image}
                       alt={svc.name}
@@ -1242,7 +1262,7 @@ export function MinisiteRenderer({
                       className="absolute inset-0 w-full h-full object-cover"
                       fallback={<span className="absolute inset-0" />}
                     />
-                  )}
+                  ) : null}
                   <span
                     className="absolute inset-0 pointer-events-none"
                     style={{
@@ -1285,11 +1305,14 @@ export function MinisiteRenderer({
       )}
 
       {/* ---------- Vídeos ---------- */}
-      {videoItems.length > 0 && (
+      {profileVideos.length > 0 && (
         <section id="videos" className={`${sectionClass} pt-0`} aria-label="Vídeos">
           <SectionHeader
             eyebrow="Vídeos do perfil"
-            title={String(videosBlock?.content?.title || 'O trabalho em movimento')}
+            title={resolveVideosTitle(String(videosBlock?.content?.title || ''), {
+              name: businessDisplayName,
+              category: minisite.business?.category || '',
+            })}
             subtitle={resolveVideosSubtitle(String(videosBlock?.content?.subtitle || ''), {
               name: businessDisplayName,
               category: minisite.business?.category || '',
@@ -1305,7 +1328,7 @@ export function MinisiteRenderer({
             ref={videosRef}
             className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
           >
-            {videoItems.slice(0, 5).map((video, idx) => (
+            {profileVideos.slice(0, 5).map((video, idx) => (
               <article
                 key={`${video.url}-${idx}`}
                 className="relative w-[68%] shrink-0 snap-start aspect-[3/4] rounded-[24px] overflow-hidden bg-black"
