@@ -16,6 +16,7 @@ import {
 } from './social-profile.ts';
 import {
   brandValuePhrase,
+  brandVideosTitle,
   businessContextPhrase,
   GALLERY_SECTION_SUBTITLE,
   GALLERY_SECTION_TITLE,
@@ -1036,13 +1037,14 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     });
   }
 
-  const videos = prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url)).slice(0, 5);
+  // Até 10: a renderização distribui entre Serviços e Vídeos do perfil sem repetir.
+  const videos = prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url)).slice(0, 10);
   if (videos.length > 0) {
     blocks.push({
       blockType: 'videos',
       visible: true,
       content: {
-        title: 'O trabalho em movimento',
+        title: brandVideosTitle({ name: brandName, category: data.category }),
         subtitle: brandValuePhrase({ name: brandName, category: data.category }),
         videos: videos.map((v) => ({
           url: v.url,

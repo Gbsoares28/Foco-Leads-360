@@ -3,7 +3,11 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  brandVideosTitle,
   buildQuickTiles,
+  distributeProfileVideos,
+  resolveVideosTitle,
+  tileIconPalette,
   buildScheduleDayOptions,
   buildScheduleMessage,
   computeOpenStatus,
@@ -400,7 +404,7 @@ test('renderer padrão: hero, tudo num toque, avaliações, serviços, vídeos, 
     'Tudo num',
     'Avaliações no Google',
     'Nossos serviços',
-    'O trabalho em movimento',
+    'Vídeos do perfil',
     'Do nosso perfil',
     'Horários e',
   ].map((label) => html.indexOf(label));
@@ -420,6 +424,39 @@ test('renderer padrão: hero, tudo num toque, avaliações, serviços, vídeos, 
   assert.match(html, /@barbearia\.aurora/);
   assert.match(html, /opacity-\[0\.16\]/);
   assert.match(html, /tracking-\[0\.18em\]/);
+  // Título genérico antigo da seção de vídeos é trocado por frase da marca.
+  assert.doesNotMatch(html, /O trabalho em movimento/);
+  assert.match(html, /Barbearia Aurora/);
+});
+
+test('ícones dos tiles têm paleta viva com contraste em todos os nichos', () => {
+  for (const key of ['pin','stars','clock','clapper','camera','paw','scissors','tattoo','car','sparkles'] as const) {
+    const palette = tileIconPalette(key);
+    assert.match(palette.from, /^#[0-9A-F]{6}$/i);
+    assert.match(palette.to, /^#[0-9A-F]{6}$/i);
+    assert.notEqual(palette.from.toLowerCase(), '#ffffff');
+  }
+  assert.equal(tileIconPalette('paw').to, '#EA580C');
+});
+
+test('vídeos distribuídos entre serviços e perfil sem repetir', () => {
+  const videos = [1,2,3,4,5].map((n) => ({ url: `/v${n}.mp4` }));
+  const split = distributeProfileVideos(videos, 3);
+  assert.deepEqual(split.serviceVideos.map((v) => v.url), ['/v1.mp4','/v2.mp4','/v3.mp4']);
+  assert.deepEqual(split.profileVideos.map((v) => v.url), ['/v4.mp4','/v5.mp4']);
+  // Poucos vídeos: reserva 1 para o perfil; com 1 só, serviços usa foto.
+  assert.deepEqual(distributeProfileVideos(videos.slice(0,3), 3).serviceVideos.length, 2);
+  assert.deepEqual(distributeProfileVideos(videos.slice(0,1), 3), { serviceVideos: [], profileVideos: videos.slice(0,1) });
+  // Duplicados removidos.
+  assert.equal(distributeProfileVideos([videos[0], videos[0], videos[1]], 1).profileVideos.length, 1);
+});
+
+test('título de vídeos valoriza a marca e preserva edição manual', () => {
+  const title = brandVideosTitle({ name: 'Gabriel Soares / Adestrador de cães e gatos', category: 'Adestrador de cães e gatos' });
+  assert.match(title, /Gabriel/);
+  assert.notEqual(title, 'O trabalho em movimento');
+  assert.equal(resolveVideosTitle('Meu título manual', { name: 'Cavet' }), 'Meu título manual');
+  assert.match(resolveVideosTitle('O trabalho em movimento', { name: 'Cavet' }), /Cavet/);
 });
 
 test('renderer demo WhatsApp único: foto principal, paleta e destino exato preservados', () => {
