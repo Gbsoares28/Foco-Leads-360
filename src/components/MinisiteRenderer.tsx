@@ -3,22 +3,22 @@ import {
   ArrowLeft,
   ArrowRight,
   Calendar,
+  Camera,
+  Clapperboard,
   Check,
   Clock,
   Copy,
   ExternalLink,
   Globe,
-  Image as ImageIcon,
   LayoutGrid,
   Link2,
   MapPin,
-  MessageCircle,
   Navigation,
   Phone,
-  Play,
   QrCode,
   Send,
   ShoppingBag,
+  Sparkles,
   Star,
   Utensils,
   Wifi,
@@ -42,7 +42,12 @@ import {
   buildScheduleMessage,
   computeOpenStatus,
   displayFontForSegment,
+  GALLERY_SECTION_SUBTITLE,
+  GALLERY_SECTION_TITLE,
   primaryCtaLabelFor,
+  prioritizeRealProfileMedia,
+  resolveServicesSubtitle,
+  resolveVideosSubtitle,
   splitBrandTitle,
   withWhatsappMessage,
   type QuickTileKind,
@@ -54,6 +59,7 @@ import {
   InstagramLogo,
   normalizeSocialUrl,
   TikTokLogo,
+  WhatsAppLogo,
   YouTubeLogo,
   type SocialNetworkKey,
 } from './SocialIcons';
@@ -102,6 +108,8 @@ function getResolvedFontStack(fontFamily?: string) {
 
 function renderLinkIcon(iconName?: string) {
   switch (iconName) {
+    case 'whatsapp':
+      return <WhatsAppLogo className="w-4 h-4 shrink-0" />;
     case 'instagram':
       return <InstagramLogo className="w-4 h-4 shrink-0" />;
     case 'tiktok':
@@ -118,6 +126,15 @@ function renderLinkIcon(iconName?: string) {
       return <ShoppingBag className="w-4 h-4 shrink-0" />;
     case 'utensils':
       return <Utensils className="w-4 h-4 shrink-0" />;
+    case 'services':
+    case 'servicos':
+      return <Sparkles className="w-4 h-4 shrink-0" />;
+    case 'videos':
+      return <Clapperboard className="w-4 h-4 shrink-0" />;
+    case 'gallery':
+    case 'galeria':
+    case 'fotos':
+      return <Camera className="w-4 h-4 shrink-0" />;
     default:
       return <Link2 className="w-4 h-4 shrink-0" />;
   }
@@ -358,9 +375,13 @@ export function MinisiteRenderer({
   const coverBlock = visible.find((b) => b.blockType === 'capa');
   const coverImage = theme.coverImage || String(coverBlock?.content?.image || '');
   const videosBlock = visible.find((b) => b.blockType === 'videos');
-  const videoItems: VideoItem[] = (
-    Array.isArray(videosBlock?.content?.videos) ? (videosBlock!.content.videos as VideoItem[]) : []
-  ).filter((v) => v && typeof v.url === 'string' && v.url);
+  const videoItems: VideoItem[] = prioritizeRealProfileMedia(
+    (
+      Array.isArray(videosBlock?.content?.videos)
+        ? (videosBlock!.content.videos as VideoItem[])
+        : []
+    ).filter((v) => v && typeof v.url === 'string' && v.url)
+  );
   const coverVideo =
     theme.coverVideo || String(coverBlock?.content?.video || '') || videoItems[0]?.url || '';
   const logoImage = theme.logoImage || '';
@@ -465,11 +486,13 @@ export function MinisiteRenderer({
     ? (servicesListBlock!.content.items as Array<Record<string, unknown>>)
     : [];
   const galleryBlock = visible.find((b) => b.blockType === 'galeria');
-  const galleryImages: GalleryPhotoItem[] = (
-    Array.isArray(galleryBlock?.content?.images)
-      ? (galleryBlock!.content.images as GalleryPhotoItem[])
-      : []
-  ).filter((img) => img && img.url);
+  const galleryImages: GalleryPhotoItem[] = prioritizeRealProfileMedia(
+    (
+      Array.isArray(galleryBlock?.content?.images)
+        ? (galleryBlock!.content.images as GalleryPhotoItem[])
+        : []
+    ).filter((img) => img && img.url)
+  );
   const services = [
     ...serviceBlocks.map((b) => ({
       name: String(b.content?.name || 'Serviço'),
@@ -502,9 +525,13 @@ export function MinisiteRenderer({
   const whatsappOnlyContact = Boolean(
     whatsappHref && !instagramUrl && !websiteUrl && !address && rating === null
   );
+  const businessDisplayName = String(minisite.business?.name || heroTitle || '').trim();
   const primaryLabel = whatsappOnlyContact
     ? 'Falar pelo WhatsApp'
-    : primaryCtaLabelFor(`${minisite.business?.category || ''} ${minisite.templateId || ''}`);
+    : primaryCtaLabelFor(
+        `${minisite.business?.category || ''} ${minisite.templateId || ''}`,
+        businessDisplayName
+      );
   const fallbackPrimary = instagramUrl
     ? { label: 'Ver Instagram', href: instagramUrl }
     : websiteUrl
@@ -602,7 +629,7 @@ export function MinisiteRenderer({
         className={className}
         style={{ backgroundColor: primaryColor, color: buttonTextColor }}
       >
-        <MessageCircle className="w-4 h-4 shrink-0" />
+        <WhatsAppLogo className="w-4 h-4 shrink-0" />
         <span>{primaryLabel}</span>
       </a>
     ) : fallbackPrimary ? (
@@ -626,7 +653,7 @@ export function MinisiteRenderer({
         className={className}
         style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
       >
-        <MessageCircle className="w-4 h-4 shrink-0" />
+        <WhatsAppLogo className="w-4 h-4 shrink-0" />
         <span>{label}</span>
       </a>
     ) : null;
@@ -634,7 +661,7 @@ export function MinisiteRenderer({
   const tileIcon = (kind: QuickTileKind) => {
     switch (kind) {
       case 'whatsapp':
-        return <MessageCircle className="w-4 h-4" />;
+        return <WhatsAppLogo className="w-4 h-4" />;
       case 'instagram':
         return <InstagramLogo className="w-4 h-4" />;
       case 'directions':
@@ -644,9 +671,11 @@ export function MinisiteRenderer({
       case 'hours':
         return <Clock className="w-4 h-4" />;
       case 'videos':
-        return <Play className="w-4 h-4" />;
+        return <Clapperboard className="w-4 h-4" />;
       case 'gallery':
-        return <ImageIcon className="w-4 h-4" />;
+        return <Camera className="w-4 h-4" />;
+      case 'services':
+        return <Sparkles className="w-4 h-4" />;
       default:
         return <LayoutGrid className="w-4 h-4" />;
     }
@@ -828,7 +857,7 @@ export function MinisiteRenderer({
                     Resposta direta da marca, sem cadastro.
                   </span>
                 </span>
-                <MessageCircle className="w-6 h-6 shrink-0" />
+                <WhatsAppLogo className="w-6 h-6 shrink-0" />
               </a>
             ) : fallbackPrimary ? (
               <a
@@ -1023,10 +1052,14 @@ export function MinisiteRenderer({
           <SectionHeader
             eyebrow="Serviços"
             title={String(sectionTitleBlock?.content?.title || 'O que oferecemos')}
-            subtitle={
-              String(sectionTitleBlock?.content?.subtitle || '') ||
-              'Toque em um cartão para ver de perto.'
-            }
+            subtitle={resolveServicesSubtitle(
+              String(sectionTitleBlock?.content?.subtitle || ''),
+              {
+                name: businessDisplayName,
+                category: minisite.business?.category || '',
+                description: heroSubtitle,
+              }
+            )}
             primaryColor={primaryColor}
             textColor={textColor}
             mutedTextColor={mutedTextColor}
@@ -1123,10 +1156,10 @@ export function MinisiteRenderer({
           <SectionHeader
             eyebrow="Vídeos do perfil"
             title={String(videosBlock?.content?.title || 'O trabalho em movimento')}
-            subtitle={
-              String(videosBlock?.content?.subtitle || '') ||
-              'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.'
-            }
+            subtitle={resolveVideosSubtitle(String(videosBlock?.content?.subtitle || ''), {
+              name: businessDisplayName,
+              category: minisite.business?.category || '',
+            })}
             primaryColor={primaryColor}
             textColor={textColor}
             mutedTextColor={mutedTextColor}
@@ -1180,10 +1213,9 @@ export function MinisiteRenderer({
         <section id="galeria" className={`${sectionClass} pt-0`} aria-label="Galeria de fotos">
           <SectionHeader
             eyebrow="Galeria"
-            title={String(galleryBlock?.content?.title || 'Conheça nosso espaço')}
+            title={String(galleryBlock?.content?.title || GALLERY_SECTION_TITLE)}
             subtitle={
-              String(galleryBlock?.content?.subtitle || '') ||
-              'Fotos reais do ambiente e do atendimento.'
+              String(galleryBlock?.content?.subtitle || '') || GALLERY_SECTION_SUBTITLE
             }
             primaryColor={primaryColor}
             textColor={textColor}
@@ -1869,7 +1901,7 @@ export function MinisiteRenderer({
                 className="mt-6 w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold"
                 style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
               >
-                <MessageCircle className="w-4 h-4" />
+                <WhatsAppLogo className="w-4 h-4" />
                 Confirmar no WhatsApp
               </a>
             ) : (
@@ -1879,7 +1911,7 @@ export function MinisiteRenderer({
                 className="mt-6 w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold opacity-45 cursor-not-allowed"
                 style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
               >
-                <MessageCircle className="w-4 h-4" />
+                <WhatsAppLogo className="w-4 h-4" />
                 Confirmar no WhatsApp
               </button>
             )}

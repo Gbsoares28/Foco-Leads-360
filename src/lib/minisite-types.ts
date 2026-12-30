@@ -479,17 +479,18 @@ export const BLOCK_CATALOG: Array<{
     label: 'Galeria de fotos',
     description: 'Fotos reais do ambiente, fachada e atendimento.',
     defaultContent: {
-      title: 'Conheça nosso espaço',
+      title: 'Do nosso perfil',
+      subtitle: 'Registros recentes publicados pela marca.',
       images: [],
     },
   },
   {
     type: 'videos',
     label: 'Vídeos',
-    description: 'Vídeos do perfil (MP4) em carrossel, rodando mudos em loop.',
+    description: 'Vídeos reais do perfil (MP4) em carrossel; o subtítulo valoriza a marca.',
     defaultContent: {
       title: 'O trabalho em movimento',
-      subtitle: 'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.',
+      subtitle: '',
       videos: [],
     },
   },

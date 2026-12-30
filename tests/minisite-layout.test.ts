@@ -345,12 +345,12 @@ test('renderer padrão: hero, tudo num toque, avaliações, serviços, vídeos, 
     'Avaliações no Google',
     'Nossos serviços',
     'O trabalho em movimento',
-    'Conheça nosso espaço',
+    'Do nosso perfil',
     'Horários e',
   ].map((label) => html.indexOf(label));
   assert.ok(order.every((idx) => idx > 0), `seções presentes: ${order}`);
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'ordem padrão das seções');
-  assert.match(html, /Agendar horário/);
+  assert.match(html, /Falar com a Barbearia Aurora/);
   assert.match(html, /Chamar no WhatsApp/);
   assert.match(html, /Ver no Google/);
   assert.match(html, /Traçar rota/);
@@ -401,4 +401,71 @@ test('renderer demo WhatsApp único: foto principal, paleta e destino exato pres
   assert.match(html, /object-contain/);
   assert.ok(html.includes(demo.profileImageUrl));
   assert.ok(html.includes('#7C2D12'));
+});
+
+test('botão principal fala com o negócio pelo nome, com artigo correto', async () => {
+  const { talkToBusinessLabel, articleForBusinessName } = await import(
+    '../src/lib/minisite-layout.ts'
+  );
+  assert.equal(
+    talkToBusinessLabel('Gabriel Soares / Adestrador de cães e gatos', 'Adestrador de cães e gatos'),
+    'Falar com o Gabriel'
+  );
+  assert.equal(talkToBusinessLabel('Nosso Pet Favorito'), 'Falar com o Nosso Pet Favorito');
+  assert.equal(talkToBusinessLabel('Cavet'), 'Falar com a Cavet');
+  assert.equal(talkToBusinessLabel('Petz'), 'Falar com a Petz');
+  // Artigo já presente não duplica; plurais e fallback seguro.
+  assert.equal(talkToBusinessLabel('A Cavet'), 'Falar com a Cavet');
+  assert.equal(talkToBusinessLabel('Clínica Vida Animal'), 'Falar com a Clínica Vida Animal');
+  assert.equal(articleForBusinessName('Irmãos Silva'), 'os');
+  assert.equal(articleForBusinessName(''), 'o');
+  assert.equal(primaryCtaLabelFor('Pet shop', 'Cavet'), 'Falar com a Cavet');
+  assert.equal(primaryCtaLabelFor('Oficina mecânica', 'Oficina do Zé'), 'Pedir orçamento');
+});
+
+test('subtítulos valorizam/contextualizam a marca e trocam só o texto genérico antigo', async () => {
+  const {
+    brandValuePhrase,
+    businessContextPhrase,
+    resolveServicesSubtitle,
+    resolveVideosSubtitle,
+    LEGACY_SERVICES_SUBTITLE,
+    LEGACY_VIDEOS_SUBTITLE,
+  } = await import('../src/lib/minisite-layout.ts');
+  const videos = resolveVideosSubtitle(LEGACY_VIDEOS_SUBTITLE, {
+    name: 'Cavet',
+    category: 'Clínica veterinária',
+  });
+  assert.match(videos, /Cavet/);
+  assert.doesNotMatch(videos, /loop|sem som/);
+  assert.equal(
+    resolveVideosSubtitle('Texto editado manualmente', { name: 'Cavet' }),
+    'Texto editado manualmente'
+  );
+  const services = resolveServicesSubtitle(LEGACY_SERVICES_SUBTITLE, {
+    name: 'Gabriel Soares',
+    category: 'Adestrador de cães e gatos',
+    description: 'Neurociência aplicada ao adestramento de cães e gatos no Rio de Janeiro.',
+  });
+  assert.match(services, /Neurociência aplicada/);
+  assert.doesNotMatch(services, /Direto do perfil/);
+  assert.match(brandValuePhrase({ name: 'Petz' }), /Petz/);
+  assert.match(
+    businessContextPhrase({ name: 'Nosso Pet Favorito', category: 'Pet shop' }),
+    /Nosso Pet Favorito: pet shop/
+  );
+});
+
+test('mídia real com gente vem antes de conteúdo sinalizado como IA', async () => {
+  const { prioritizeRealProfileMedia } = await import('../src/lib/minisite-layout.ts');
+  const ordered = prioritizeRealProfileMedia([
+    { url: 'ia', caption: 'Arte gerada por IA da fachada' },
+    { url: 'neutra', caption: 'Foto do espaço' },
+    { url: 'equipe', caption: 'Nossa equipe no atendimento de hoje' },
+    { url: 'outra', caption: 'Bastidores com cliente' },
+  ]);
+  assert.deepEqual(
+    ordered.map((i) => i.url),
+    ['equipe', 'outra', 'neutra', 'ia']
+  );
 });

@@ -263,13 +263,235 @@ const SCHEDULE_SEGMENTS =
 const QUOTE_SEGMENTS =
   /automotiv|oficina|insulfilm|detail|lavagem|car\s*wash|funilaria|mec[aâ]nic|reforma|constru|marcenaria|serralheria|vidraçaria|vidracaria/i;
 
-/** Primary CTA label by segment context. */
-export function primaryCtaLabelFor(categoryOrTemplate: string): string {
+/**
+ * Primary CTA label: by default the button speaks to the business by name
+ * ("Falar com o Gabriel", "Falar com a Cavet"). Segments that clearly run on
+ * quotes keep "Pedir orçamento".
+ */
+export function primaryCtaLabelFor(
+  categoryOrTemplate: string,
+  businessName = ''
+): string {
   const value = String(categoryOrTemplate || '');
   if (QUOTE_SEGMENTS.test(value)) return 'Pedir orçamento';
+  if (businessName.trim()) return talkToBusinessLabel(businessName, value);
   if (SCHEDULE_SEGMENTS.test(value)) return 'Agendar horário';
   return 'Falar com a marca';
 }
+
+// ---- Padrões de texto dos minisites (botões e seções) ----
+// Regras definidas pelo operador: o botão principal fala com o negócio pelo
+// nome ("Falar com o Gabriel", "Falar com a Cavet"), a galeria segue o padrão
+// "Galeria / Do nosso perfil", e os subtítulos de serviços/vídeos valorizam e
+// contextualizam a marca em vez de descrever a mecânica da página.
+
+export const GALLERY_SECTION_TITLE = 'Do nosso perfil';
+export const GALLERY_SECTION_SUBTITLE = 'Registros recentes publicados pela marca.';
+
+/** Subtítulos genéricos antigos: substituídos na renderização (edições manuais diferentes são preservadas). */
+export const LEGACY_VIDEOS_SUBTITLE =
+  'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.';
+export const LEGACY_SERVICES_SUBTITLE =
+  'Direto do perfil: o que a marca faz e mostra no dia a dia.';
+
+function normalizeWord(word: string): string {
+  return word
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Nome usado no botão "Falar com…": corta descritores após "/" ou "|"
+ * ("Gabriel Soares / Adestrador de cães e gatos" → "Gabriel Soares") e, para
+ * profissionais pessoa física, usa só o primeiro nome ("Gabriel").
+ */
+export function talkNameForBusiness(rawName: string, category = ''): string {
+  const clean = String(rawName || '')
+    .split(/\s*[/|]\s*/)[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  const personSegment =
+    /adestrador|treinador|consultor|psic[oó]log|terapeut|fot[oó]graf|personal|professor|instrutor|veterin[aá]ri[oa]\b|dentista|m[eé]dic[oa]\b/i.test(
+      `${clean} ${category}`
+    );
+  const words = clean.split(' ');
+  if (personSegment && words.length >= 2 && words.length <= 3) {
+    // Só encurta quando o nome parece nome de pessoa (sem palavras de negócio).
+    const businessWords =
+      /pet|shop|clinica|cl[ií]nica|studio|estudio|est[uú]dio|salao|sal[aã]o|loja|centro|instituto|academia|escola|hotel|hospital|mercado|restaurante/i;
+    if (!businessWords.test(clean)) return words[0];
+  }
+  return clean;
+}
+
+const FEMININE_FIRST_WORDS = new Set([
+  'academia', 'barbearia', 'clinica', 'confeitaria', 'creche', 'escola',
+  'estetica', 'farmacia', 'funilaria', 'loja', 'marcenaria', 'oficina',
+  'padaria', 'papelaria', 'perfumaria', 'pizzaria', 'serralheria',
+  'vidracaria', 'cavet', 'petz', 'cobasi',
+]);
+const MASCULINE_FIRST_WORDS = new Set([
+  'atelie', 'centro', 'colegio', 'consultorio', 'espaco', 'estudio',
+  'hospital', 'hotel', 'instituto', 'mercado', 'nosso', 'pet', 'restaurante',
+  'salao', 'studio',
+]);
+
+/** Artigo definido (o/a/os/as) inferido do nome do negócio, com fallback "o". */
+export function articleForBusinessName(rawName: string): 'o' | 'a' | 'os' | 'as' {
+  const clean = String(rawName || '').trim();
+  if (!clean) return 'o';
+  const words = clean.split(/\s+/).map(normalizeWord).filter(Boolean);
+  if (words.length === 0) return 'o';
+  const first = words[0];
+  if (first === 'o' || first === 'a' || first === 'os' || first === 'as') {
+    return first;
+  }
+  if (first === 'nossa') return 'a';
+  if (first === 'nossos') return 'os';
+  if (first === 'nossas') return 'as';
+  if (FEMININE_FIRST_WORDS.has(first)) return 'a';
+  if (MASCULINE_FIRST_WORDS.has(first)) return 'o';
+  // Plural evidente na primeira palavra ("Irmãos…", "Amigas…").
+  if (/oes$|aes$/.test(first)) return 'os';
+  if (/as$/.test(first) && first.length > 3) return 'as';
+  if (/os$/.test(first) && first.length > 3) return 'os';
+  // Terminações femininas comuns em pt-BR.
+  if (/(cao|dade|gem|tude|ice|ez)$/.test(first)) return 'a';
+  if (/a$/.test(first)) return 'a';
+  return 'o';
+}
+
+/**
+ * Rótulo padrão do botão principal: "Falar com o/a [negócio]".
+ * Não duplica artigo quando o nome já começa com um ("A Cavet" → "Falar com a Cavet").
+ */
+export function talkToBusinessLabel(rawName: string, category = ''): string {
+  const name = talkNameForBusiness(rawName, category);
+  if (!name) return 'Falar com a marca';
+  const firstWord = normalizeWord(name.split(/\s+/)[0]);
+  if (['o', 'a', 'os', 'as'].includes(firstWord)) {
+    return `Falar com ${firstWord} ${name.split(/\s+/).slice(1).join(' ')}`.trim();
+  }
+  return `Falar com ${articleForBusinessName(name)} ${name}`;
+}
+
+function contractedArticle(name: string): string {
+  const article = articleForBusinessName(name);
+  return article === 'a' ? 'da' : article === 'as' ? 'das' : article === 'os' ? 'dos' : 'do';
+}
+
+function hashCode(value: string): number {
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+/**
+ * Frase que valoriza a marca para a seção de vídeos, gerada do nome/categoria
+ * do negócio (varia entre marcas, sem inventar fatos).
+ */
+export function brandValuePhrase(params: {
+  name: string;
+  category?: string;
+}): string {
+  const name = talkNameForBusiness(params.name, params.category || '') || 'nossa marca';
+  const de = contractedArticle(name);
+  const category = String(params.category || '').trim().toLowerCase();
+  const variants = [
+    `Veja de perto o cuidado, a dedicação e a experiência que fazem parte do dia a dia ${de} ${name}.`,
+    `Conheça de perto o trabalho e o carinho que marcam cada atendimento ${de} ${name}.`,
+    `Momentos reais que mostram a qualidade e o compromisso ${de} ${name} com cada cliente.`,
+    `É assim, de perto e com verdade, que ${articleForBusinessName(name)} ${name} cuida de quem confia no seu trabalho.`,
+  ];
+  if (category && !/^(empresa|negocio|negócio|loja)$/.test(category)) {
+    variants.push(
+      `Referência em ${category}: veja de perto o padrão de cuidado e atendimento ${de} ${name}.`
+    );
+  }
+  return variants[hashCode(name.toLowerCase()) % variants.length];
+}
+
+/**
+ * Frase que contextualiza o negócio para a seção de serviços, a partir da
+ * descrição/bio quando existe, senão da categoria. Sem inventar fatos.
+ */
+export function businessContextPhrase(params: {
+  name: string;
+  category?: string;
+  description?: string;
+}): string {
+  const name = talkNameForBusiness(params.name, params.category || '');
+  const description = String(params.description || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (description.length >= 30) {
+    const firstSentence = description.split(/(?<=[.!?])\s+/)[0].trim();
+    const phrase = firstSentence.length <= 150 ? firstSentence : `${firstSentence.slice(0, 147).trim()}…`;
+    return /[.!?…]$/.test(phrase) ? phrase : `${phrase}.`;
+  }
+  const category = String(params.category || '').trim();
+  if (name && category) {
+    return `${name}: ${category.charAt(0).toLowerCase()}${category.slice(1)} com atendimento próximo, cuidado em cada detalhe e compromisso com cada cliente.`;
+  }
+  if (name) {
+    return `Conheça os serviços e o cuidado que ${articleForBusinessName(name)} ${name} oferece a cada cliente, com atenção em cada detalhe.`;
+  }
+  return 'Serviços pensados para atender você com cuidado, qualidade e atenção em cada detalhe.';
+}
+
+/** Resolve o subtítulo da seção de vídeos trocando só o texto genérico antigo/vazio. */
+export function resolveVideosSubtitle(
+  stored: string,
+  params: { name: string; category?: string }
+): string {
+  const clean = String(stored || '').trim();
+  if (!clean || clean === LEGACY_VIDEOS_SUBTITLE) return brandValuePhrase(params);
+  return clean;
+}
+
+/** Resolve o subtítulo da seção de serviços trocando só o texto genérico antigo/vazio. */
+export function resolveServicesSubtitle(
+  stored: string,
+  params: { name: string; category?: string; description?: string }
+): string {
+  const clean = String(stored || '').trim();
+  if (!clean || clean === LEGACY_SERVICES_SUBTITLE) return businessContextPhrase(params);
+  return clean;
+}
+
+const AI_MEDIA_TERMS =
+  /\b(ia|inteligencia artificial|gerado por|gerada por|imagem gerada|arte digital|ilustracao|render|midjourney|dall-?e|chatgpt|gemini)\b/;
+const HUMAN_MEDIA_TERMS =
+  /\b(equipe|cliente|clientes|atendimento|bastidores|rosto|pessoa|tutor|tutora|aluno|aluna|familia|nosso time|quem somos|dia a dia)\b/;
+
+/**
+ * Prioriza mídia real do perfil com gente de verdade e empurra conteúdo
+ * sinalizado como IA/ilustração para o fim. Heurística por legenda/título —
+ * não há detecção facial: a ordem original é preservada dentro de cada grupo.
+ */
+export function prioritizeRealProfileMedia<T extends { caption?: string }>(
+  items: T[]
+): T[] {
+  const score = (item: T): number => {
+    const text = String(item.caption || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '');
+    if (AI_MEDIA_TERMS.test(text)) return 2;
+    if (HUMAN_MEDIA_TERMS.test(text)) return 0;
+    return 1;
+  };
+  return items
+    .map((item, index) => ({ item, index, score: score(item) }))
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .map(({ item }) => item);
+}
+
 
 export interface DisplayFont {
   family: string;
