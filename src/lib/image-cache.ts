@@ -2,6 +2,8 @@ const ALLOWED_SAME_ORIGIN_PREFIXES = [
   '/api/google/place-photo',
   '/uploads/',
   '/assets/',
+  // Repo demo images copied into dist by vite.config (social demo fixture)
+  '/src/assets/',
 ];
 
 const DATA_IMAGE_REGEX =

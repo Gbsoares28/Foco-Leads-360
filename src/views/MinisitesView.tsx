@@ -18,6 +18,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { StatusIndicator } from '../components/StatusIndicator';
 import { ResilientImage } from '../components/ResilientImage';
 import { preloadImageBatch } from '../lib/image-cache';
+import { SocialMinisiteCreator } from './SocialMinisiteCreator';
+import { InstagramLogo, TikTokLogo } from '../components/SocialIcons';
+import type { SocialPlatform } from '../lib/social-profile';
 import {
   buildPublicMinisitePath,
   buildPublicMinisiteUrl,
@@ -35,7 +38,12 @@ interface MinisiteItem {
     primaryColor?: string;
     logoImage?: string;
     coverImage?: string;
+    socialOrigin?: boolean;
+    rightsConfirmedAt?: string;
   };
+  businessSourceMetadata?: {
+    social?: { rightsConfirmedAt?: string | null; profiles?: unknown[] };
+  } | null;
   viewsCount: number;
   isDemo: boolean;
   hasUnpublishedChanges?: boolean;
@@ -122,10 +130,12 @@ export function MinisitesView({
   onNavigate: (path: string) => void;
   focusCreate?: boolean;
 }) {
-  const { apiFetch, showDemoData, isDemoSession, profile } = useAuth();
+  const { apiFetch, apiFetchBlob, showDemoData, isDemoSession, profile } = useAuth();
   const effectiveDemo = isDemoSession || showDemoData;
 
   // Creation form state
+  const [createSource, setCreateSource] = useState<'google' | SocialPlatform>('google');
+  const [rightsConfirmedById, setRightsConfirmedById] = useState<Record<number, boolean>>({});
   const [queryOrUrl, setQueryOrUrl] = useState('');
   const [description, setDescription] = useState('');
   const [resolving, setResolving] = useState(false);
@@ -364,16 +374,39 @@ export function MinisitesView({
     setTimeout(() => setCopiedSlug(null), 2000);
   };
 
-  const handleStatusChange = async (minisiteId: number, nextStatus: string) => {
+  const isSocialOriginItem = (item: MinisiteItem) =>
+    Boolean(
+      item.theme?.socialOrigin ||
+        (item.businessSourceMetadata?.social?.profiles?.length ?? 0) > 0
+    );
+  const itemRightsConfirmed = (item: MinisiteItem) =>
+    Boolean(item.theme?.rightsConfirmedAt || item.businessSourceMetadata?.social?.rightsConfirmedAt);
+
+  const handleStatusChange = async (item: MinisiteItem, nextStatus: string) => {
+    const minisiteId = item.id;
     setStatusActionError(null);
     if (isDemoSession || !profile) {
       setStatusActionError('Entre com sua conta Google para alterar o status de publicação.');
       return;
     }
+    if (
+      nextStatus === 'publicado' &&
+      isSocialOriginItem(item) &&
+      !itemRightsConfirmed(item) &&
+      !rightsConfirmedById[item.id]
+    ) {
+      setStatusActionError(
+        `“${item.title}” veio de um perfil de rede social. Marque a confirmação de autorização de uso da marca e das imagens no cartão antes de publicar.`
+      );
+      return;
+    }
     try {
       await apiFetch(`/api/minisites/${minisiteId}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          status: nextStatus,
+          rightsConfirmed: Boolean(rightsConfirmedById[item.id]),
+        }),
       });
       await loadMinisites();
     } catch (err) {
@@ -407,14 +440,20 @@ export function MinisitesView({
       <div>
         <h1 className="text-2xl font-bold text-[#10253D] tracking-tight">Minisites</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Transforme as informações de uma empresa no Google em um minisite profissional com
-          inteligência artificial.
+          Transforme as informações de uma empresa no Google, Instagram ou TikTok em um minisite
+          profissional com inteligência artificial.
         </p>
       </div>
 
       {/* Creation Form */}
       <form
-        onSubmit={handleCreateMinisite}
+        onSubmit={(e) => {
+          if (createSource !== 'google') {
+            e.preventDefault();
+            return;
+          }
+          void handleCreateMinisite(e);
+        }}
         className={`bg-white border rounded-xl p-6 space-y-4 ${
           focusCreate ? 'border-[#1677F2]' : 'border-slate-200'
         }`}
@@ -422,6 +461,52 @@ export function MinisitesView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-[#10253D]">Novo minisite com IA</h2>
         </div>
+
+        {/* Data source selector: Google | Instagram | TikTok */}
+        <div
+          className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit max-w-full overflow-x-auto"
+          role="tablist"
+          aria-label="Fonte de dados do minisite"
+        >
+          {(
+            [
+              { id: 'google', label: 'Google' },
+              { id: 'instagram', label: 'Instagram' },
+              { id: 'tiktok', label: 'TikTok' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={createSource === tab.id}
+              onClick={() => setCreateSource(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                createSource === tab.id
+                  ? 'bg-white text-[#10253D] shadow-sm'
+                  : 'text-slate-600 hover:text-[#10253D]'
+              }`}
+            >
+              {tab.id === 'instagram' && <InstagramLogo className="w-3.5 h-3.5" />}
+              {tab.id === 'tiktok' && <TikTokLogo className="w-3.5 h-3.5" />}
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {createSource !== 'google' && (
+          <SocialMinisiteCreator
+            initialPlatform={createSource}
+            apiFetch={apiFetch}
+            apiFetchBlob={apiFetchBlob}
+            effectiveDemo={effectiveDemo}
+            canCreate={Boolean(profile) && !isDemoSession}
+            onNavigate={onNavigate}
+          />
+        )}
+
+        {createSource === 'google' && (
+          <>
 
         {/* Primary Input + Buscar */}
         <div>
@@ -729,6 +814,8 @@ export function MinisitesView({
             <span>{creating ? 'Gerando estrutura...' : 'Criar minisite com IA'}</span>
           </button>
         </div>
+          </>
+        )}
       </form>
 
       {/* Filters & Search */}
@@ -879,6 +966,30 @@ export function MinisitesView({
                       <span aria-hidden="true">·</span>
                       <span>Atualizado em {updatedStr}</span>
                     </div>
+                    {isSocialOriginItem(item) &&
+                      (itemRightsConfirmed(item) ? (
+                        <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                          Origem rede social · autorização de marca/imagens confirmada
+                        </div>
+                      ) : (
+                        <label className="flex items-start gap-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(rightsConfirmedById[item.id])}
+                            onChange={(e) =>
+                              setRightsConfirmedById((prev) => ({
+                                ...prev,
+                                [item.id]: e.target.checked,
+                              }))
+                            }
+                            className="mt-0.5 shrink-0"
+                          />
+                          <span>
+                            Origem rede social. Confirmo a autorização de uso da marca e das
+                            imagens para publicar.
+                          </span>
+                        </label>
+                      ))}
                   </div>
                 </div>
 
@@ -937,7 +1048,7 @@ export function MinisitesView({
                   <div className="flex items-center gap-1.5">
                     <select
                       value={item.status}
-                      onChange={(e) => handleStatusChange(item.id, e.target.value)}
+                      onChange={(e) => handleStatusChange(item, e.target.value)}
                       aria-label={`Status de ${item.title}`}
                       className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 cursor-pointer"
                     >
@@ -950,7 +1061,7 @@ export function MinisitesView({
                       type="button"
                       onClick={() =>
                         handleStatusChange(
-                          item.id,
+                          item,
                           item.status === 'desativado' ? 'demonstracao' : 'desativado'
                         )
                       }

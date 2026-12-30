@@ -29,6 +29,7 @@ import {
   type MinisiteTheme,
 } from '../lib/minisite-types';
 import { groupWeekdayHours } from '../lib/minisite-builder';
+import { validateCommercialLink, validateWhatsappUrl } from '../lib/social-profile';
 import { ResilientImage } from './ResilientImage';
 import {
   FacebookLogo,
@@ -222,9 +223,16 @@ export function MinisiteRenderer({
       whatsappBlock?.content?.message ||
       `Olá! Vim pelo minisite de ${heroTitle}.`
   );
-  const whatsappHref = rawWhatsappDigits
-    ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(whatsappDefaultMessage)}`
-    : null;
+  const exactWhatsappUrl = validateWhatsappUrl(String(whatsappBlock?.content?.url || ''))?.url;
+  const whatsappHref =
+    exactWhatsappUrl ||
+    (rawWhatsappDigits
+      ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(whatsappDefaultMessage)}`
+      : null);
+  const coverImageFit =
+    theme.coverImageFit === 'contain' || coverBlock?.content?.imageFit === 'contain'
+      ? 'contain'
+      : 'cover';
 
   const handleCopy = (id: string, value: string) => {
     if (!value) return;
@@ -295,21 +303,37 @@ export function MinisiteRenderer({
               className="absolute inset-0 w-full h-full object-cover"
             />
           ) : coverImage ? (
-            <ResilientImage
-              src={coverImage}
-              alt={heroTitle}
-              variant="cover"
-              fallbackLabel="Imagem indisponível"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
+            coverImageFit === 'contain' ? (
+              <div className="absolute inset-0 flex items-center justify-center p-6" aria-hidden="true">
+                <ResilientImage
+                  src={coverImage}
+                  alt={heroTitle}
+                  variant="cover"
+                  fallbackLabel="Imagem indisponível"
+                  referrerPolicy="no-referrer"
+                  className="max-w-full max-h-full w-auto h-auto object-contain rounded-2xl"
+                />
+              </div>
+            ) : (
+              <ResilientImage
+                src={coverImage}
+                alt={heroTitle}
+                variant="cover"
+                fallbackLabel="Imagem indisponível"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )
           ) : null}
 
           {hasHeroMedia && (
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
-                background: `linear-gradient(180deg, ${primaryColor}9E 0%, ${primaryColor}CC 52%, ${primaryColor}EB 100%)`,
+                background:
+                  coverImageFit === 'contain'
+                    ? `linear-gradient(180deg, ${primaryColor}59 0%, ${primaryColor}8C 55%, ${primaryColor}D9 100%)`
+                    : `linear-gradient(180deg, ${primaryColor}9E 0%, ${primaryColor}CC 52%, ${primaryColor}EB 100%)`,
               }}
             />
           )}
@@ -338,7 +362,9 @@ export function MinisiteRenderer({
                 alt={heroTitle}
                 variant="avatar"
                 referrerPolicy="no-referrer"
-                className="w-14 h-14 rounded-xl object-cover border-2 border-white shrink-0 bg-white shadow-sm"
+                className={`w-14 h-14 rounded-xl border-2 border-white shrink-0 bg-white shadow-sm ${
+                  coverImageFit === 'contain' ? 'object-contain p-0.5' : 'object-cover'
+                }`}
                 fallback={
                   <div
                     className="w-14 h-14 rounded-xl border-2 border-white shrink-0 flex items-center justify-center text-base font-extrabold shadow-sm"
@@ -485,12 +511,12 @@ export function MinisiteRenderer({
           const key = block.id ?? block.clientKey ?? `${block.blockType}-${idx}`;
 
           if (block.blockType === 'botao_link') {
-            const url = String(c.url || '#');
+            const url = validateCommercialLink(String(c.url || '')) || '#';
             return (
               <a
                 key={key}
                 href={url}
-                target="_blank"
+                target={url !== '#' ? '_blank' : undefined}
                 rel="noopener noreferrer"
                 className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold transition-transform active:translate-y-[1px] ${radiusClass}`}
                 style={getActionButtonStyle()}
@@ -553,16 +579,19 @@ export function MinisiteRenderer({
 
           if (block.blockType === 'whatsapp') {
             const digits = String(c.phone || rawWhatsappDigits).replace(/\D/g, '');
-            const href = digits
-              ? `https://wa.me/${digits}?text=${encodeURIComponent(
-                  String(c.message || `Olá! Gostaria de falar com ${heroTitle}.`)
-                )}`
-              : '#';
+            const exactUrl = validateWhatsappUrl(String(c.url || ''))?.url;
+            const href =
+              exactUrl ||
+              (digits
+                ? `https://wa.me/${digits}?text=${encodeURIComponent(
+                    String(c.message || `Olá! Gostaria de falar com ${heroTitle}.`)
+                  )}`
+                : '#');
             return (
               <a
                 key={key}
                 href={href}
-                target={digits ? '_blank' : undefined}
+                target={href !== '#' ? '_blank' : undefined}
                 rel="noopener noreferrer"
                 className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold transition-transform active:translate-y-[1px] ${radiusClass}`}
                 style={getActionButtonStyle('#22C55E')}
@@ -904,6 +933,11 @@ export function MinisiteRenderer({
                           className="w-full h-full object-cover"
                         />
                       </div>
+                      {img.caption ? (
+                        <p className="text-[11px] leading-snug line-clamp-2" style={{ color: mutedTextColor }}>
+                          {img.caption}
+                        </p>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -1238,7 +1272,7 @@ export function MinisiteRenderer({
             style={getActionButtonStyle('#16A34A')}
           >
             <MessageCircle className="w-4 h-4" />
-            <span>WhatsApp</span>
+            <span>{String(whatsappBlock?.content?.label || 'WhatsApp')}</span>
           </a>
         </div>
       )}

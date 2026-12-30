@@ -21,6 +21,8 @@ import {
   listMinisiteVersions,
   listProfiles,
   publishMinisiteSnapshot,
+  getMinisiteSocialRights,
+  recordMinisiteRightsConfirmation,
   resolvePublicMinisiteLookup,
   restoreMinisiteVersion,
   saveMediaAsset,
@@ -89,6 +91,7 @@ import {
 import {
   buildGoogleGalleryImages,
   buildMinisiteBlocksFromGooglePlace,
+  buildMinisiteBlocksFromSocialProfile,
   buildPlacePhotoProxyUrl,
   extractCleanBrandTitle,
   formatOpenBadgeText,
@@ -103,6 +106,25 @@ import {
   extractPublicMinisiteSlugFromPath,
   getConfiguredPublicBaseUrl,
 } from './src/lib/slug-utils.ts';
+import {
+  DEMO_SOCIAL_PROFILE,
+  isWhatsappOnlyContact,
+  parseSocialProfileInput,
+  sanitizeSocialPalette,
+  summarizeBio,
+  type SocialPalette,
+  type SocialPlatform,
+  type SocialProfileData,
+} from './src/lib/social-profile.ts';
+import {
+  buildOwnerAuthorizeUrl,
+  downloadSocialImage,
+  fetchInstagramOwnerProfile,
+  fetchTiktokOwnerProfile,
+  importSocialProfileByInput,
+  sanitizeReviewedSocialData,
+  type SocialEnv,
+} from './src/lib/social-import.ts';
 
 dotenv.config();
 
@@ -551,6 +573,13 @@ const createMinisiteSchema = z.object({
   googlePlaceData: googlePlaceDataSchema,
   useAi: z.boolean().optional().default(true),
   isDemo: z.boolean().optional().default(false),
+  social: z
+    .object({
+      data: z.record(z.string(), z.unknown()),
+      palette: z.record(z.string(), z.unknown()).optional(),
+      paletteSource: z.enum(['image', 'operator', 'default']).optional().default('default'),
+    })
+    .optional(),
 });
 
 const updateMinisiteFullSchema = z.object({
@@ -587,6 +616,20 @@ const uploadMediaSchema = z.object({
 
 const updateStatusSchema = z.object({
   status: z.enum(MINISITE_STATUSES),
+  rightsConfirmed: z.boolean().optional().default(false),
+});
+
+const socialImportSchema = z.object({
+  profiles: z
+    .array(
+      z.object({
+        platform: z.enum(['instagram', 'tiktok']),
+        input: z.string().min(1).max(300),
+      })
+    )
+    .min(1)
+    .max(2),
+  isDemo: z.boolean().optional().default(false),
 });
 
 const updateTeamMemberSchema = z.object({
@@ -937,6 +980,274 @@ app.get('/api/google/place-photo', async (req, res) => {
   }
 });
 
+// ---- Instagram/TikTok social profile import & owner connection ----
+// Official APIs only. Credentials stay in the backend environment; owner
+// tokens are used transiently and never returned, logged or persisted.
+
+const SOCIAL_CONNECT_TTL_MS = 10 * 60 * 1000;
+const socialConnectStore = new Map<
+  string,
+  {
+    platform: SocialPlatform;
+    profileId: number;
+    expiresAt: number;
+    result?: SocialProfileData;
+    error?: string;
+  }
+>();
+
+function pruneSocialConnectStore() {
+  const now = Date.now();
+  for (const [state, entry] of socialConnectStore) {
+    if (entry.expiresAt < now) socialConnectStore.delete(state);
+  }
+}
+
+function socialEnv(): SocialEnv {
+  return process.env as SocialEnv;
+}
+
+// Import 1-2 profiles by @/URL. Limitations are structured responses (never
+// generic errors) so the panel can offer owner connection / manual entry.
+app.post(
+  '/api/social/import',
+  requireAuth,
+  requirePermission('minisite:create'),
+  async (req: AuthRequest, res) => {
+    const parsed = socialImportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Informe ao menos um perfil (plataforma e @ ou URL).' });
+    }
+    const results = [];
+    for (const item of parsed.data.profiles) {
+      const handle = parseSocialProfileInput(item.input, item.platform);
+      if (
+        parsed.data.isDemo &&
+        handle.ok &&
+        handle.platform === 'instagram' &&
+        handle.username === DEMO_SOCIAL_PROFILE.username
+      ) {
+        results.push({
+          platform: item.platform,
+          input: item.input,
+          ok: true,
+          profile: DEMO_SOCIAL_PROFILE,
+          steps: [
+            { step: 'Perfil identificado', status: 'done', detail: `@${handle.username}` },
+            { step: 'Demonstração', status: 'done', detail: 'Perfil fictício, sem credenciais' },
+          ],
+        });
+        continue;
+      }
+      const result = await importSocialProfileByInput({
+        platform: item.platform,
+        input: item.input,
+        env: socialEnv(),
+      });
+      results.push({
+        platform: item.platform,
+        input: item.input,
+        ok: result.ok,
+        profile: result.ok ? result.profile : undefined,
+        limitation: result.ok ? undefined : result.limitation,
+        steps: result.steps,
+      });
+    }
+    res.json({ results });
+  }
+);
+
+// Start owner connection: returns the official authorize URL for the holder.
+app.post(
+  '/api/social/connect/start',
+  requireAuth,
+  requirePermission('minisite:create'),
+  async (req: AuthRequest, res) => {
+    const platform = req.body?.platform === 'tiktok' ? 'tiktok' : 'instagram';
+    pruneSocialConnectStore();
+    const state = crypto.randomBytes(24).toString('hex');
+    const built = buildOwnerAuthorizeUrl({
+      platform,
+      state,
+      publicBaseUrl: getServerPublicBaseUrl(req),
+      env: socialEnv(),
+    });
+    if (!built.ok) {
+      return res.json({ ok: false, limitation: built.limitation });
+    }
+    socialConnectStore.set(state, {
+      platform,
+      profileId: req.profile!.id,
+      expiresAt: Date.now() + SOCIAL_CONNECT_TTL_MS,
+    });
+    res.json({ ok: true, authorizeUrl: built.authorizeUrl, state, expiresInSeconds: 600 });
+  }
+);
+
+function socialConnectHtml(title: string, message: string): string {
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body style="font-family:system-ui,sans-serif;background:#F8FAFC;color:#10253D;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px"><main style="background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:28px;max-width:420px;text-align:center"><h1 style="font-size:18px;margin:0 0 8px">${title}</h1><p style="font-size:14px;color:#475569;margin:0">${message}</p></main></body></html>`;
+}
+
+// OAuth callback of the account holder (state-bound, single use).
+app.get('/api/social/connect/:platform/callback', async (req, res) => {
+  const platform = req.params.platform === 'tiktok' ? 'tiktok' : 'instagram';
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  pruneSocialConnectStore();
+  const entry = state ? socialConnectStore.get(state) : undefined;
+  if (!entry || entry.platform !== platform) {
+    return res
+      .status(400)
+      .send(socialConnectHtml('Link expirado', 'Volte ao painel do Foco Leads 360 e inicie a conexão novamente.'));
+  }
+  if (!code) {
+    entry.error = 'A autorização foi cancelada ou não foi concluída pelo titular.';
+    return res.send(
+      socialConnectHtml('Conexão não concluída', 'Volte ao painel para tentar novamente ou preencher os dados manualmente.')
+    );
+  }
+  try {
+    const profile =
+      platform === 'instagram'
+        ? await fetchInstagramOwnerProfile({
+            code,
+            publicBaseUrl: getServerPublicBaseUrl(req),
+            env: socialEnv(),
+          })
+        : await fetchTiktokOwnerProfile({
+            code,
+            publicBaseUrl: getServerPublicBaseUrl(req),
+            env: socialEnv(),
+          });
+    entry.result = profile;
+    return res.send(
+      socialConnectHtml(
+        'Conta conectada',
+        `Perfil @${String(profile.username || '').replace(/[^a-zA-Z0-9._-]/g, '')} importado. Volte ao painel do Foco Leads 360 para revisar os dados. Você já pode fechar esta aba.`
+      )
+    );
+  } catch (error) {
+    entry.error =
+      error instanceof Error ? error.message : 'Não foi possível conectar a conta do titular.';
+    return res.send(
+      socialConnectHtml('Não foi possível conectar', 'Volte ao painel para tentar novamente ou preencher os dados manualmente.')
+    );
+  }
+});
+
+// One-time delivery of the owner-connection result to the same operator.
+app.get(
+  '/api/social/connect/result',
+  requireAuth,
+  requirePermission('minisite:create'),
+  async (req: AuthRequest, res) => {
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    pruneSocialConnectStore();
+    const entry = state ? socialConnectStore.get(state) : undefined;
+    if (!entry || entry.profileId !== req.profile!.id) {
+      return res.status(404).json({
+        status: 'expired',
+        error: 'Conexão expirada ou não encontrada. Inicie novamente no painel.',
+      });
+    }
+    if (entry.result) {
+      socialConnectStore.delete(state);
+      return res.json({ status: 'ready', profile: entry.result });
+    }
+    if (entry.error) {
+      socialConnectStore.delete(state);
+      return res.json({ status: 'error', error: entry.error });
+    }
+    return res.json({ status: 'pending' });
+  }
+);
+
+// Authenticated proxy for allowlisted social CDN images (palette sampling in
+// the panel without CORS issues). SSRF-safe: host allowlist + redirect checks.
+app.get(
+  '/api/social/image-proxy',
+  requireAuth,
+  requirePermission('minisite:create'),
+  async (req: AuthRequest, res) => {
+    const url = typeof req.query.url === 'string' ? req.query.url : '';
+    try {
+      const { buf, contentType } = await downloadSocialImage(url);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      return res.status(200).send(buf);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Imagem indisponível.';
+      return res.status(400).json({ error: message });
+    }
+  }
+);
+
+/** Downloads a remote social image into media_assets; failure keeps the remote URL. */
+async function persistSocialImage(
+  url: string,
+  warnings: string[]
+): Promise<string> {
+  if (!url || url.startsWith('/uploads/') || url.startsWith('/src/assets/') || url.startsWith('/assets/')) {
+    return url;
+  }
+  try {
+    const { buf, contentType } = await downloadSocialImage(url);
+    const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
+    const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    await saveMediaAsset({
+      filename: fileName,
+      mimeType: contentType,
+      dataBase64: buf.toString('base64'),
+      sizeBytes: buf.length,
+    });
+    try {
+      fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buf);
+    } catch {
+      // DB already persisted durably
+    }
+    return `/uploads/${fileName}`;
+  } catch {
+    warnings.push(
+      'Uma imagem do perfil não pôde ser baixada; mantida a URL original, que pode expirar. Substitua no editor se necessário.'
+    );
+    return url;
+  }
+}
+
+/**
+ * Rights gate for official publication of social-origin minisites.
+ * Returns true when publication may proceed.
+ */
+async function ensureSocialRightsForPublish(params: {
+  req: AuthRequest;
+  res: express.Response;
+  minisiteId: number;
+  rightsConfirmed: boolean;
+}): Promise<boolean> {
+  const rights = await getMinisiteSocialRights(params.minisiteId);
+  if (!rights) {
+    params.res.status(404).json({ error: 'Minisite não encontrado.' });
+    return false;
+  }
+  if (!rights.isSocialOrigin || rights.rightsConfirmed) return true;
+  if (!params.rightsConfirmed) {
+    params.res.status(422).json({
+      error:
+        'Este minisite foi criado a partir de um perfil de rede social. Antes de publicar, confirme que você tem autorização de uso da marca e das imagens.',
+      code: 'RIGHTS_CONFIRMATION_REQUIRED',
+    });
+    return false;
+  }
+  await recordMinisiteRightsConfirmation({
+    minisiteId: params.minisiteId,
+    actorId: params.req.profile!.id,
+    actorLabel:
+      params.req.profile!.fullName || params.req.profile!.email || `operador ${params.req.profile!.id}`,
+  });
+  return true;
+}
+
 // Create minisite from confirmed Google Place / link / description (server-side Place Details + Gemini)
 app.post(
   '/api/minisites',
@@ -952,6 +1263,195 @@ app.post(
       }
 
       const payload = parsedBody.data;
+      // Social origin (Instagram/TikTok): reviewed profile data -> draft.
+      if (payload.social) {
+        const { data, warnings } = sanitizeReviewedSocialData(payload.social.data);
+        if (!data.brandName.trim()) {
+          return res.status(400).json({ error: 'Confirme o nome da marca antes de gerar o rascunho.' });
+        }
+
+        const [persistedProfileImage, persistedFeedImages] = await Promise.all([
+          persistSocialImage(data.profileImageUrl, warnings),
+          Promise.all(
+            data.feedImages.map(async (img) => ({
+              ...img,
+              url: await persistSocialImage(img.url, warnings),
+            }))
+          ),
+        ]);
+
+        let aiStructured: Awaited<ReturnType<typeof structureMinisiteWithGemini>> | null = null;
+        let aiErrorNote: string | null = null;
+        if (
+          payload.useAi &&
+          process.env.GEMINI_API_KEY &&
+          process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+        ) {
+          try {
+            const imageCandidates = [
+              { url: persistedProfileImage, label: 'foto de perfil' },
+              ...persistedFeedImages.slice(0, 3).map((img, idx) => ({
+                url: img.url,
+                label: `feed ${idx + 1}`,
+              })),
+            ].filter((item) => item.url);
+            const imageParts = (
+              await Promise.all(
+                imageCandidates.map((item) => fetchImagePartFromUrl(item.url, item.label))
+              )
+            ).filter((part): part is ImageInputPart => Boolean(part));
+
+            aiStructured = await structureMinisiteWithGemini({
+              companyNameOrQuery: data.brandName,
+              category: data.category,
+              city: '',
+              address: '',
+              phone: data.whatsappPhone,
+              website: data.websiteUrl,
+              googleDescription: '',
+              description: payload.description,
+              resolvedMapsUrl: null,
+              imageParts,
+              socialContext: {
+                profiles: data.profiles.map((profile) => ({
+                  platform: profile.platform,
+                  username: profile.username,
+                  profileUrl: profile.profileUrl,
+                })),
+                bio: data.bio,
+                captions: data.feedImages.map((img) => img.caption || '').filter(Boolean),
+                links: [
+                  data.whatsappUrl,
+                  data.websiteUrl,
+                  ...data.links.map((link) => link.url),
+                ].filter(Boolean),
+                whatsappOnlyContact: isWhatsappOnlyContact(data),
+              },
+            });
+          } catch (err) {
+            aiErrorNote = formatGeminiError(err).message;
+          }
+        }
+
+        const operatorPalette = sanitizeSocialPalette(
+          payload.social.palette as Partial<SocialPalette> | undefined
+        );
+        const palette: SocialPalette =
+          payload.social.paletteSource === 'default' && aiStructured?.theme
+            ? sanitizeSocialPalette(aiStructured.theme)
+            : operatorPalette;
+
+        const templateId = aiStructured?.templateId || 'modelo_generico';
+        const instagramProfile = data.profiles.find((profile) => profile.platform === 'instagram');
+        const tiktokProfile = data.profiles.find((profile) => profile.platform === 'tiktok');
+        const needsReviewFields = [
+          ...(aiStructured?.needsReviewFields ?? []),
+          ...(data.category ? [] : ['segmento']),
+          ...(persistedProfileImage ? [] : ['foto de perfil']),
+          ...(data.whatsappUrl ? [] : ['whatsapp']),
+        ];
+
+        const createdBiz = await createBusinessRecord({
+          name: data.brandName,
+          category: data.category || aiStructured?.business.category || 'Negócio local',
+          city: '',
+          neighborhood: '',
+          state: '',
+          address: '',
+          phone: '',
+          whatsapp: data.whatsappPhone,
+          website: data.websiteUrl,
+          instagram: instagramProfile?.profileUrl || '',
+          googleMapsUrl: '',
+          sourceMetadata: {
+            origin: 'social',
+            needsReviewFields,
+            social: {
+              origin: data.profiles[0]?.platform || 'social',
+              profiles: data.profiles,
+              tiktok: tiktokProfile?.profileUrl || '',
+              whatsappUrl: data.whatsappUrl,
+              provenance: data.provenance,
+              limitations: data.limitations,
+              warnings,
+              publicationRequiresRightsConfirmation: true,
+              rightsConfirmedAt: null,
+              rightsConfirmedBy: null,
+            },
+          },
+          isDemo: payload.isDemo,
+          actorId: req.profile?.id ?? null,
+        });
+
+        const themePayload = {
+          ...palette,
+          buttonStyle: 'solid',
+          buttonRadius: 'full',
+          heroStyle: 'card',
+          fontFamily: aiStructured?.theme?.fontFamily || 'Plus Jakarta Sans',
+          brandAnalysisSummary:
+            aiStructured?.theme?.brandAnalysisSummary ||
+            'Paleta sugerida a partir das cores da foto de perfil e das imagens do feed; editável no editor.',
+          coverImage: persistedProfileImage,
+          coverVideo: '',
+          logoImage: persistedProfileImage,
+          coverImageFit: 'contain',
+          socialOrigin: true,
+          fixedWhatsappButton: Boolean(data.whatsappUrl),
+          showOpenBadge: false,
+          openBadgeText: '',
+          photoAttribution: null,
+          placePhotosUri: '',
+        };
+
+        const blocks = buildMinisiteBlocksFromSocialProfile({
+          data,
+          profileImageUrl: persistedProfileImage,
+          feedImages: persistedFeedImages,
+          aiStructured: aiStructured
+            ? {
+                heroTitle: aiStructured.hero.title,
+                heroSubtitle: aiStructured.hero.subtitle,
+                institutionalText: aiStructured.institutionalText,
+                sectionTitle: aiStructured.sectionTitle,
+                services: aiStructured.services,
+                ctaLabel: aiStructured.ctaLabel,
+              }
+            : null,
+        });
+
+        const minisite = await createMinisiteRecord({
+          businessId: createdBiz.id,
+          title: data.brandName,
+          status: payload.isDemo ? 'demonstracao' : 'rascunho',
+          templateId,
+          theme: themePayload,
+          seo: {
+            title: aiStructured?.seo?.title || `${data.brandName} | Foco Leads 360`,
+            description:
+              aiStructured?.seo?.description || summarizeBio(data.bio, 160) || data.brandName,
+            noIndex: !payload.isDemo,
+          },
+          blocks,
+          isDemo: payload.isDemo,
+          actorId: req.profile?.id ?? null,
+        });
+
+        if (!minisite?.slug) {
+          return res.status(500).json({ error: 'Falha ao gerar o endereço (slug) do minisite.' });
+        }
+
+        return res.status(201).json({
+          minisite,
+          publicUrl: getServerPublicUrl(req, minisite.slug),
+          aiUsed: Boolean(aiStructured),
+          aiNote: aiErrorNote,
+          source: 'social',
+          warnings,
+          needsReviewFields,
+        });
+      }
+
       if (
         !payload.businessId &&
         !payload.queryOrUrl &&
@@ -1343,6 +1843,16 @@ app.patch(
         });
       }
 
+      if (nextStatus === 'publicado') {
+        const allowed = await ensureSocialRightsForPublish({
+          req,
+          res,
+          minisiteId,
+          rightsConfirmed: parsed.data.rightsConfirmed === true,
+        });
+        if (!allowed) return;
+      }
+
       const updated = await updateMinisiteStatus({
         minisiteId,
         status: nextStatus,
@@ -1383,6 +1893,13 @@ app.post(
           error: 'A publicação oficial do minisite exige autorização de um Administrador.',
         });
       }
+      const allowed = await ensureSocialRightsForPublish({
+        req,
+        res,
+        minisiteId,
+        rightsConfirmed: req.body?.rightsConfirmed === true,
+      });
+      if (!allowed) return;
       const updated = await publishMinisiteSnapshot({
         minisiteId,
         actorId: req.profile!.id,

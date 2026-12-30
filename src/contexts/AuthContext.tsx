@@ -41,6 +41,7 @@ interface AuthContextValue {
   signInWithCredentials: (email: string, password: string) => Promise<boolean>;
   logout: () => Promise<void>;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
+  apiFetchBlob: (url: string) => Promise<Blob>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -444,6 +445,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, idToken]
   );
 
+  const apiFetchBlob = useCallback(
+    async (url: string): Promise<Blob> => {
+      let activeToken = idToken;
+      if (firebaseUser) {
+        activeToken = await firebaseUser.getIdToken();
+      } else if (!activeToken) {
+        activeToken = readStoredAdminSessionToken();
+      }
+      const headers = new Headers();
+      if (activeToken) headers.set('Authorization', `Bearer ${activeToken}`);
+      const response = await fetch(url, { headers });
+      if (!response.ok) {
+        throw new Error(`Erro na requisição (${response.status}).`);
+      }
+      return response.blob();
+    },
+    [firebaseUser, idToken]
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -459,6 +479,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signInWithCredentials,
         logout,
         apiFetch,
+        apiFetchBlob,
       }}
     >
       {children}
