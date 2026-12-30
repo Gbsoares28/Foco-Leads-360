@@ -488,7 +488,8 @@ export function buildMinisiteBlocksFromGooglePlace(
       blockType: 'galeria',
       visible: true,
       content: {
-        title: 'Fotos do estabelecimento',
+        title: 'Conheça nosso espaço',
+        subtitle: 'Fotos reais do ambiente e do atendimento.',
         images: galleryImages,
       },
     });
@@ -500,7 +501,7 @@ export function buildMinisiteBlocksFromGooglePlace(
       visible: true,
       content: {
         title: aiStructured.sectionTitle || 'O que oferecemos',
-        subtitle: '',
+        subtitle: 'Serviços e frentes de atendimento da casa.',
       },
     });
 
@@ -541,6 +542,7 @@ export function buildMinisiteBlocksFromGooglePlace(
       visible: true,
       content: {
         title: 'Quem visita recomenda',
+        subtitle: 'Avaliações reais de clientes no Google.',
         rating: placeData?.rating ?? null,
         userRatingCount: placeData?.userRatingCount ?? null,
         reviewsUri: canonicalReviewsUri,
@@ -784,6 +786,7 @@ export function mergeGooglePlaceRefresh(params: {
       visible: true,
       content: {
         title: 'Quem visita recomenda',
+        subtitle: 'Avaliações reais de clientes no Google.',
         rating: place.rating,
         userRatingCount: place.userRatingCount,
         reviewsUri,
@@ -809,7 +812,8 @@ export function mergeGooglePlaceRefresh(params: {
       blockType: 'galeria',
       visible: true,
       content: {
-        title: 'Fotos do estabelecimento',
+        title: 'Conheça nosso espaço',
+        subtitle: 'Fotos reais do ambiente e do atendimento.',
         images: googleGallery,
       },
     });
@@ -919,6 +923,7 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
   data: ReviewedSocialData;
   profileImageUrl: string;
   feedImages: Array<{ url: string; caption?: string; permalink?: string }>;
+  feedVideos?: Array<{ url: string; posterUrl?: string; caption?: string; permalink?: string }>;
   aiStructured?: SocialAiStructure | null;
 }): Array<{ blockType: string; visible: boolean; content: Record<string, unknown> }> {
   const { data, aiStructured } = params;
@@ -941,6 +946,7 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
         subtitle: heroSubtitle,
         image: params.profileImageUrl || '',
         imageFit: 'contain',
+        video: (params.feedVideos || []).find((v) => v.url)?.url || '',
         source: 'social_profile',
       },
     },
@@ -1002,10 +1008,13 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     blocks.push({
       blockType: 'titulo_secao',
       visible: true,
-      content: { title: aiStructured?.sectionTitle || 'O que oferecemos', subtitle: '' },
+      content: {
+        title: aiStructured?.sectionTitle || 'O que oferecemos',
+        subtitle: 'Direto do perfil: o que a marca faz e mostra no dia a dia.',
+      },
     });
-    for (const svc of services.slice(0, 6)) {
-      if (!svc.name?.trim()) continue;
+    services.slice(0, 6).forEach((svc, svcIdx) => {
+      if (!svc.name?.trim()) return;
       blocks.push({
         blockType: 'produto_servico',
         visible: true,
@@ -1013,11 +1022,29 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
           name: svc.name.trim(),
           description: (svc.description || '').trim(),
           price: '',
-          image: '',
+          image: params.feedImages[svcIdx % Math.max(1, params.feedImages.length)]?.url || '',
           needsReview: Boolean(svc.needsReview),
         },
       });
-    }
+    });
+  }
+
+  const videos = (params.feedVideos || []).filter((v) => v.url).slice(0, 5);
+  if (videos.length > 0) {
+    blocks.push({
+      blockType: 'videos',
+      visible: true,
+      content: {
+        title: 'O trabalho em movimento',
+        subtitle: 'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.',
+        videos: videos.map((v) => ({
+          url: v.url,
+          posterUrl: v.posterUrl || '',
+          caption: v.caption || '',
+          permalink: v.permalink || '',
+        })),
+      },
+    });
   }
 
   const gallery = params.feedImages.filter((img) => img.url).slice(0, 6);
@@ -1027,6 +1054,7 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
       visible: true,
       content: {
         title: 'Do nosso perfil',
+        subtitle: 'Registros recentes publicados pela marca.',
         images: gallery.map((img) => ({
           url: img.url,
           caption: img.caption || '',

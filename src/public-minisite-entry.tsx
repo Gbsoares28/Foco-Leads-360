@@ -67,10 +67,10 @@ export function PublicMinisiteEntry({ slug, mode }: { slug: string; mode: Public
   }, [mode, slug]);
 
   if (loading) {
-    return <div className="min-h-screen bg-[#F1F5F9] flex justify-center sm:py-6 sm:px-4"><div className="w-full max-w-[460px] min-h-screen bg-white animate-pulse" /></div>;
+    return <div className="min-h-screen bg-[#F1F5F9] flex justify-center sm:py-6 sm:px-4"><div className="w-full max-w-[480px] min-h-screen bg-white animate-pulse" /></div>;
   }
   if (error || !minisite) {
     return <div className="min-h-screen bg-[#F1F5F9] flex items-center justify-center p-6"><main className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center shadow-sm"><p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">404 · Página indisponível</p><h1 className="text-lg font-bold text-[#10253D]">Minisite não encontrado ou não publicado</h1><p className="mt-2 text-sm text-slate-600">{error || 'O endereço solicitado não corresponde a um minisite ativo no momento.'}</p></main></div>;
   }
-  return <div className="min-h-screen w-full flex justify-center sm:py-6 sm:px-4" style={{ backgroundColor: minisite.theme?.backgroundColor || '#FAF5ED' }}><main className="w-full max-w-[460px] min-h-screen sm:min-h-0 sm:rounded-3xl overflow-hidden flex flex-col"><MinisiteRenderer minisite={minisite} publicPage /></main></div>;
+  return <div className="min-h-screen w-full flex justify-center sm:py-6 sm:px-4" style={{ backgroundColor: minisite.theme?.backgroundColor || '#FAF5ED' }}><main className="w-full max-w-[480px] min-h-screen sm:min-h-0 sm:rounded-3xl overflow-hidden flex flex-col"><MinisiteRenderer minisite={minisite} publicPage /></main></div>;
 }

@@ -795,7 +795,7 @@ test('extractCleanBrandTitle, formatOpenBadgeText, groupWeekdayHours, and Place 
       },
     })
   );
-  assert.match(rendered, /Aberto agora · até 17h/);
+  assert.match(rendered, /Aberto agora · até \d+h|Fechado no momento/);
   // The renderer highlights the actual day; keep the assertion stable regardless
   // of the weekday on which the suite runs.
   for (const row of groupWeekdayHours(sampleWeekdays, new Date().getDay())) {
@@ -846,7 +846,7 @@ test('Unified hero card, site styles, 13 segment themes, soft buttons, carousel 
     ['classico', 'vitrine', 'luxo', 'vibrante']
   );
   assert.equal(SEGMENT_THEMES.length, 13);
-  assert.equal(FONT_STYLE_OPTIONS.length, 4);
+  assert.equal(FONT_STYLE_OPTIONS.length, 6);
 
   const rendered = renderToStaticMarkup(
     React.createElement(MinisiteRenderer, {

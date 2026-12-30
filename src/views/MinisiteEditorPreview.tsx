@@ -2254,6 +2254,108 @@ export function MinisiteEditorPreview({
                               </div>
                             )}
 
+                            {block.blockType === 'videos' && (
+                              <div className="space-y-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                    Título da seção de vídeos
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={String(c.title || '')}
+                                    onChange={(e) =>
+                                      updateBlockContent(index, { title: e.target.value })
+                                    }
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  />
+                                </div>
+                                <div className="space-y-2">
+                                  {(((c.videos as Array<Record<string, unknown>>) || [])).map(
+                                    (vid, vIdx, arr) => (
+                                      <div
+                                        key={vIdx}
+                                        className="flex items-start gap-2 rounded-lg border border-slate-200 p-2"
+                                      >
+                                        <video
+                                          src={String(vid.url || '')}
+                                          poster={String(vid.posterUrl || '') || undefined}
+                                          muted
+                                          loop
+                                          playsInline
+                                          preload="metadata"
+                                          className="w-14 h-20 rounded-md object-cover bg-black shrink-0"
+                                        />
+                                        <div className="flex-1 min-w-0 space-y-1">
+                                          <input
+                                            type="text"
+                                            value={String(vid.caption || '')}
+                                            placeholder="Legenda do vídeo"
+                                            onChange={(e) =>
+                                              updateBlockContent(index, {
+                                                videos: arr.map((item, i) =>
+                                                  i === vIdx
+                                                    ? { ...item, caption: e.target.value }
+                                                    : item
+                                                ),
+                                              })
+                                            }
+                                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                          />
+                                          <p className="text-[10px] text-slate-500 truncate">
+                                            {String(vid.url || '')}
+                                          </p>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          aria-label="Remover vídeo"
+                                          onClick={() =>
+                                            updateBlockContent(index, {
+                                              videos: arr.filter((_, i) => i !== vIdx),
+                                            })
+                                          }
+                                          className="p-1.5 rounded-full bg-slate-100 text-slate-600 hover:bg-red-600 hover:text-white cursor-pointer shrink-0"
+                                        >
+                                          <X className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    )
+                                  )}
+                                </div>
+                                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer">
+                                  <Upload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {uploadingTarget === `videos-${index}`
+                                      ? 'Enviando...'
+                                      : 'Adicionar vídeo MP4'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept="video/mp4"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) {
+                                        handleUploadFile(
+                                          f,
+                                          (url) => {
+                                            const prev =
+                                              (c.videos as Array<Record<string, unknown>>) || [];
+                                            updateBlockContent(index, {
+                                              videos: [
+                                                ...prev,
+                                                { url, posterUrl: '', caption: '' },
+                                              ].slice(0, 5),
+                                            });
+                                          },
+                                          `videos-${index}`
+                                        );
+                                      }
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            )}
+
                             {block.blockType === 'horarios' && (
                               <div className="space-y-2">
                                 <div>

@@ -1,22 +1,28 @@
-import React, { lazy, Suspense, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Calendar,
   Check,
   Clock,
   Copy,
   ExternalLink,
-  Flame,
   Globe,
+  Image as ImageIcon,
+  LayoutGrid,
   Link2,
   MapPin,
   MessageCircle,
+  Navigation,
   Phone,
+  Play,
   QrCode,
   Send,
   ShoppingBag,
   Star,
   Utensils,
   Wifi,
+  X,
 } from 'lucide-react';
 import {
   FONT_STYLE_OPTIONS,
@@ -27,8 +33,20 @@ import {
   type GoogleReviewItem,
   type MinisiteBlockData,
   type MinisiteTheme,
+  type VideoItem,
 } from '../lib/minisite-types';
 import { groupWeekdayHours } from '../lib/minisite-builder';
+import {
+  buildQuickTiles,
+  buildScheduleDayOptions,
+  buildScheduleMessage,
+  computeOpenStatus,
+  displayFontForSegment,
+  primaryCtaLabelFor,
+  splitBrandTitle,
+  withWhatsappMessage,
+  type QuickTileKind,
+} from '../lib/minisite-layout';
 import { validateCommercialLink, validateWhatsappUrl } from '../lib/social-profile';
 import { ResilientImage } from './ResilientImage';
 import {
@@ -39,8 +57,6 @@ import {
   YouTubeLogo,
   type SocialNetworkKey,
 } from './SocialIcons';
-
-const LazyPlaceMap = lazy(() => import('./PlaceMap').then((module) => ({ default: module.PlaceMap })));
 
 export interface RenderableMinisite {
   id?: number;
@@ -67,6 +83,23 @@ export interface RenderableMinisite {
   blocks: MinisiteBlockData[];
 }
 
+const WHATSAPP_GREEN = '#1FA855';
+
+function isDarkHex(hex?: string): boolean {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
+  return getRelativeLuminance(hex) < 0.35;
+}
+
+function getResolvedFontStack(fontFamily?: string) {
+  if (!fontFamily) return undefined;
+  const found = FONT_STYLE_OPTIONS.find(
+    (f) =>
+      f.id.toLowerCase() === fontFamily.toLowerCase() ||
+      f.label.toLowerCase() === fontFamily.toLowerCase()
+  );
+  return found ? found.cssValue : `'${fontFamily}', sans-serif`;
+}
+
 function renderLinkIcon(iconName?: string) {
   switch (iconName) {
     case 'instagram':
@@ -90,23 +123,151 @@ function renderLinkIcon(iconName?: string) {
   }
 }
 
-function getButtonRadiusClass(radius?: string) {
-  if (radius === 'md') return 'rounded-lg';
-  if (radius === 'xl') return 'rounded-2xl';
-  return 'rounded-full';
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(query.matches);
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+  return reduced;
 }
 
-function getResolvedFontStack(fontFamily?: string) {
-  if (!fontFamily) return undefined;
-  const found = FONT_STYLE_OPTIONS.find(
-    (f) => f.id.toLowerCase() === fontFamily.toLowerCase() || f.label.toLowerCase() === fontFamily.toLowerCase()
+function SectionHeader({
+  eyebrow,
+  title,
+  subtitle,
+  titleAccent,
+  primaryColor,
+  textColor,
+  mutedTextColor,
+  displayFontStack,
+  onPrev,
+  onNext,
+}: {
+  eyebrow: string;
+  title: string;
+  subtitle?: string;
+  titleAccent?: string;
+  primaryColor: string;
+  textColor: string;
+  mutedTextColor: string;
+  displayFontStack: string;
+  onPrev?: () => void;
+  onNext?: () => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div
+          className="text-[11px] font-extrabold uppercase tracking-[0.18em]"
+          style={{ color: primaryColor }}
+        >
+          {eyebrow}
+        </div>
+        <h2
+          className="mt-1 text-[28px] leading-[1.05] font-extrabold tracking-tight"
+          style={{ color: textColor, fontFamily: displayFontStack }}
+        >
+          {title}
+          {titleAccent ? (
+            <>
+              {' '}
+              <span style={{ color: primaryColor }}>{titleAccent}</span>
+            </>
+          ) : null}
+        </h2>
+        {subtitle ? (
+          <p className="mt-1.5 text-sm leading-relaxed" style={{ color: mutedTextColor }}>
+            {subtitle}
+          </p>
+        ) : null}
+      </div>
+      {onPrev && onNext ? (
+        <div className="flex gap-2 shrink-0 pt-1">
+          <button
+            type="button"
+            aria-label="Anterior"
+            onClick={onPrev}
+            className="w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer"
+            style={{ borderColor: `${primaryColor}55`, color: primaryColor }}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Próximo"
+            onClick={onNext}
+            className="w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer"
+            style={{ borderColor: `${primaryColor}55`, color: primaryColor }}
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
-  return found ? found.cssValue : `'${fontFamily}', sans-serif`;
 }
 
-function isDarkHex(hex?: string): boolean {
-  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
-  return getRelativeLuminance(hex) < 0.35;
+function scrollCarousel(ref: React.RefObject<HTMLDivElement | null>, direction: 1 | -1) {
+  const el = ref.current;
+  if (!el) return;
+  el.scrollBy({ left: direction * Math.round(el.clientWidth * 0.82), behavior: 'smooth' });
+}
+
+function AutoplayVideo({
+  src,
+  poster,
+  label,
+  className,
+  reducedMotion,
+}: {
+  src: string;
+  poster?: string;
+  label: string;
+  className: string;
+  reducedMotion: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || reducedMotion) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            void video.play().catch(() => undefined);
+          } else {
+            video.pause();
+          }
+        }
+      },
+      { threshold: 0.35 }
+    );
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, [reducedMotion]);
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      poster={poster || undefined}
+      autoPlay={!reducedMotion}
+      muted
+      loop
+      playsInline
+      preload="metadata"
+      aria-label={label}
+      className={className}
+    />
+  );
+}
+
+interface LightboxState {
+  images: Array<{ url: string; caption?: string }>;
+  index: number;
 }
 
 export function MinisiteRenderer({
@@ -118,103 +279,103 @@ export function MinisiteRenderer({
   compact?: boolean;
   publicPage?: boolean;
 }) {
+  void publicPage;
+  const reducedMotion = usePrefersReducedMotion();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [formState, setFormState] = useState({ name: '', message: '' });
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleDay, setScheduleDay] = useState(0);
+  const [scheduleTime, setScheduleTime] = useState('');
+  const [scheduleName, setScheduleName] = useState('');
+  const servicesRef = useRef<HTMLDivElement | null>(null);
+  const videosRef = useRef<HTMLDivElement | null>(null);
+  const galleryRef = useRef<HTMLDivElement | null>(null);
+  const reviewsRef = useRef<HTMLDivElement | null>(null);
+  const lightboxCloseRef = useRef<HTMLButtonElement | null>(null);
+  const scheduleCloseRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (lightbox) lightboxCloseRef.current?.focus();
+  }, [lightbox]);
+  useEffect(() => {
+    if (scheduleOpen) scheduleCloseRef.current?.focus();
+  }, [scheduleOpen]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLightbox(null);
+        setScheduleOpen(false);
+      }
+      if (lightbox && event.key === 'ArrowRight') {
+        setLightbox((prev) =>
+          prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : prev
+        );
+      }
+      if (lightbox && event.key === 'ArrowLeft') {
+        setLightbox((prev) =>
+          prev
+            ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length }
+            : prev
+        );
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightbox]);
 
   const theme: MinisiteTheme = minisite.theme || {};
   const primaryColor = theme.primaryColor || '#C2410C';
   const secondaryColor = theme.secondaryColor || '#FACC15';
-  const accentColor = theme.accentColor || '#EC4899';
   const backgroundColor = theme.backgroundColor || '#FAF5ED';
   const surfaceColor = theme.surfaceColor || '#FFFFFF';
-  const darkTheme = isDarkHex(backgroundColor) || isDarkHex(surfaceColor);
+  const darkTheme = isDarkHex(backgroundColor);
   const textColor = theme.textColor || (darkTheme ? '#F8FAFC' : '#1E1B18');
   const buttonTextColor = theme.buttonTextColor || pickReadableTextColor(primaryColor);
   const mutedTextColor = darkTheme ? 'rgba(248,250,252,0.72)' : '#64748B';
-
+  const borderColor = darkTheme ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)';
   const serviceCardBg =
     theme.serviceCardBg && /^#[0-9a-fA-F]{6}$/.test(theme.serviceCardBg)
       ? theme.serviceCardBg
       : mixHexColors(surfaceColor, primaryColor, darkTheme ? 0.16 : 0.14);
-
-  const siteStyle = theme.siteStyle || 'vibrante';
-  const isClassicOrShowcase = siteStyle === 'classico' || siteStyle === 'vitrine';
-  const inkBorder = darkTheme
-    ? siteStyle === 'luxo'
-      ? `${primaryColor}55`
-      : 'rgba(255,255,255,0.2)'
-    : isClassicOrShowcase
-      ? 'rgba(15,23,42,0.12)'
-      : '#1E1B18';
-  const tactileShadow = darkTheme
-    ? '0 4px 14px rgba(0,0,0,0.45)'
-    : isClassicOrShowcase
-      ? '0 2px 10px rgba(15,23,42,0.06)'
-      : '3px 3px 0 #1E1B18';
-
   const cardStyle: React.CSSProperties = {
     backgroundColor: surfaceColor,
-    borderColor: inkBorder,
-    borderWidth: '1.5px',
+    borderColor,
+    borderWidth: 1,
     borderStyle: 'solid',
-    boxShadow: tactileShadow,
+    boxShadow: darkTheme ? '0 10px 28px rgba(0,0,0,0.35)' : '0 8px 24px rgba(15,23,42,0.07)',
   };
+  const displayFont = displayFontForSegment(
+    `${minisite.business?.category || ''} ${minisite.templateId || ''}`
+  );
+  const bodyFontStack = getResolvedFontStack(theme.fontFamily) || "'Plus Jakarta Sans', system-ui, sans-serif";
 
-  const getActionButtonStyle = (overrideBg?: string): React.CSSProperties => {
-    const bg = overrideBg || primaryColor;
-    const fg = overrideBg ? '#FFFFFF' : buttonTextColor;
-    if (theme.buttonStyle === 'outline') {
-      return {
-        backgroundColor: surfaceColor,
-        borderColor: overrideBg || primaryColor,
-        borderWidth: '1.5px',
-        borderStyle: 'solid',
-        color: bg,
-        boxShadow: tactileShadow,
-      };
-    }
-    if (theme.buttonStyle === 'soft' && !overrideBg) {
-      return {
-        backgroundColor: mixHexColors(surfaceColor, primaryColor, darkTheme ? 0.25 : 0.16),
-        borderColor: mixHexColors(surfaceColor, primaryColor, 0.35),
-        borderWidth: '1.5px',
-        borderStyle: 'solid',
-        color: darkTheme ? '#F8FAFC' : primaryColor,
-        boxShadow: 'none',
-      };
-    }
-    if (theme.buttonStyle === 'gradient' && !overrideBg) {
-      return {
-        background: `linear-gradient(135deg, ${primaryColor} 0%, ${secondaryColor} 100%)`,
-        borderColor: inkBorder,
-        borderWidth: '1.5px',
-        borderStyle: 'solid',
-        color: fg,
-        boxShadow: tactileShadow,
-      };
-    }
-    return {
-      backgroundColor: bg,
-      borderColor: inkBorder,
-      borderWidth: '1.5px',
-      borderStyle: 'solid',
-      color: fg,
-      boxShadow: tactileShadow,
-    };
-  };
-
-  const radiusClass = getButtonRadiusClass(theme.buttonRadius);
-
-  const coverBlock = minisite.blocks.find((b) => b.blockType === 'capa');
+  const blocks = useMemo(
+    () => [...(minisite.blocks || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
+    [minisite.blocks]
+  );
+  const visible = blocks.filter((b) => b.visible !== false);
+  const coverBlock = visible.find((b) => b.blockType === 'capa');
   const coverImage = theme.coverImage || String(coverBlock?.content?.image || '');
-  const coverVideo = theme.coverVideo || '';
+  const videosBlock = visible.find((b) => b.blockType === 'videos');
+  const videoItems: VideoItem[] = (
+    Array.isArray(videosBlock?.content?.videos) ? (videosBlock!.content.videos as VideoItem[]) : []
+  ).filter((v) => v && typeof v.url === 'string' && v.url);
+  const coverVideo =
+    theme.coverVideo || String(coverBlock?.content?.video || '') || videoItems[0]?.url || '';
   const logoImage = theme.logoImage || '';
-  const heroTitle = minisite.title || String(coverBlock?.content?.title || 'Empresa');
+  const heroTitle =
+    minisite.title || String(coverBlock?.content?.title || minisite.business?.name || 'Empresa');
   const heroSubtitle = String(
     coverBlock?.content?.subtitle || minisite.business?.category || ''
-  );
+  ).trim();
+  const coverImageFit =
+    theme.coverImageFit === 'contain' || coverBlock?.content?.imageFit === 'contain'
+      ? 'contain'
+      : 'cover';
+  const titleLines = splitBrandTitle(heroTitle);
 
-  const whatsappBlock = minisite.blocks.find((b) => b.blockType === 'whatsapp' && b.visible);
+  const whatsappBlock = visible.find((b) => b.blockType === 'whatsapp');
   const rawWhatsappDigits = String(
     minisite.business?.whatsapp || whatsappBlock?.content?.phone || minisite.business?.phone || ''
   ).replace(/\D/g, '');
@@ -229,10 +390,182 @@ export function MinisiteRenderer({
     (rawWhatsappDigits
       ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(whatsappDefaultMessage)}`
       : null);
-  const coverImageFit =
-    theme.coverImageFit === 'contain' || coverBlock?.content?.imageFit === 'contain'
-      ? 'contain'
-      : 'cover';
+  const whatsappLabel = String(whatsappBlock?.content?.label || 'Chamar no WhatsApp');
+
+  const instagramBlock = visible.find((b) => b.blockType === 'botao_instagram');
+  const redesBlock = visible.find((b) => b.blockType === 'redes_sociais');
+  const instagramRaw = String(
+    instagramBlock?.content?.url ||
+      redesBlock?.content?.instagram ||
+      minisite.business?.instagram ||
+      ''
+  ).trim();
+  const instagramUrl = instagramRaw ? normalizeSocialUrl('instagram', instagramRaw) : '';
+  const websiteRaw = String(redesBlock?.content?.website || minisite.business?.website || '').trim();
+  const websiteUrl = validateCommercialLink(
+    websiteRaw.startsWith('http') ? websiteRaw : websiteRaw ? `https://${websiteRaw}` : ''
+  );
+
+  const reviewsBlock = visible.find((b) => b.blockType === 'avaliacoes');
+  const googleReviewsBlock = visible.find((b) => b.blockType === 'avaliacoes_google');
+  const rating =
+    typeof reviewsBlock?.content?.rating === 'number'
+      ? (reviewsBlock.content.rating as number)
+      : typeof googleReviewsBlock?.content?.rating === 'number'
+        ? (googleReviewsBlock.content.rating as number)
+        : null;
+  const userRatingCount =
+    typeof reviewsBlock?.content?.userRatingCount === 'number'
+      ? (reviewsBlock.content.userRatingCount as number)
+      : typeof googleReviewsBlock?.content?.userRatingCount === 'number'
+        ? (googleReviewsBlock.content.userRatingCount as number)
+        : null;
+  const reviewsUri = String(
+    reviewsBlock?.content?.reviewsUri ||
+      googleReviewsBlock?.content?.reviewsUri ||
+      minisite.business?.googleMapsUrl ||
+      ''
+  );
+  const reviewItems: GoogleReviewItem[] = Array.isArray(reviewsBlock?.content?.reviews)
+    ? (reviewsBlock!.content.reviews as GoogleReviewItem[])
+    : [];
+
+  const hoursBlock = visible.find((b) => b.blockType === 'horarios');
+  const weekdayDescriptions: string[] = Array.isArray(hoursBlock?.content?.weekdayDescriptions)
+    ? (hoursBlock!.content.weekdayDescriptions as string[])
+    : [];
+  const openStatus = computeOpenStatus(weekdayDescriptions);
+  const openPill =
+    openStatus.isOpen !== null
+      ? openStatus.label
+      : theme.showOpenBadge && theme.openBadgeText
+        ? theme.openBadgeText
+        : '';
+
+  const addressBlock = visible.find(
+    (b) => b.blockType === 'endereco_mapa' || b.blockType === 'endereco'
+  );
+  const directionsBlock = visible.find((b) => b.blockType === 'como_chegar');
+  const address = String(addressBlock?.content?.address || minisite.business?.address || '').trim();
+  const directionsUrl = String(
+    directionsBlock?.content?.directionsUri ||
+      addressBlock?.content?.directionsUri ||
+      addressBlock?.content?.mapsUrl ||
+      minisite.business?.googleMapsUrl ||
+      (address
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`
+        : '')
+  );
+  const phoneRaw = String(addressBlock?.content?.phone || minisite.business?.phone || '').trim();
+  const phoneHref = phoneRaw ? `tel:${phoneRaw.replace(/\D/g, '')}` : '';
+
+  const serviceBlocks = visible.filter((b) => b.blockType === 'produto_servico');
+  const servicesListBlock = visible.find((b) => b.blockType === 'servicos');
+  const servicesFromList = Array.isArray(servicesListBlock?.content?.items)
+    ? (servicesListBlock!.content.items as Array<Record<string, unknown>>)
+    : [];
+  const galleryBlock = visible.find((b) => b.blockType === 'galeria');
+  const galleryImages: GalleryPhotoItem[] = (
+    Array.isArray(galleryBlock?.content?.images)
+      ? (galleryBlock!.content.images as GalleryPhotoItem[])
+      : []
+  ).filter((img) => img && img.url);
+  const services = [
+    ...serviceBlocks.map((b) => ({
+      name: String(b.content?.name || 'Serviço'),
+      description: String(b.content?.description || ''),
+      price: String(b.content?.price || ''),
+      duration: String(b.content?.duration || ''),
+      image: String(b.content?.image || ''),
+    })),
+    ...servicesFromList.map((item) => ({
+      name: String(item.name || 'Serviço'),
+      description: String(item.description || ''),
+      price: String(item.price || ''),
+      duration: String(item.duration || ''),
+      image: String(item.image || ''),
+    })),
+  ].filter((svc) => svc.name.trim());
+  const sectionTitleBlock = visible.find((b) => b.blockType === 'titulo_secao');
+  const textBlocks = visible.filter(
+    (b) => b.blockType === 'texto' && String(b.content?.body || '').trim()
+  );
+
+  const imagePool = [
+    ...galleryImages.map((img) => img.url),
+    ...services.map((svc) => svc.image).filter(Boolean),
+    ...videoItems.map((v) => v.posterUrl || '').filter(Boolean),
+    coverImage,
+    logoImage,
+  ].filter(Boolean);
+
+  const whatsappOnlyContact = Boolean(
+    whatsappHref && !instagramUrl && !websiteUrl && !address && rating === null
+  );
+  const primaryLabel = whatsappOnlyContact
+    ? 'Falar pelo WhatsApp'
+    : primaryCtaLabelFor(`${minisite.business?.category || ''} ${minisite.templateId || ''}`);
+  const fallbackPrimary = instagramUrl
+    ? { label: 'Ver Instagram', href: instagramUrl }
+    : websiteUrl
+      ? { label: 'Visitar site', href: websiteUrl }
+      : phoneHref
+        ? { label: 'Ligar agora', href: phoneHref }
+        : directionsUrl
+          ? { label: 'Como chegar', href: directionsUrl }
+          : null;
+
+  const tiles = buildQuickTiles({
+    whatsappHref,
+    instagramUrl,
+    directionsUrl,
+    reviewsUrl: reviewsUri,
+    hasRating: rating !== null,
+    hasHours: weekdayDescriptions.length > 0,
+    hasServices: services.length > 0,
+    hasVideos: videoItems.length > 0,
+    hasGallery: galleryImages.length > 0,
+    images: imagePool,
+  });
+
+  const consumed = new Set<MinisiteBlockData>(
+    [
+      coverBlock,
+      whatsappBlock,
+      instagramBlock,
+      reviewsBlock,
+      googleReviewsBlock,
+      hoursBlock,
+      addressBlock,
+      directionsBlock,
+      galleryBlock,
+      videosBlock,
+      servicesListBlock,
+      sectionTitleBlock,
+      ...serviceBlocks,
+      ...textBlocks,
+    ].filter(Boolean) as MinisiteBlockData[]
+  );
+  const extraBlocks = visible.filter((b) => !consumed.has(b));
+
+  const scheduleDays = useMemo(
+    () => buildScheduleDayOptions(weekdayDescriptions, new Date(), 7),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [weekdayDescriptions.join('|')]
+  );
+  const selectedDay = scheduleDays[scheduleDay] || scheduleDays[0];
+  const scheduleMessage =
+    selectedDay && scheduleName.trim() && scheduleTime.trim()
+      ? buildScheduleMessage({
+          brandName: heroTitle,
+          customerName: scheduleName,
+          dayLabel: selectedDay.label,
+          dateLabel: selectedDay.dateLabel,
+          timeLabel: scheduleTime,
+        })
+      : '';
+  const scheduleHref =
+    whatsappHref && scheduleMessage ? withWhatsappMessage(whatsappHref, scheduleMessage) : null;
 
   const handleCopy = (id: string, value: string) => {
     if (!value) return;
@@ -241,741 +574,732 @@ export function MinisiteRenderer({
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
-  const visibleBlocks = minisite.blocks.filter((b) => b.blockType !== 'capa' && b.visible);
-
-  // Group consecutive `produto_servico` blocks into a clean 2-column grid
-  type RenderChunk =
-    | { kind: 'single'; block: MinisiteBlockData; idx: number }
-    | { kind: 'service_grid'; items: Array<{ block: MinisiteBlockData; idx: number }> };
-
-  const chunks: RenderChunk[] = [];
-  for (let i = 0; i < visibleBlocks.length; i++) {
-    const blk = visibleBlocks[i];
-    if (blk.blockType === 'produto_servico') {
-      const last = chunks[chunks.length - 1];
-      if (last && last.kind === 'service_grid') {
-        last.items.push({ block: blk, idx: i });
-      } else {
-        chunks.push({ kind: 'service_grid', items: [{ block: blk, idx: i }] });
-      }
-    } else {
-      chunks.push({ kind: 'single', block: blk, idx: i });
-    }
+  const heroBadges: string[] = [];
+  if (rating !== null) {
+    heroBadges.push(
+      `${rating.toFixed(1).replace('.', ',')} no Google${userRatingCount ? ` · ${userRatingCount} avaliações` : ''}`
+    );
   }
+  if (minisite.business?.category) heroBadges.push(minisite.business.category);
+  if (instagramUrl && instagramRaw.includes('@')) heroBadges.push(instagramRaw);
 
-  const hasHeroMedia = Boolean(coverVideo || coverImage);
-  const heroBgColor =
-    theme.heroStyle === 'minimal' && !hasHeroMedia ? surfaceColor : primaryColor;
-  const heroInkColor = hasHeroMedia
-    ? '#FFFFFF'
-    : pickReadableTextColor(heroBgColor);
-  const heroSubInkColor =
-    heroInkColor === '#FFFFFF' ? 'rgba(255,255,255,0.92)' : mutedTextColor;
+  const primaryButton = (className: string) =>
+    whatsappHref && !whatsappOnlyContact ? (
+      <button
+        type="button"
+        onClick={() => setScheduleOpen(true)}
+        className={className}
+        style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+      >
+        <Calendar className="w-4 h-4 shrink-0" />
+        <span>{primaryLabel}</span>
+      </button>
+    ) : whatsappHref ? (
+      <a
+        href={whatsappHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+        style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+      >
+        <MessageCircle className="w-4 h-4 shrink-0" />
+        <span>{primaryLabel}</span>
+      </a>
+    ) : fallbackPrimary ? (
+      <a
+        href={fallbackPrimary.href}
+        target={fallbackPrimary.href.startsWith('tel:') ? undefined : '_blank'}
+        rel="noopener noreferrer"
+        className={className}
+        style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+      >
+        <span>{fallbackPrimary.label}</span>
+      </a>
+    ) : null;
+
+  const whatsappButton = (className: string, label = 'Chamar no WhatsApp') =>
+    whatsappHref && !whatsappOnlyContact ? (
+      <a
+        href={whatsappHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+        style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
+      >
+        <MessageCircle className="w-4 h-4 shrink-0" />
+        <span>{label}</span>
+      </a>
+    ) : null;
+
+  const tileIcon = (kind: QuickTileKind) => {
+    switch (kind) {
+      case 'whatsapp':
+        return <MessageCircle className="w-4 h-4" />;
+      case 'instagram':
+        return <InstagramLogo className="w-4 h-4" />;
+      case 'directions':
+        return <Navigation className="w-4 h-4" />;
+      case 'reviews':
+        return <Star className="w-4 h-4" />;
+      case 'hours':
+        return <Clock className="w-4 h-4" />;
+      case 'videos':
+        return <Play className="w-4 h-4" />;
+      case 'gallery':
+        return <ImageIcon className="w-4 h-4" />;
+      default:
+        return <LayoutGrid className="w-4 h-4" />;
+    }
+  };
+
+  const sectionClass = compact ? 'px-5 py-8' : 'px-6 py-12';
+  const hasFixedBar = Boolean(whatsappHref || fallbackPrimary);
 
   return (
     <div
-      className="relative flex flex-col min-h-full"
-      style={{
-        backgroundColor,
-        color: textColor,
-        fontFamily: getResolvedFontStack(theme.fontFamily),
-      }}
+      className="relative flex flex-col min-h-full w-full max-w-[480px] mx-auto"
+      style={{ backgroundColor, color: textColor, fontFamily: bodyFontStack }}
     >
-      {/* Unified Hero Cover Card with Upper-Left Logo, Name & Description */}
-      <div className={compact ? 'p-3 pb-1' : 'p-4 pb-2'}>
-        <div
-          className={`relative rounded-3xl overflow-hidden border flex flex-col justify-between ${
-            hasHeroMedia ? 'min-h-[245px]' : 'min-h-[168px]'
-          } ${compact ? 'p-4' : 'p-5'}`}
-          style={{
-            borderColor: inkBorder,
-            backgroundColor: heroBgColor,
-            boxShadow: tactileShadow,
-          }}
-        >
-          {coverVideo ? (
-            <video
-              src={coverVideo}
-              autoPlay
-              muted
-              loop
-              playsInline
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-          ) : coverImage ? (
-            coverImageFit === 'contain' ? (
-              <div className="absolute inset-0 flex items-center justify-center p-6" aria-hidden="true">
-                <ResilientImage
-                  src={coverImage}
-                  alt={heroTitle}
-                  variant="cover"
-                  fallbackLabel="Imagem indisponível"
-                  referrerPolicy="no-referrer"
-                  className="max-w-full max-h-full w-auto h-auto object-contain rounded-2xl"
-                />
-              </div>
-            ) : (
+      {/* ---------- Hero ---------- */}
+      <header
+        className={`relative overflow-hidden flex flex-col ${
+          compact ? 'min-h-[600px]' : 'min-h-[92svh]'
+        }`}
+        style={{
+          background: `linear-gradient(160deg, ${mixHexColors(primaryColor, '#000000', 0.25)} 0%, ${primaryColor} 55%, ${mixHexColors(primaryColor, secondaryColor, 0.35)} 100%)`,
+        }}
+      >
+        {coverVideo ? (
+          <AutoplayVideo
+            src={coverVideo}
+            poster={coverImage || undefined}
+            label={`Vídeo de ${heroTitle}`}
+            reducedMotion={reducedMotion}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : coverImage ? (
+          coverImageFit === 'contain' ? (
+            <div className="absolute inset-0 flex items-start justify-center pt-14 px-8" aria-hidden="true">
               <ResilientImage
                 src={coverImage}
                 alt={heroTitle}
                 variant="cover"
                 fallbackLabel="Imagem indisponível"
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover"
+                className="max-w-full max-h-[52%] w-auto h-auto object-contain rounded-[28px]"
               />
-            )
-          ) : null}
+            </div>
+          ) : (
+            <ResilientImage
+              src={coverImage}
+              alt={heroTitle}
+              variant="cover"
+              fallbackLabel="Imagem indisponível"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+          )
+        ) : null}
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0) 32%, rgba(0,0,0,0.18) 55%, rgba(0,0,0,0.82) 100%)',
+          }}
+        />
 
-          {hasHeroMedia && (
-            <div
-              className="absolute inset-0 pointer-events-none"
-              style={{
-                background:
-                  coverImageFit === 'contain'
-                    ? `linear-gradient(180deg, ${primaryColor}59 0%, ${primaryColor}8C 55%, ${primaryColor}D9 100%)`
-                    : `linear-gradient(180deg, ${primaryColor}9E 0%, ${primaryColor}CC 52%, ${primaryColor}EB 100%)`,
-              }}
+        <div className="relative z-10 flex flex-wrap items-center gap-2 px-5 pt-5">
+          {minisite.status === 'demonstracao' && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold text-white bg-white/20 backdrop-blur-md border border-white/30">
+              Demonstração
+            </span>
+          )}
+          {openPill && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold text-white bg-white/20 backdrop-blur-md border border-white/30">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: openStatus.isOpen === false ? '#F87171' : '#4ADE80' }}
+              />
+              {openPill}
+            </span>
+          )}
+        </div>
+
+        <div className="relative z-10 mt-auto px-6 pb-8 pt-24 text-center flex flex-col items-center">
+          {logoImage && (
+            <ResilientImage
+              src={logoImage}
+              alt={heroTitle}
+              variant="avatar"
+              referrerPolicy="no-referrer"
+              className={`w-14 h-14 rounded-xl border-2 border-white shrink-0 bg-white shadow-md mb-4 ${
+                coverImageFit === 'contain' ? 'object-contain p-0.5' : 'object-cover'
+              }`}
+              fallback={<span className="hidden" />}
             />
           )}
-
-          <div className="relative z-10 flex flex-col items-start gap-2.5">
-            {theme.showOpenBadge && theme.openBadgeText && (
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-xs"
-                style={{
-                  backgroundColor: secondaryColor,
-                  color: pickReadableTextColor(secondaryColor),
-                }}
-              >
-                {/aberto/i.test(theme.openBadgeText) ? (
-                  <Flame className="w-3 h-3 shrink-0" />
-                ) : (
-                  <Clock className="w-3 h-3 shrink-0" />
-                )}
-                <span>{theme.openBadgeText}</span>
+          <h1
+            className="text-[44px] leading-[0.98] font-extrabold text-white"
+            style={{
+              fontFamily: displayFont.cssStack,
+              fontWeight: displayFont.weight,
+              letterSpacing: displayFont.letterSpacing,
+              textTransform: displayFont.textTransform,
+              textShadow: '0 2px 18px rgba(0,0,0,0.35)',
+            }}
+          >
+            <span className="block">{titleLines.first}</span>
+            {titleLines.second && (
+              <span className="block" style={{ color: secondaryColor }}>
+                {titleLines.second}
               </span>
             )}
-
-            {logoImage && (
-              <ResilientImage
-                src={logoImage}
-                alt={heroTitle}
-                variant="avatar"
-                referrerPolicy="no-referrer"
-                className={`w-14 h-14 rounded-xl border-2 border-white shrink-0 bg-white shadow-sm ${
-                  coverImageFit === 'contain' ? 'object-contain p-0.5' : 'object-cover'
-                }`}
-                fallback={
-                  <div
-                    className="w-14 h-14 rounded-xl border-2 border-white shrink-0 flex items-center justify-center text-base font-extrabold shadow-sm"
-                    style={{
-                      backgroundColor: surfaceColor,
-                      color: primaryColor,
-                    }}
-                  >
-                    {heroTitle.slice(0, 2).toUpperCase()}
-                  </div>
-                }
-              />
-            )}
-
-            <div className="space-y-1.5 w-full">
-              <h1
-                className="text-2xl sm:text-[26px] font-extrabold leading-tight tracking-tight"
-                style={{ color: heroInkColor }}
-              >
-                {heroTitle}
-              </h1>
-
-              {heroSubtitle && (
-                <p
-                  className="text-xs sm:text-[13px] leading-relaxed"
-                  style={{ color: heroSubInkColor }}
+          </h1>
+          {heroSubtitle && (
+            <p className="mt-3 text-[15px] leading-relaxed text-white/92 max-w-[340px]">
+              {heroSubtitle}
+            </p>
+          )}
+          {heroBadges.length > 0 && (
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {heroBadges.slice(0, 3).map((badge) => (
+                <span
+                  key={badge}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold text-white bg-white/18 backdrop-blur-md border border-white/25"
                 >
-                  {heroSubtitle}
-                </p>
-              )}
+                  <Check className="w-3 h-3 shrink-0" />
+                  {badge}
+                </span>
+              ))}
             </div>
+          )}
+          <div className="mt-6 w-full flex flex-col gap-2.5">
+            {primaryButton(
+              'w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold shadow-lg cursor-pointer'
+            )}
+            {whatsappButton(
+              'w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold shadow-lg',
+              whatsappLabel === 'WhatsApp' ? 'Chamar no WhatsApp' : whatsappLabel
+            )}
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* Ordered Content Blocks */}
-      <div
-        className={
-          compact
-            ? 'px-3 py-3 space-y-3 flex-1 pb-20'
-            : 'px-4 py-4 space-y-3.5 flex-1 pb-24'
-        }
-      >
-        {chunks.map((chunk, chunkIdx) => {
-          if (chunk.kind === 'service_grid') {
-            const isCarousel = theme.servicesLayout === 'carousel';
-            return (
-              <div
-                key={`svc-grid-${chunkIdx}`}
-                className={
-                  isCarousel
-                    ? 'flex gap-3 overflow-x-auto snap-x pb-1.5 pt-0.5'
-                    : 'grid grid-cols-2 gap-3 pt-0.5'
-                }
+      {/* ---------- Tudo num toque ---------- */}
+      {tiles.length > 0 && (
+        <section className={sectionClass} aria-label="Tudo num toque">
+          <SectionHeader
+            eyebrow="Acesso rápido"
+            title="Tudo num"
+            titleAccent="toque"
+            subtitle="Os caminhos principais da marca, sem procurar menu."
+            primaryColor={primaryColor}
+            textColor={textColor}
+            mutedTextColor={mutedTextColor}
+            displayFontStack={displayFont.cssStack}
+          />
+          <div className="mt-6">
+            {whatsappHref && !whatsappOnlyContact ? (
+              <button
+                type="button"
+                onClick={() => setScheduleOpen(true)}
+                className="w-full flex items-center justify-between gap-3 px-5 py-4 rounded-[20px] text-left cursor-pointer"
+                style={{ backgroundColor: primaryColor, color: buttonTextColor }}
               >
-                {chunk.items.map(({ block, idx }) => {
-                  const c = block.content || {};
-                  const key = block.id ?? block.clientKey ?? `svc-${idx}`;
-                  const image = String(c.image || '');
-                  const price = String(c.price || '');
-                  const serviceName = String(c.name || 'Serviço');
-                  const initial = serviceName.trim().charAt(0).toUpperCase() || 'S';
-                  return (
-                    <div
-                      key={key}
-                      className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
-                        isCarousel ? 'w-[195px] shrink-0 snap-start' : ''
-                      }`}
-                      style={{
-                        backgroundColor: serviceCardBg,
-                        borderColor: inkBorder,
-                        borderWidth: '1.5px',
-                        borderStyle: 'solid',
-                        boxShadow: tactileShadow,
-                      }}
-                    >
-                      <div className="space-y-2">
-                        {image ? (
-                          <ResilientImage
-                            src={image}
-                            alt={serviceName}
-                            variant="thumb"
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            className="w-10 h-10 rounded-xl object-cover border"
-                            style={{ borderColor: inkBorder }}
-                            fallback={
-                              <div
-                                className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-extrabold"
-                                style={{
-                                  backgroundColor: primaryColor,
-                                  color: buttonTextColor,
-                                }}
-                              >
-                                {initial}
-                              </div>
-                            }
-                          />
-                        ) : (
-                          <div
-                            className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-extrabold"
-                            style={{
-                              backgroundColor: primaryColor,
-                              color: buttonTextColor,
-                            }}
-                          >
-                            {initial}
-                          </div>
-                        )}
-                        <div>
-                          <div
-                            className="text-xs sm:text-[13px] font-extrabold leading-snug"
-                            style={{ color: textColor }}
-                          >
-                            {serviceName}
-                          </div>
-                          {Boolean(c.description) && (
-                            <p
-                              className="text-[11px] mt-1 leading-relaxed line-clamp-3"
-                              style={{ color: mutedTextColor }}
-                            >
-                              {String(c.description)}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      {price && (
-                        <div
-                          className="text-xs font-extrabold tabular-nums"
-                          style={{ color: primaryColor }}
-                        >
-                          {price}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          }
-
-          const { block, idx } = chunk;
-          const c = block.content || {};
-          const key = block.id ?? block.clientKey ?? `${block.blockType}-${idx}`;
-
-          if (block.blockType === 'botao_link') {
-            const url = validateCommercialLink(String(c.url || '')) || '#';
-            return (
+                <span>
+                  <span className="block text-base font-extrabold">{primaryLabel}</span>
+                  <span className="block text-xs opacity-85 mt-0.5">
+                    Escolha dia e horário e confirme no WhatsApp.
+                  </span>
+                </span>
+                <Calendar className="w-6 h-6 shrink-0" />
+              </button>
+            ) : whatsappHref ? (
               <a
-                key={key}
-                href={url}
-                target={url !== '#' ? '_blank' : undefined}
-                rel="noopener noreferrer"
-                className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold transition-transform active:translate-y-[1px] ${radiusClass}`}
-                style={getActionButtonStyle()}
-              >
-                {renderLinkIcon(String(c.icon || 'link'))}
-                <span>{String(c.label || 'Acessar link')}</span>
-              </a>
-            );
-          }
-
-          if (
-            block.blockType === 'botao_instagram' ||
-            block.blockType === 'botao_tiktok' ||
-            block.blockType === 'botao_youtube' ||
-            block.blockType === 'botao_facebook'
-          ) {
-            const networkMap: Record<
-              string,
-              { key: SocialNetworkKey; defaultLabel: string; icon: React.ReactNode }
-            > = {
-              botao_instagram: {
-                key: 'instagram',
-                defaultLabel: 'Instagram',
-                icon: <InstagramLogo className="w-4 h-4 shrink-0" />,
-              },
-              botao_tiktok: {
-                key: 'tiktok',
-                defaultLabel: 'TikTok',
-                icon: <TikTokLogo className="w-4 h-4 shrink-0" />,
-              },
-              botao_youtube: {
-                key: 'youtube',
-                defaultLabel: 'YouTube',
-                icon: <YouTubeLogo className="w-4 h-4 shrink-0" />,
-              },
-              botao_facebook: {
-                key: 'facebook',
-                defaultLabel: 'Facebook',
-                icon: <FacebookLogo className="w-4 h-4 shrink-0" />,
-              },
-            };
-            const meta = networkMap[block.blockType];
-            const rawTarget = String(c.url || c.account || '').trim();
-            const href = rawTarget ? normalizeSocialUrl(meta.key, rawTarget) : '#';
-            const hasHref = href !== '#';
-            return (
-              <a
-                key={key}
-                href={href}
-                target={hasHref ? '_blank' : undefined}
-                rel="noopener noreferrer"
-                className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold transition-transform active:translate-y-[1px] ${radiusClass}`}
-                style={getActionButtonStyle()}
-              >
-                {meta.icon}
-                <span>{String(c.label || meta.defaultLabel)}</span>
-              </a>
-            );
-          }
-
-          if (block.blockType === 'whatsapp') {
-            const digits = String(c.phone || rawWhatsappDigits).replace(/\D/g, '');
-            const exactUrl = validateWhatsappUrl(String(c.url || ''))?.url;
-            const href =
-              exactUrl ||
-              (digits
-                ? `https://wa.me/${digits}?text=${encodeURIComponent(
-                    String(c.message || `Olá! Gostaria de falar com ${heroTitle}.`)
-                  )}`
-                : '#');
-            return (
-              <a
-                key={key}
-                href={href}
-                target={href !== '#' ? '_blank' : undefined}
-                rel="noopener noreferrer"
-                className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold transition-transform active:translate-y-[1px] ${radiusClass}`}
-                style={getActionButtonStyle('#22C55E')}
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>{String(c.label || 'WhatsApp')}</span>
-              </a>
-            );
-          }
-
-          if (block.blockType === 'avaliacoes_google') {
-            const uri = String(
-              c.writeReviewUri || c.reviewsUri || minisite.business?.googleMapsUrl || '#'
-            );
-            return (
-              <a
-                key={key}
-                href={uri}
+                href={whatsappHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold transition-transform active:translate-y-[1px] ${radiusClass}`}
-                style={getActionButtonStyle()}
+                className="w-full flex items-center justify-between gap-3 px-5 py-4 rounded-[20px]"
+                style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
               >
-                <Star className="w-4 h-4" />
-                <span>{String(c.label || 'Nos avalie no Google')}</span>
+                <span>
+                  <span className="block text-base font-extrabold">Falar pelo WhatsApp</span>
+                  <span className="block text-xs opacity-90 mt-0.5">
+                    Resposta direta da marca, sem cadastro.
+                  </span>
+                </span>
+                <MessageCircle className="w-6 h-6 shrink-0" />
               </a>
-            );
-          }
-
-          if (block.blockType === 'como_chegar') {
-            const uri = String(
-              c.directionsUri ||
-                minisite.business?.googleMapsUrl ||
-                (c.address
-                  ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                      String(c.address)
-                    )}`
-                  : '#')
-            );
-            return (
+            ) : fallbackPrimary ? (
               <a
-                key={key}
-                href={uri}
-                target="_blank"
+                href={fallbackPrimary.href}
+                target={fallbackPrimary.href.startsWith('tel:') ? undefined : '_blank'}
                 rel="noopener noreferrer"
-                className={`w-full flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold transition-transform active:translate-y-[1px] ${radiusClass}`}
-                style={getActionButtonStyle()}
+                className="w-full flex items-center justify-between gap-3 px-5 py-4 rounded-[20px]"
+                style={{ backgroundColor: primaryColor, color: buttonTextColor }}
               >
-                <MapPin className="w-4 h-4" />
-                <span>{String(c.label || 'Como chegar')}</span>
+                <span className="text-base font-extrabold">{fallbackPrimary.label}</span>
+                <ArrowRight className="w-6 h-6 shrink-0" />
               </a>
-            );
-          }
+            ) : null}
 
-          if (block.blockType === 'titulo_secao') {
-            return (
-              <div key={key} className="pt-3 pb-0.5">
-                <h2
-                  className="text-base sm:text-lg font-extrabold tracking-tight"
-                  style={{ color: textColor }}
+            <div className="mt-2.5 grid grid-cols-3 gap-2.5">
+              {tiles.map((tile) => (
+                <a
+                  key={tile.kind}
+                  href={tile.href}
+                  target={tile.external ? '_blank' : undefined}
+                  rel={tile.external ? 'noopener noreferrer' : undefined}
+                  aria-label={tile.label}
+                  className="relative block aspect-[3/4] rounded-[18px] overflow-hidden"
+                  style={{
+                    background: `linear-gradient(160deg, ${primaryColor}, ${mixHexColors(primaryColor, secondaryColor, 0.45)})`,
+                  }}
                 >
-                  {String(c.title || 'Serviços')}
-                </h2>
-                {Boolean(c.subtitle) && (
-                  <p className="text-xs mt-0.5" style={{ color: mutedTextColor }}>
-                    {String(c.subtitle)}
+                  {tile.imageUrl && (
+                    <ResilientImage
+                      src={tile.imageUrl}
+                      alt=""
+                      variant="thumb"
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover"
+                      fallback={<span className="absolute inset-0" />}
+                    />
+                  )}
+                  <span
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, rgba(0,0,0,0.05) 40%, rgba(0,0,0,0.72) 100%)',
+                    }}
+                  />
+                  <span className="absolute top-2 left-2 w-7 h-7 rounded-full bg-white/25 backdrop-blur-md border border-white/30 text-white flex items-center justify-center">
+                    {tileIcon(tile.kind)}
+                  </span>
+                  <span className="absolute left-2.5 right-2 bottom-2.5 text-white text-[13px] font-extrabold leading-tight">
+                    {tile.label}
+                  </span>
+                </a>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Avaliações no Google ---------- */}
+      {rating !== null && (
+        <section id="avaliacoes" className={`${sectionClass} pt-0`} aria-label="Avaliações no Google">
+          <div className="rounded-[24px] p-5" style={cardStyle}>
+            <div className="flex items-center gap-4">
+              <div
+                className="text-[52px] leading-none font-extrabold tabular-nums"
+                style={{ color: textColor, fontFamily: displayFont.cssStack }}
+              >
+                {rating.toFixed(1).replace('.', ',')}
+              </div>
+              <div className="min-w-0">
+                <div className="flex gap-0.5" aria-label={`${rating.toFixed(1)} de 5 estrelas`}>
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <Star
+                      key={i}
+                      className="w-4 h-4 text-amber-500"
+                      fill={i < Math.round(rating) ? '#F59E0B' : 'none'}
+                    />
+                  ))}
+                </div>
+                <p className="mt-1 text-sm font-bold" style={{ color: textColor }}>
+                  Avaliações no Google
+                </p>
+                {userRatingCount !== null && (
+                  <p className="text-xs" style={{ color: mutedTextColor }}>
+                    {userRatingCount} avaliações de clientes
                   </p>
                 )}
               </div>
-            );
-          }
+            </div>
+            {reviewsUri && (
+              <a
+                href={reviewsUri}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full text-sm font-extrabold border"
+                style={{ borderColor: primaryColor, color: primaryColor }}
+              >
+                Ver no Google
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
 
-          if (block.blockType === 'servicos') {
-            const items = Array.isArray(c.items)
-              ? (c.items as Array<{ name: string; description?: string }>)
-              : [];
-            if (items.length === 0) return null;
-            return (
-              <div key={key} className="grid grid-cols-2 gap-3">
-                {items.map((svc, idxSvc) => {
-                  const initial = (svc.name || 'S').trim().charAt(0).toUpperCase();
-                  return (
-                    <div
-                      key={idxSvc}
-                      className="rounded-2xl p-3.5 space-y-2"
-                      style={{
-                        backgroundColor: serviceCardBg,
-                        borderColor: inkBorder,
-                        borderWidth: '1.5px',
-                        borderStyle: 'solid',
-                        boxShadow: tactileShadow,
-                      }}
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-extrabold"
-                        style={{ backgroundColor: primaryColor, color: buttonTextColor }}
-                      >
-                        {initial}
+          {reviewItems.length > 0 && (
+            <>
+              <div className="mt-8">
+                <SectionHeader
+                  eyebrow="Quem conhece"
+                  title={String(reviewsBlock?.content?.title || 'Quem visita recomenda')}
+                  subtitle={
+                    String(reviewsBlock?.content?.subtitle || '') ||
+                    'Avaliações reais de clientes no Google.'
+                  }
+                  primaryColor={primaryColor}
+                  textColor={textColor}
+                  mutedTextColor={mutedTextColor}
+                  displayFontStack={displayFont.cssStack}
+                  onPrev={() => scrollCarousel(reviewsRef, -1)}
+                  onNext={() => scrollCarousel(reviewsRef, 1)}
+                />
+              </div>
+              <div
+                ref={reviewsRef}
+                className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
+              >
+                {reviewItems.slice(0, 6).map((rev, idx) => (
+                  <article
+                    key={idx}
+                    className="w-[78%] shrink-0 snap-start rounded-[24px] p-5 flex flex-col gap-3"
+                    style={cardStyle}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex gap-0.5">
+                        {Array.from({ length: Math.max(1, Math.min(5, Math.round(rev.rating || 5))) }).map(
+                          (_, sIdx) => (
+                            <Star key={sIdx} className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                          )
+                        )}
                       </div>
-                      <div className="text-xs font-extrabold" style={{ color: textColor }}>
-                        {svc.name}
-                      </div>
-                      {svc.description && (
-                        <div className="text-[11px]" style={{ color: mutedTextColor }}>
-                          {svc.description}
-                        </div>
+                      {rev.relativeTime && (
+                        <span className="text-[11px]" style={{ color: mutedTextColor }}>
+                          {rev.relativeTime}
+                        </span>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            );
-          }
-
-          if (block.blockType === 'texto') {
-            const body = String(c.body || '').trim();
-            if (!body) return null;
-            const customTitle = String(c.title || '').trim();
-            return (
-              <div key={key} className="py-1.5 space-y-1">
-                {customTitle && customTitle.toLowerCase() !== 'sobre nós' && (
-                  <div
-                    className="text-xs font-bold uppercase tracking-wider"
-                    style={{ color: primaryColor }}
-                  >
-                    {customTitle}
-                  </div>
-                )}
-                <p
-                  className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-line"
-                  style={{ color: textColor }}
-                >
-                  {body}
-                </p>
-              </div>
-            );
-          }
-
-          if (block.blockType === 'avaliacoes') {
-            const rating = typeof c.rating === 'number' ? c.rating : null;
-            const userRatingCount = typeof c.userRatingCount === 'number' ? c.userRatingCount : null;
-            const reviewsUri = String(
-              c.reviewsUri || minisite.business?.googleMapsUrl || ''
-            );
-            const writeReviewUri = String(c.writeReviewUri || '');
-            const reviews = Array.isArray(c.reviews) ? (c.reviews as GoogleReviewItem[]) : [];
-
-            return (
-              <div key={key} className="pt-2 space-y-2.5">
-                <div className="flex items-end justify-between gap-2">
-                  <div>
-                    <h3
-                      className="text-base sm:text-lg font-extrabold tracking-tight"
-                      style={{ color: textColor }}
-                    >
-                      {String(c.title || 'Quem conhece recomenda')}
-                    </h3>
-                    {rating != null && (
-                      <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-xs">
-                        <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                        <span className="font-bold tabular-nums">{rating.toFixed(1)}</span>
-                        <span style={{ color: mutedTextColor }}>
-                          ({userRatingCount ?? 0} avaliações · Fonte: Google)
-                        </span>
-                      </div>
+                    {rev.text && (
+                      <p className="text-sm leading-relaxed" style={{ color: textColor }}>
+                        “{rev.text}”
+                      </p>
                     )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {reviewsUri && (
-                      <a
-                        href={reviewsUri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] font-bold inline-flex items-center gap-1 hover:underline"
-                        style={{ color: primaryColor }}
-                      >
-                        <span>Ver no Google</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                {reviews.length > 0 ? (
-                  <div className="flex gap-3 overflow-x-auto snap-x pb-2 -mx-1 px-1">
-                    {reviews.slice(0, 5).map((rev, rIdx) => {
-                      const authorInitial = (rev.authorName || 'C').trim().charAt(0).toUpperCase();
-                      const starCount = Math.max(1, Math.min(5, Math.round(rev.rating || 5)));
-                      return (
-                        <div
-                          key={rIdx}
-                          className="min-w-[240px] max-w-[270px] shrink-0 snap-start rounded-2xl p-4 flex flex-col justify-between gap-3"
-                          style={cardStyle}
-                        >
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-0.5">
-                                {Array.from({ length: starCount }).map((_, sIdx) => (
-                                  <Star
-                                    key={sIdx}
-                                    className="w-3.5 h-3.5 text-amber-500 fill-amber-500"
-                                  />
-                                ))}
-                              </div>
-                              {rev.relativeTime && (
-                                <span
-                                  className="text-[10px] truncate"
-                                  style={{ color: mutedTextColor }}
-                                >
-                                  {rev.relativeTime}
-                                </span>
-                              )}
-                            </div>
-                            {rev.text ? (
-                              <p
-                                className="text-xs leading-relaxed line-clamp-4"
-                                style={{ color: textColor }}
-                              >
-                                “{rev.text}”
-                              </p>
-                            ) : (
-                              <p className="text-[11px] italic" style={{ color: mutedTextColor }}>
-                                Avaliação com {starCount} estrelas no Google Maps.
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pt-1">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {rev.authorPhotoUri ? (
-                                <ResilientImage
-                                  src={rev.authorPhotoUri}
-                                  alt={rev.authorName}
-                                  variant="avatar"
-                                  loading="lazy"
-                                  referrerPolicy="no-referrer"
-                                  className="w-6 h-6 rounded-full object-cover shrink-0 border"
-                                  style={{ borderColor: inkBorder }}
-                                  fallback={
-                                    <span
-                                      className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0"
-                                      style={{
-                                        backgroundColor: primaryColor,
-                                        color: buttonTextColor,
-                                      }}
-                                    >
-                                      {authorInitial}
-                                    </span>
-                                  }
-                                />
-                              ) : (
-                                <span
-                                  className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0"
-                                  style={{
-                                    backgroundColor: primaryColor,
-                                    color: buttonTextColor,
-                                  }}
-                                >
-                                  {authorInitial}
-                                </span>
-                              )}
-                              {rev.authorUri ? (
-                                <a
-                                  href={rev.authorUri}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-xs font-bold truncate hover:underline"
-                                  style={{ color: textColor }}
-                                >
-                                  {rev.authorName}
-                                </a>
-                              ) : (
-                                <span
-                                  className="text-xs font-bold truncate"
-                                  style={{ color: textColor }}
-                                >
-                                  {rev.authorName}
-                                </span>
-                              )}
-                            </div>
-                            {(rev.reviewUri || reviewsUri) && (
-                              <a
-                                href={rev.reviewUri || reviewsUri}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title="Abrir avaliação original no Google"
-                                className="text-[10px] font-semibold shrink-0 hover:underline"
-                                style={{ color: primaryColor }}
-                              >
-                                Google
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="rounded-2xl p-3.5 text-xs flex items-center justify-between gap-2" style={cardStyle}>
-                    <span style={{ color: mutedTextColor }}>
-                      Confira os comentários e avaliações completos diretamente no Google.
-                    </span>
-                    {(writeReviewUri || reviewsUri) && (
-                      <a
-                        href={reviewsUri || writeReviewUri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-bold shrink-0 hover:underline"
-                        style={{ color: primaryColor }}
-                      >
-                        Abrir ficha
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          }
-
-          if (block.blockType === 'galeria') {
-            const images = Array.isArray(c.images) ? (c.images as GalleryPhotoItem[]) : [];
-            if (images.length === 0) return null;
-            return (
-              <div key={key} className="space-y-1.5 pt-1">
-                <div className="flex gap-2.5 overflow-x-auto snap-x pb-1">
-                  {images.map((img, gIdx) => (
-                    <div key={gIdx} className="w-[205px] sm:w-[230px] shrink-0 snap-start flex flex-col gap-1.5">
-                      <div
-                        className="w-full aspect-[16/10] rounded-2xl overflow-hidden border"
-                        style={{ borderColor: inkBorder }}
-                      >
+                    <div className="mt-auto flex items-center gap-2">
+                      {rev.authorPhotoUri ? (
                         <ResilientImage
-                          src={img.url}
-                          alt={img.caption || `${heroTitle} foto ${gIdx + 1}`}
-                          variant="gallery"
+                          src={rev.authorPhotoUri}
+                          alt={rev.authorName}
+                          variant="avatar"
                           loading="lazy"
-                          fallbackLabel="Imagem indisponível"
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          className="w-7 h-7 rounded-full object-cover"
+                          fallback={
+                            <span
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold"
+                              style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+                            >
+                              {(rev.authorName || 'C').charAt(0).toUpperCase()}
+                            </span>
+                          }
                         />
-                      </div>
-                      {img.caption ? (
-                        <p className="text-[11px] leading-snug line-clamp-2" style={{ color: mutedTextColor }}>
-                          {img.caption}
-                        </p>
-                      ) : null}
+                      ) : (
+                        <span
+                          className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold"
+                          style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+                        >
+                          {(rev.authorName || 'C').charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                      <span className="text-sm font-bold truncate" style={{ color: textColor }}>
+                        {rev.authorName}
+                      </span>
                     </div>
-                  ))}
-                </div>
+                  </article>
+                ))}
               </div>
-            );
-          }
+            </>
+          )}
+        </section>
+      )}
 
-          if (block.blockType === 'horarios') {
-            const weekdays = Array.isArray(c.weekdayDescriptions)
-              ? (c.weekdayDescriptions as string[])
-              : [];
-            if (weekdays.length === 0) return null;
-            const groupedRows = groupWeekdayHours(weekdays, new Date().getDay());
-            return (
-              <div key={key} className="rounded-2xl p-4 space-y-2.5" style={cardStyle}>
-                <div
-                  className="flex items-center gap-2 text-sm font-extrabold"
-                  style={{ color: textColor }}
+      {/* ---------- Serviços / Trabalhos ---------- */}
+      {services.length > 0 && (
+        <section id="servicos" className={`${sectionClass} pt-0`} aria-label="Serviços">
+          <SectionHeader
+            eyebrow="Serviços"
+            title={String(sectionTitleBlock?.content?.title || 'O que oferecemos')}
+            subtitle={
+              String(sectionTitleBlock?.content?.subtitle || '') ||
+              'Toque em um cartão para ver de perto.'
+            }
+            primaryColor={primaryColor}
+            textColor={textColor}
+            mutedTextColor={mutedTextColor}
+            displayFontStack={displayFont.cssStack}
+            onPrev={() => scrollCarousel(servicesRef, -1)}
+            onNext={() => scrollCarousel(servicesRef, 1)}
+          />
+          <div
+            ref={servicesRef}
+            className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
+          >
+            {services.map((svc, idx) => {
+              const image =
+                svc.image || (imagePool.length > 0 ? imagePool[idx % imagePool.length] : '');
+              const lightboxImages = services
+                .map((item, itemIdx) => ({
+                  url: item.image || (imagePool.length > 0 ? imagePool[itemIdx % imagePool.length] : ''),
+                  caption: item.name,
+                }))
+                .filter((item) => item.url);
+              return (
+                <button
+                  key={`${svc.name}-${idx}`}
+                  type="button"
+                  aria-label={`Ver ${svc.name}`}
+                  onClick={() =>
+                    image &&
+                    setLightbox({
+                      images: lightboxImages,
+                      index: Math.max(0, lightboxImages.findIndex((item) => item.caption === svc.name)),
+                    })
+                  }
+                  className="relative w-[78%] shrink-0 snap-start aspect-[4/5] rounded-[24px] overflow-hidden text-left cursor-pointer"
+                  style={{
+                    background: `linear-gradient(160deg, ${serviceCardBg}, ${mixHexColors(serviceCardBg, primaryColor, 0.35)})`,
+                    boxShadow: '0 12px 30px rgba(15,23,42,0.14)',
+                  }}
                 >
+                  {image && (
+                    <ResilientImage
+                      src={image}
+                      alt={svc.name}
+                      variant="gallery"
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover"
+                      fallback={<span className="absolute inset-0" />}
+                    />
+                  )}
+                  <span
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, rgba(0,0,0,0) 42%, rgba(0,0,0,0.82) 100%)',
+                    }}
+                  />
+                  <span className="absolute left-0 right-0 bottom-0 p-5">
+                    <span className="block text-white text-xl font-extrabold leading-tight">
+                      {svc.name}
+                    </span>
+                    {svc.description && (
+                      <span className="mt-1 block text-white/85 text-sm leading-relaxed line-clamp-2">
+                        {svc.description}
+                      </span>
+                    )}
+                    {(svc.price || svc.duration) && (
+                      <span className="mt-2 flex gap-2">
+                        {svc.price && (
+                          <span
+                            className="px-2.5 py-1 rounded-full text-xs font-extrabold"
+                            style={{ backgroundColor: secondaryColor, color: pickReadableTextColor(secondaryColor) }}
+                          >
+                            {svc.price}
+                          </span>
+                        )}
+                        {svc.duration && (
+                          <span className="px-2.5 py-1 rounded-full text-xs font-bold text-white bg-white/20 backdrop-blur-md border border-white/25">
+                            {svc.duration}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Vídeos ---------- */}
+      {videoItems.length > 0 && (
+        <section id="videos" className={`${sectionClass} pt-0`} aria-label="Vídeos">
+          <SectionHeader
+            eyebrow="Vídeos do perfil"
+            title={String(videosBlock?.content?.title || 'O trabalho em movimento')}
+            subtitle={
+              String(videosBlock?.content?.subtitle || '') ||
+              'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.'
+            }
+            primaryColor={primaryColor}
+            textColor={textColor}
+            mutedTextColor={mutedTextColor}
+            displayFontStack={displayFont.cssStack}
+            onPrev={() => scrollCarousel(videosRef, -1)}
+            onNext={() => scrollCarousel(videosRef, 1)}
+          />
+          <div
+            ref={videosRef}
+            className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
+          >
+            {videoItems.slice(0, 5).map((video, idx) => (
+              <article
+                key={`${video.url}-${idx}`}
+                className="relative w-[68%] shrink-0 snap-start aspect-[3/4] rounded-[24px] overflow-hidden bg-black"
+                style={{ boxShadow: '0 12px 30px rgba(15,23,42,0.18)' }}
+              >
+                <AutoplayVideo
+                  src={video.url}
+                  poster={video.posterUrl || undefined}
+                  label={video.caption || `Vídeo ${idx + 1} de ${heroTitle}`}
+                  reducedMotion={reducedMotion}
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                <span
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(0,0,0,0.12) 0%, rgba(0,0,0,0) 40%, rgba(0,0,0,0.78) 100%)',
+                  }}
+                />
+                <span
+                  className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-[0.14em]"
+                  style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+                >
+                  Vídeo
+                </span>
+                {video.caption && (
+                  <span className="absolute left-0 right-0 bottom-0 p-4 text-white text-sm font-bold leading-snug line-clamp-2">
+                    {video.caption}
+                  </span>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Galeria ---------- */}
+      {galleryImages.length > 0 && (
+        <section id="galeria" className={`${sectionClass} pt-0`} aria-label="Galeria de fotos">
+          <SectionHeader
+            eyebrow="Galeria"
+            title={String(galleryBlock?.content?.title || 'Conheça nosso espaço')}
+            subtitle={
+              String(galleryBlock?.content?.subtitle || '') ||
+              'Fotos reais do ambiente e do atendimento.'
+            }
+            primaryColor={primaryColor}
+            textColor={textColor}
+            mutedTextColor={mutedTextColor}
+            displayFontStack={displayFont.cssStack}
+            onPrev={() => scrollCarousel(galleryRef, -1)}
+            onNext={() => scrollCarousel(galleryRef, 1)}
+          />
+          <div
+            ref={galleryRef}
+            className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
+          >
+            {galleryImages.map((img, idx) => (
+              <button
+                key={`${img.url}-${idx}`}
+                type="button"
+                aria-label={img.caption || `Foto ${idx + 1} de ${heroTitle}`}
+                onClick={() =>
+                  setLightbox({
+                    images: galleryImages.map((item) => ({
+                      url: item.url,
+                      caption: item.caption || '',
+                    })),
+                    index: idx,
+                  })
+                }
+                className="relative w-[78%] shrink-0 snap-start aspect-[4/5] rounded-[24px] overflow-hidden cursor-pointer"
+                style={{ boxShadow: '0 12px 30px rgba(15,23,42,0.14)' }}
+              >
+                <ResilientImage
+                  src={img.url}
+                  alt={img.caption || `${heroTitle} foto ${idx + 1}`}
+                  variant="gallery"
+                  loading="lazy"
+                  fallbackLabel="Imagem indisponível"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                {img.caption && (
+                  <>
+                    <span
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(0,0,0,0) 55%, rgba(0,0,0,0.75) 100%)',
+                      }}
+                    />
+                    <span className="absolute left-0 right-0 bottom-0 p-4 text-left text-white text-sm font-bold leading-snug line-clamp-2">
+                      {img.caption}
+                    </span>
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Sobre ---------- */}
+      {textBlocks.length > 0 && (
+        <section className={`${sectionClass} pt-0`} aria-label="Sobre">
+          <SectionHeader
+            eyebrow="Sobre"
+            title={String(textBlocks[0].content?.title || 'Sobre nós')}
+            primaryColor={primaryColor}
+            textColor={textColor}
+            mutedTextColor={mutedTextColor}
+            displayFontStack={displayFont.cssStack}
+          />
+          <div className="mt-4 space-y-3">
+            {textBlocks.map((block, idx) => (
+              <p
+                key={block.id ?? block.clientKey ?? idx}
+                className="text-[15px] leading-relaxed whitespace-pre-line"
+                style={{ color: textColor }}
+              >
+                {String(block.content?.body || '')}
+              </p>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Horários + Onde fica ---------- */}
+      {(weekdayDescriptions.length > 0 || address || directionsUrl) && (
+        <section id="horarios" className={`${sectionClass} pt-0`} aria-label="Horários e localização">
+          <SectionHeader
+            eyebrow="Visite a gente"
+            title="Horários e"
+            titleAccent="onde fica"
+            primaryColor={primaryColor}
+            textColor={textColor}
+            mutedTextColor={mutedTextColor}
+            displayFontStack={displayFont.cssStack}
+          />
+          <div className="mt-5 grid grid-cols-2 gap-2.5">
+            {weekdayDescriptions.length > 0 && (
+              <div className="rounded-[20px] p-4" style={cardStyle}>
+                <div className="flex items-center gap-2 text-sm font-extrabold" style={{ color: textColor }}>
                   <Clock className="w-4 h-4 shrink-0" style={{ color: primaryColor }} />
-                  <span>{String(c.title || 'Horário de funcionamento')}</span>
+                  Horários
                 </div>
-                <ul className="space-y-2 text-xs">
-                  {groupedRows.map((row, i) => (
-                    <li
-                      key={i}
-                      className="flex items-center justify-between gap-2 pb-1.5 border-b last:border-b-0 last:pb-0"
-                      style={{ borderColor: darkTheme ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.08)' }}
-                    >
-                      <span
-                        className={row.isToday ? 'font-bold' : 'font-medium'}
-                        style={{ color: textColor }}
-                      >
+                {openPill && (
+                  <p className="mt-1.5 text-xs font-bold" style={{ color: primaryColor }}>
+                    {openPill}
+                  </p>
+                )}
+                <ul className="mt-2.5 space-y-1.5 text-xs">
+                  {groupWeekdayHours(weekdayDescriptions, new Date().getDay()).map((row, i) => (
+                    <li key={i} className="flex flex-col">
+                      <span className={row.isToday ? 'font-extrabold' : 'font-medium'} style={{ color: textColor }}>
                         {row.label}
                       </span>
                       {row.hours && (
                         <span
-                          className="font-bold tabular-nums shrink-0"
+                          className="font-bold tabular-nums"
                           style={{ color: row.isClosed ? mutedTextColor : primaryColor }}
                         >
                           {row.hours}
@@ -985,295 +1309,653 @@ export function MinisiteRenderer({
                   ))}
                 </ul>
               </div>
-            );
-          }
+            )}
+            {(address || directionsUrl) && (
+              <a
+                href={directionsUrl || '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-[20px] p-4 flex flex-col"
+                style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+                aria-label="Traçar rota no Google Maps"
+              >
+                <Navigation className="w-6 h-6" />
+                <span className="mt-3 text-base font-extrabold leading-tight">Traçar rota</span>
+                <span className="mt-1 text-xs opacity-90 leading-relaxed">
+                  Abrir no Google Maps e chegar sem erro.
+                </span>
+                <span className="mt-auto pt-3 inline-flex items-center gap-1 text-xs font-extrabold">
+                  Como chegar <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </a>
+            )}
+          </div>
 
-          if (block.blockType === 'endereco_mapa' || block.blockType === 'endereco') {
-            const address = String(c.address || minisite.business?.address || '');
-            const phone = String(c.phone || minisite.business?.phone || '');
-            const website = String(c.website || minisite.business?.website || '');
-            const directionsUri = String(
-              c.directionsUri || c.mapsUrl || minisite.business?.googleMapsUrl || ''
-            );
-            const loc = c.location as { lat?: number; lng?: number } | null | undefined;
-            const showMap =
-              !publicPage && c.showMap !== false && typeof loc?.lat === 'number' && typeof loc?.lng === 'number';
+          {(address || directionsUrl) && (
+            <a
+              href={directionsUrl || '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={address ? `Mapa: ${address}` : 'Abrir mapa'}
+              className="relative mt-2.5 block h-44 rounded-[24px] overflow-hidden border"
+              style={{
+                borderColor,
+                background: `linear-gradient(150deg, ${mixHexColors(backgroundColor, primaryColor, 0.16)}, ${mixHexColors(surfaceColor, secondaryColor, 0.22)})`,
+              }}
+            >
+              <span
+                className="absolute inset-0 opacity-50"
+                style={{
+                  backgroundImage: `linear-gradient(${borderColor} 1px, transparent 1px), linear-gradient(90deg, ${borderColor} 1px, transparent 1px)`,
+                  backgroundSize: '34px 34px',
+                }}
+              />
+              <span
+                className="absolute left-[18%] right-[8%] top-[58%] h-2.5 rounded-full rotate-[-8deg]"
+                style={{ backgroundColor: mixHexColors(surfaceColor, primaryColor, 0.3) }}
+              />
+              <span
+                className="absolute left-[46%] top-[8%] bottom-[12%] w-2.5 rounded-full rotate-[10deg]"
+                style={{ backgroundColor: mixHexColors(surfaceColor, primaryColor, 0.3) }}
+              />
+              <span className="absolute left-1/2 top-[42%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+                <span
+                  className="w-11 h-11 rounded-full flex items-center justify-center shadow-lg"
+                  style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+                >
+                  <MapPin className="w-5 h-5" />
+                </span>
+              </span>
+              {address && (
+                <span
+                  className="absolute left-3 right-3 bottom-3 rounded-2xl px-3.5 py-2.5 text-xs font-bold leading-snug"
+                  style={{ backgroundColor: surfaceColor, color: textColor, boxShadow: '0 8px 20px rgba(15,23,42,0.14)' }}
+                >
+                  {address}
+                </span>
+              )}
+            </a>
+          )}
+          {(phoneRaw || websiteUrl) && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {phoneRaw && (
+                <a
+                  href={phoneHref}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border"
+                  style={{ borderColor, color: textColor, backgroundColor: surfaceColor }}
+                >
+                  <Phone className="w-3.5 h-3.5" style={{ color: primaryColor }} />
+                  {phoneRaw}
+                </a>
+              )}
+              {websiteUrl && (
+                <a
+                  href={websiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border"
+                  style={{ borderColor, color: textColor, backgroundColor: surfaceColor }}
+                >
+                  <Globe className="w-3.5 h-3.5" style={{ color: primaryColor }} />
+                  Site oficial
+                </a>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
-            return (
-              <div key={key} className="rounded-2xl overflow-hidden" style={cardStyle}>
-                {showMap && loc && (
-                  <Suspense fallback={<div className={`${compact ? 'h-40' : 'h-48'} bg-slate-100 animate-pulse`} />}>
-                    <LazyPlaceMap
-                    lat={loc.lat!}
-                    lng={loc.lng!}
-                    businessName={heroTitle}
-                    address={address}
-                    directionsUri={directionsUri}
+      {/* ---------- Blocos extras (fora do padrão, mesmo sistema visual) ---------- */}
+      {extraBlocks.length > 0 && (
+        <section className={`${sectionClass} pt-0 space-y-3`} aria-label="Mais informações">
+          {extraBlocks.map((block, idx) => {
+            const c = block.content || {};
+            const key = block.id ?? block.clientKey ?? `${block.blockType}-${idx}`;
+            const pillClass =
+              'w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold';
+            const softStyle: React.CSSProperties =
+              theme.buttonStyle === 'soft'
+                ? {
+                    backgroundColor: mixHexColors(surfaceColor, primaryColor, darkTheme ? 0.25 : 0.16),
+                    color: darkTheme ? '#F8FAFC' : primaryColor,
+                    boxShadow: 'none',
+                  }
+                : theme.buttonStyle === 'outline'
+                  ? {
+                      backgroundColor: surfaceColor,
+                      color: primaryColor,
+                      border: `1.5px solid ${primaryColor}`,
+                    }
+                  : { backgroundColor: primaryColor, color: buttonTextColor };
+
+            if (block.blockType === 'botao_link') {
+              const url = validateCommercialLink(String(c.url || '')) || '#';
+              return (
+                <a
+                  key={key}
+                  href={url}
+                  target={url !== '#' ? '_blank' : undefined}
+                  rel="noopener noreferrer"
+                  className={pillClass}
+                  style={softStyle}
+                >
+                  {renderLinkIcon(String(c.icon || 'link'))}
+                  <span>{String(c.label || 'Acessar link')}</span>
+                </a>
+              );
+            }
+
+            if (
+              block.blockType === 'botao_instagram' ||
+              block.blockType === 'botao_tiktok' ||
+              block.blockType === 'botao_youtube' ||
+              block.blockType === 'botao_facebook'
+            ) {
+              const networkMap: Record<
+                string,
+                { key: SocialNetworkKey; defaultLabel: string; icon: React.ReactNode }
+              > = {
+                botao_instagram: { key: 'instagram', defaultLabel: 'Instagram', icon: <InstagramLogo className="w-4 h-4 shrink-0" /> },
+                botao_tiktok: { key: 'tiktok', defaultLabel: 'TikTok', icon: <TikTokLogo className="w-4 h-4 shrink-0" /> },
+                botao_youtube: { key: 'youtube', defaultLabel: 'YouTube', icon: <YouTubeLogo className="w-4 h-4 shrink-0" /> },
+                botao_facebook: { key: 'facebook', defaultLabel: 'Facebook', icon: <FacebookLogo className="w-4 h-4 shrink-0" /> },
+              };
+              const meta = networkMap[block.blockType];
+              const rawTarget = String(c.url || c.account || '').trim();
+              const href = rawTarget ? normalizeSocialUrl(meta.key, rawTarget) : '#';
+              return (
+                <a
+                  key={key}
+                  href={href}
+                  target={href !== '#' ? '_blank' : undefined}
+                  rel="noopener noreferrer"
+                  className={pillClass}
+                  style={softStyle}
+                >
+                  {meta.icon}
+                  <span>{String(c.label || meta.defaultLabel)}</span>
+                </a>
+              );
+            }
+
+            if (block.blockType === 'titulo_secao') {
+              return (
+                <div key={key} className="pt-4">
+                  <SectionHeader
+                    eyebrow="Mais"
+                    title={String(c.title || 'Informações')}
+                    subtitle={String(c.subtitle || '') || undefined}
                     primaryColor={primaryColor}
-                    heightClass={compact ? 'h-40' : 'h-48'}
-                    flush
-                    />
-                  </Suspense>
-                )}
+                    textColor={textColor}
+                    mutedTextColor={mutedTextColor}
+                    displayFontStack={displayFont.cssStack}
+                  />
+                </div>
+              );
+            }
 
-                <div className="p-4 space-y-2">
-                  {address && (
-                    <div className="flex items-start gap-2 text-xs leading-relaxed">
-                      <MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: primaryColor }} />
-                      <span className="font-medium" style={{ color: textColor }}>
-                        {address}
-                      </span>
+            if (block.blockType === 'redes_sociais') {
+              const links = [
+                String(c.instagram || '') && {
+                  label: 'Instagram',
+                  href: normalizeSocialUrl('instagram', String(c.instagram)),
+                  icon: <InstagramLogo className="w-4 h-4" />,
+                },
+                String(c.facebook || '') && {
+                  label: 'Facebook',
+                  href: normalizeSocialUrl('facebook', String(c.facebook)),
+                  icon: <FacebookLogo className="w-4 h-4" />,
+                },
+                String(c.youtube || '') && {
+                  label: 'YouTube',
+                  href: normalizeSocialUrl('youtube', String(c.youtube)),
+                  icon: <YouTubeLogo className="w-4 h-4" />,
+                },
+                String(c.tiktok || '') && {
+                  label: 'TikTok',
+                  href: normalizeSocialUrl('tiktok', String(c.tiktok)),
+                  icon: <TikTokLogo className="w-4 h-4" />,
+                },
+                String(c.website || '') && {
+                  label: 'Site',
+                  href: String(c.website).startsWith('http') ? String(c.website) : `https://${String(c.website)}`,
+                  icon: <Globe className="w-4 h-4" />,
+                },
+              ].filter(Boolean) as Array<{ label: string; href: string; icon: React.ReactNode }>;
+              if (links.length === 0) return null;
+              return (
+                <div key={key} className="pt-2">
+                  <p
+                    className="text-center text-[11px] font-extrabold uppercase tracking-[0.18em]"
+                    style={{ color: primaryColor }}
+                  >
+                    {String(c.title || 'Acompanhe nas redes')}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
+                    {links.map((item) => (
+                      <a
+                        key={item.label}
+                        href={item.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={item.label}
+                        aria-label={item.label}
+                        className="w-11 h-11 rounded-full flex items-center justify-center"
+                        style={{ backgroundColor: serviceCardBg, color: primaryColor }}
+                      >
+                        {item.icon}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            }
+
+            if (block.blockType === 'pix') {
+              const pixKey = String(c.pixKey || '');
+              return (
+                <div key={key} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
+                  <div className="flex items-center gap-2 text-base font-extrabold" style={{ color: textColor }}>
+                    <QrCode className="w-4 h-4" style={{ color: primaryColor }} />
+                    {String(c.title || 'Pagamento via Pix')}
+                  </div>
+                  {Boolean(c.beneficiary) && (
+                    <p className="text-xs" style={{ color: mutedTextColor }}>
+                      Beneficiário: {String(c.beneficiary)}
+                    </p>
+                  )}
+                  {pixKey && (
+                    <div
+                      className="flex items-center justify-between gap-2 px-3.5 py-3 rounded-2xl border text-xs font-mono"
+                      style={{ borderColor }}
+                    >
+                      <span className="truncate">{pixKey}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(`pix-${key}`, pixKey)}
+                        className="inline-flex items-center gap-1 font-sans font-bold shrink-0 cursor-pointer"
+                        style={{ color: primaryColor }}
+                      >
+                        {copiedKey === `pix-${key}` ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" /> Copiado
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" /> Copiar
+                          </>
+                        )}
+                      </button>
                     </div>
                   )}
-
-                  {phone && (
-                    <a
-                      href={`tel:${phone.replace(/\D/g, '')}`}
-                      className="flex items-center gap-2 text-xs font-mono tabular-nums hover:underline"
-                      style={{ color: mutedTextColor }}
-                    >
-                      <Phone className="w-3.5 h-3.5 shrink-0" style={{ color: primaryColor }} />
-                      <span>{phone}</span>
-                    </a>
-                  )}
-
-                  {website && (
-                    <a
-                      href={website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-2 text-xs hover:underline truncate"
-                      style={{ color: primaryColor }}
-                    >
-                      <Globe className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{website}</span>
-                    </a>
+                  {Boolean(c.note) && (
+                    <p className="text-xs" style={{ color: mutedTextColor }}>
+                      {String(c.note)}
+                    </p>
                   )}
                 </div>
-              </div>
-            );
-          }
+              );
+            }
 
-          if (block.blockType === 'redes_sociais') {
-            const instagram = String(c.instagram || '');
-            const facebook = String(c.facebook || '');
-            const youtube = String(c.youtube || '');
-            const tiktok = String(c.tiktok || '');
-            const website = String(c.website || '');
-
-            const links = [
-              instagram && {
-                label: 'Instagram',
-                href: normalizeSocialUrl('instagram', instagram),
-                icon: <InstagramLogo className="w-4 h-4" />,
-              },
-              facebook && {
-                label: 'Facebook',
-                href: normalizeSocialUrl('facebook', facebook),
-                icon: <FacebookLogo className="w-4 h-4" />,
-              },
-              youtube && {
-                label: 'YouTube',
-                href: normalizeSocialUrl('youtube', youtube),
-                icon: <YouTubeLogo className="w-4 h-4" />,
-              },
-              tiktok && {
-                label: 'TikTok',
-                href: normalizeSocialUrl('tiktok', tiktok),
-                icon: <TikTokLogo className="w-4 h-4" />,
-              },
-              website && {
-                label: 'Site',
-                href: website.startsWith('http') ? website : `https://${website}`,
-                icon: <Globe className="w-4 h-4" />,
-              },
-            ].filter(Boolean) as Array<{ label: string; href: string; icon: React.ReactNode }>;
-
-            if (links.length === 0) return null;
-
-            return (
-              <div key={key} className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
-                {links.map((item) => (
-                  <a
-                    key={item.label}
-                    href={item.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={item.label}
-                    className="w-10 h-10 rounded-full flex items-center justify-center transition-transform hover:scale-105"
-                    style={{
-                      backgroundColor: serviceCardBg,
-                      color: primaryColor,
-                    }}
-                  >
-                    {item.icon}
-                  </a>
-                ))}
-              </div>
-            );
-          }
-
-          if (block.blockType === 'pix') {
-            const pixKey = String(c.pixKey || '');
-            return (
-              <div key={key} className="rounded-2xl p-4 space-y-2" style={cardStyle}>
-                <div className="flex items-center gap-2 text-sm font-bold" style={{ color: textColor }}>
-                  <QrCode className="w-4 h-4" style={{ color: primaryColor }} />
-                  <span>{String(c.title || 'Pagamento via Pix')}</span>
-                </div>
-                {Boolean(c.beneficiary) && (
-                  <div className="text-xs" style={{ color: mutedTextColor }}>
-                    Beneficiário: {String(c.beneficiary)}
+            if (block.blockType === 'wifi') {
+              const network = String(c.networkName || '');
+              const password = String(c.password || '');
+              return (
+                <div key={key} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
+                  <div className="flex items-center gap-2 text-base font-extrabold" style={{ color: textColor }}>
+                    <Wifi className="w-4 h-4" style={{ color: primaryColor }} />
+                    {String(c.title || 'Wi-Fi para clientes')}
                   </div>
-                )}
-                {pixKey && (
-                  <div
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs font-mono"
-                    style={{ borderColor: inkBorder }}
-                  >
-                    <span className="truncate">{pixKey}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(`pix-${key}`, pixKey)}
-                      className="inline-flex items-center gap-1 font-sans font-semibold shrink-0 cursor-pointer"
-                      style={{ color: primaryColor }}
-                    >
-                      {copiedKey === `pix-${key}` ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Copiado</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copiar</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
-                {Boolean(c.note) && (
-                  <p className="text-[11px]" style={{ color: mutedTextColor }}>
-                    {String(c.note)}
-                  </p>
-                )}
-              </div>
-            );
-          }
-
-          if (block.blockType === 'wifi') {
-            const network = String(c.networkName || '');
-            const password = String(c.password || '');
-            return (
-              <div key={key} className="rounded-2xl p-4 space-y-2" style={cardStyle}>
-                <div className="flex items-center gap-2 text-sm font-bold" style={{ color: textColor }}>
-                  <Wifi className="w-4 h-4" style={{ color: primaryColor }} />
-                  <span>{String(c.title || 'Wi-Fi para clientes')}</span>
-                </div>
-                <div className="text-xs space-y-1">
-                  <div>
+                  <p className="text-sm">
                     <span style={{ color: mutedTextColor }}>Rede: </span>
-                    <span className="font-semibold">{network || 'Não informada'}</span>
-                  </div>
+                    <span className="font-bold">{network || 'Não informada'}</span>
+                  </p>
                   {password && (
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
+                    <p className="text-sm flex items-center justify-between gap-2">
+                      <span>
                         <span style={{ color: mutedTextColor }}>Senha: </span>
-                        <span className="font-mono font-semibold">{password}</span>
-                      </div>
+                        <span className="font-mono font-bold">{password}</span>
+                      </span>
                       <button
                         type="button"
                         onClick={() => handleCopy(`wifi-${key}`, password)}
-                        className="text-xs font-semibold cursor-pointer"
+                        className="text-xs font-bold cursor-pointer"
                         style={{ color: primaryColor }}
                       >
                         {copiedKey === `wifi-${key}` ? 'Copiada' : 'Copiar'}
                       </button>
-                    </div>
+                    </p>
                   )}
                 </div>
-              </div>
-            );
-          }
+              );
+            }
 
-          if (block.blockType === 'formulario') {
-            const targetPhone = String(c.destinationWhatsapp || rawWhatsappDigits).replace(/\D/g, '');
-            const waMsg = `Olá! Meu nome é ${formState.name || 'Cliente'}. ${formState.message}`;
-            const waUrl = targetPhone
-              ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(waMsg)}`
-              : '#';
-            return (
-              <div key={key} className="rounded-2xl p-4 space-y-2.5" style={cardStyle}>
-                <div className="text-sm font-bold" style={{ color: textColor }}>
-                  {String(c.title || 'Solicitar orçamento')}
+            if (block.blockType === 'formulario') {
+              const targetPhone = String(c.destinationWhatsapp || rawWhatsappDigits).replace(/\D/g, '');
+              const waMsg = `Olá! Meu nome é ${formState.name || 'Cliente'}. ${formState.message}`;
+              const waUrl = targetPhone
+                ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(waMsg)}`
+                : whatsappHref || '#';
+              return (
+                <div key={key} className="rounded-[20px] p-5 space-y-3" style={cardStyle}>
+                  <div className="text-base font-extrabold" style={{ color: textColor }}>
+                    {String(c.title || 'Solicitar orçamento')}
+                  </div>
+                  {Boolean(c.subtitle) && (
+                    <p className="text-sm" style={{ color: mutedTextColor }}>
+                      {String(c.subtitle)}
+                    </p>
+                  )}
+                  <input
+                    type="text"
+                    value={formState.name}
+                    onChange={(e) => setFormState((s) => ({ ...s, name: e.target.value }))}
+                    placeholder="Seu nome"
+                    aria-label="Seu nome"
+                    className="w-full px-4 py-3 rounded-2xl border text-sm bg-transparent"
+                    style={{ borderColor, color: textColor }}
+                  />
+                  <textarea
+                    rows={2}
+                    value={formState.message}
+                    onChange={(e) => setFormState((s) => ({ ...s, message: e.target.value }))}
+                    placeholder="Como podemos ajudar?"
+                    aria-label="Como podemos ajudar?"
+                    className="w-full px-4 py-3 rounded-2xl border text-sm bg-transparent"
+                    style={{ borderColor, color: textColor }}
+                  />
+                  <a
+                    href={waUrl}
+                    target={waUrl !== '#' ? '_blank' : undefined}
+                    rel="noopener noreferrer"
+                    className={pillClass}
+                    style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{String(c.buttonLabel || 'Enviar no WhatsApp')}</span>
+                  </a>
                 </div>
-                {Boolean(c.subtitle) && (
-                  <p className="text-xs" style={{ color: mutedTextColor }}>
-                    {String(c.subtitle)}
+              );
+            }
+
+            if (block.blockType === 'texto') {
+              const body = String(c.body || '').trim();
+              if (!body) return null;
+              return (
+                <div key={key} className="rounded-[20px] p-5" style={cardStyle}>
+                  {Boolean(c.title) && (
+                    <p className="text-base font-extrabold mb-1.5" style={{ color: textColor }}>
+                      {String(c.title)}
+                    </p>
+                  )}
+                  <p className="text-sm leading-relaxed whitespace-pre-line" style={{ color: textColor }}>
+                    {body}
                   </p>
-                )}
-                <input
-                  type="text"
-                  value={formState.name}
-                  onChange={(e) => setFormState((s) => ({ ...s, name: e.target.value }))}
-                  placeholder="Seu nome"
-                  className="w-full px-3 py-2 rounded-xl border text-xs bg-transparent"
-                  style={{ borderColor: inkBorder, color: textColor }}
-                />
-                <textarea
-                  rows={2}
-                  value={formState.message}
-                  onChange={(e) => setFormState((s) => ({ ...s, message: e.target.value }))}
-                  placeholder="Como podemos ajudar?"
-                  className="w-full px-3 py-2 rounded-xl border text-xs bg-transparent"
-                  style={{ borderColor: inkBorder, color: textColor }}
-                />
-                <a
-                  href={waUrl}
-                  target={targetPhone ? '_blank' : undefined}
-                  rel="noopener noreferrer"
-                  className={`w-full py-2.5 px-4 text-xs font-bold inline-flex items-center justify-center gap-1.5 ${radiusClass}`}
-                  style={getActionButtonStyle()}
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{String(c.buttonLabel || 'Enviar no WhatsApp')}</span>
-                </a>
-              </div>
-            );
-          }
+                </div>
+              );
+            }
 
-          return null;
-        })}
-      </div>
+            return null;
+          })}
+        </section>
+      )}
 
-      {/* Footer Attribution */}
-      <div
-        className="px-4 py-3 text-center text-[11px]"
-        style={{ color: mutedTextColor }}
+      {/* ---------- Rodapé ---------- */}
+      <footer
+        className="px-6 pt-2 text-center"
+        style={{ paddingBottom: hasFixedBar ? 112 : 32 }}
       >
+        <p className="text-sm font-extrabold" style={{ color: textColor, fontFamily: displayFont.cssStack }}>
+          {heroTitle}
+        </p>
+        {heroSubtitle && (
+          <p className="mt-1 text-xs" style={{ color: mutedTextColor }}>
+            {heroSubtitle}
+          </p>
+        )}
         <a
           href="https://www.instagram.com/feedemfoco360/"
           target="_blank"
           rel="noopener noreferrer"
-          className="font-medium hover:underline transition-opacity hover:opacity-80"
+          className="mt-3 inline-block text-[11px] font-medium hover:underline"
+          style={{ color: mutedTextColor }}
         >
           @feedemfoco360 - Desenvolvido e criado
         </a>
-      </div>
+      </footer>
 
-      {/* Floating WhatsApp CTA */}
-      {theme.fixedWhatsappButton && whatsappHref && (
-        <div className="sticky bottom-3 px-4 pb-2 z-20 pointer-events-none">
-          <a
-            href={whatsappHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`pointer-events-auto w-full py-3 px-4 text-sm font-bold flex items-center justify-center gap-2 ${radiusClass}`}
-            style={getActionButtonStyle('#16A34A')}
+      {/* ---------- Barra fixa inferior ---------- */}
+      {hasFixedBar && (
+        <div className="sticky bottom-3 z-30 px-4 pointer-events-none">
+          <div
+            className="pointer-events-auto flex gap-2 p-2 rounded-full"
+            style={{
+              backgroundColor: darkTheme ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.92)',
+              backdropFilter: 'blur(14px)',
+              border: `1px solid ${borderColor}`,
+              boxShadow: '0 16px 40px rgba(15,23,42,0.22)',
+            }}
           >
-            <MessageCircle className="w-4 h-4" />
-            <span>{String(whatsappBlock?.content?.label || 'WhatsApp')}</span>
-          </a>
+            {primaryButton(
+              'flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full text-sm font-extrabold cursor-pointer'
+            )}
+            {whatsappButton(
+              'flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full text-sm font-extrabold',
+              'WhatsApp'
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ---------- Modal Agendar ---------- */}
+      {scheduleOpen && whatsappHref && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Agendar horário na ${heroTitle}`}
+        >
+          <button
+            type="button"
+            aria-label="Fechar agendamento"
+            onClick={() => setScheduleOpen(false)}
+            className="absolute inset-0 bg-black/55 cursor-pointer"
+          />
+          <div
+            className="relative w-full max-w-[480px] max-h-[88svh] overflow-y-auto rounded-t-[28px] p-6 pb-8"
+            style={{ backgroundColor: surfaceColor, color: textColor }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p
+                  className="text-[11px] font-extrabold uppercase tracking-[0.18em]"
+                  style={{ color: primaryColor }}
+                >
+                  Agendamento
+                </p>
+                <h2
+                  className="mt-1 text-2xl font-extrabold"
+                  style={{ fontFamily: displayFont.cssStack }}
+                >
+                  {primaryLabel}
+                </h2>
+                <p className="mt-1 text-sm" style={{ color: mutedTextColor }}>
+                  Escolha dia e horário; a confirmação vai pelo WhatsApp.
+                </p>
+              </div>
+              <button
+                ref={scheduleCloseRef}
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setScheduleOpen(false)}
+                className="w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer shrink-0"
+                style={{ borderColor, color: textColor }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="mt-6 text-sm font-extrabold">1 · Escolha o dia</p>
+            <div className="mt-2.5 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+              {scheduleDays.map((day, idx) => (
+                <button
+                  key={day.isoDate}
+                  type="button"
+                  aria-pressed={scheduleDay === idx}
+                  onClick={() => {
+                    setScheduleDay(idx);
+                    setScheduleTime('');
+                  }}
+                  className="shrink-0 px-4 py-2.5 rounded-full text-sm font-bold border cursor-pointer"
+                  style={
+                    scheduleDay === idx
+                      ? { backgroundColor: primaryColor, color: buttonTextColor, borderColor: primaryColor }
+                      : { borderColor, color: textColor, backgroundColor: 'transparent' }
+                  }
+                >
+                  {day.label} · {day.dateLabel}
+                </button>
+              ))}
+            </div>
+
+            <p className="mt-6 text-sm font-extrabold">2 · Escolha o horário</p>
+            {selectedDay && selectedDay.times.length > 0 ? (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {selectedDay.times.map((time) => (
+                  <button
+                    key={time}
+                    type="button"
+                    aria-pressed={scheduleTime === time}
+                    onClick={() => setScheduleTime(time)}
+                    className="px-4 py-2.5 rounded-full text-sm font-bold border tabular-nums cursor-pointer"
+                    style={
+                      scheduleTime === time
+                        ? { backgroundColor: primaryColor, color: buttonTextColor, borderColor: primaryColor }
+                        : { borderColor, color: textColor, backgroundColor: 'transparent' }
+                    }
+                  >
+                    {time}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={scheduleTime}
+                onChange={(e) => setScheduleTime(e.target.value)}
+                placeholder="Horário preferido (ex.: 15h)"
+                aria-label="Horário preferido"
+                className="mt-2.5 w-full px-4 py-3 rounded-2xl border text-sm bg-transparent"
+                style={{ borderColor, color: textColor }}
+              />
+            )}
+
+            <p className="mt-6 text-sm font-extrabold">3 · Seu nome</p>
+            <input
+              type="text"
+              value={scheduleName}
+              onChange={(e) => setScheduleName(e.target.value)}
+              placeholder="Como podemos te chamar?"
+              aria-label="Seu nome"
+              className="mt-2.5 w-full px-4 py-3 rounded-2xl border text-sm bg-transparent"
+              style={{ borderColor, color: textColor }}
+            />
+
+            {scheduleHref ? (
+              <a
+                href={scheduleHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-6 w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold"
+                style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
+              >
+                <MessageCircle className="w-4 h-4" />
+                Confirmar no WhatsApp
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="mt-6 w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold opacity-45 cursor-not-allowed"
+                style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
+              >
+                <MessageCircle className="w-4 h-4" />
+                Confirmar no WhatsApp
+              </button>
+            )}
+            <p className="mt-3 text-center text-xs" style={{ color: mutedTextColor }}>
+              {scheduleMessage || 'Preencha dia, horário e nome para confirmar.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- Lightbox ---------- */}
+      {lightbox && lightbox.images.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 bg-black/94 flex flex-col"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Foto ampliada"
+        >
+          <div className="flex items-center justify-between px-4 py-3">
+            <span className="text-white/80 text-xs font-bold tabular-nums">
+              {lightbox.index + 1} / {lightbox.images.length}
+            </span>
+            <button
+              ref={lightboxCloseRef}
+              type="button"
+              aria-label="Fechar foto"
+              onClick={() => setLightbox(null)}
+              className="w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="relative flex-1 flex items-center justify-center px-2 pb-4 min-h-0">
+            <ResilientImage
+              src={lightbox.images[lightbox.index].url}
+              alt={lightbox.images[lightbox.index].caption || heroTitle}
+              variant="gallery"
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-full w-auto h-auto object-contain rounded-2xl"
+            />
+            {lightbox.images.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Foto anterior"
+                  onClick={() =>
+                    setLightbox((prev) =>
+                      prev
+                        ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length }
+                        : prev
+                    )
+                  }
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Próxima foto"
+                  onClick={() =>
+                    setLightbox((prev) =>
+                      prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : prev
+                    )
+                  }
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ArrowRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+          {lightbox.images[lightbox.index].caption && (
+            <p className="px-6 pb-6 text-center text-white text-sm font-bold">
+              {lightbox.images[lightbox.index].caption}
+            </p>
+          )}
         </div>
       )}
     </div>
