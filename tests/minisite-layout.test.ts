@@ -8,9 +8,12 @@ import {
   buildScheduleMessage,
   computeOpenStatus,
   displayFontForSegment,
+  nicheForBusiness,
   parseWeekdaySchedules,
   primaryCtaLabelFor,
+  servicesTileLabel,
   splitBrandTitle,
+  tileIconKeyFor,
   STANDARD_SECTION_ORDER,
   withWhatsappMessage,
 } from '../src/lib/minisite-layout.ts';
@@ -143,6 +146,59 @@ test('tiles: só com destino/dado, grade se adapta, máximo 6', () => {
   });
   assert.deepEqual(minimal.map((t) => t.kind), ['whatsapp']);
   assert.equal(minimal[0].imageUrl, '');
+});
+
+test('nicho do negócio define o ícone dominante de Serviços', () => {
+  assert.equal(nicheForBusiness('Adestrador de cães e gatos'), 'pet');
+  assert.equal(nicheForBusiness('Pet shop'), 'pet');
+  assert.equal(nicheForBusiness('Salão de beleza'), 'beleza');
+  assert.equal(nicheForBusiness('Barbearia'), 'barbearia');
+  assert.equal(nicheForBusiness('Estúdio de tatuagem'), 'tatuagem');
+  assert.equal(nicheForBusiness('Estética automotiva'), 'automotivo');
+  assert.equal(nicheForBusiness('Clínica odontológica'), 'saude');
+  assert.equal(nicheForBusiness('Pizzaria'), 'alimentacao');
+  assert.equal(nicheForBusiness('Academia'), 'fitness');
+  assert.equal(nicheForBusiness('Loja'), 'generico');
+  assert.equal(nicheForBusiness('', 'Clube do Bicho Pet'), 'pet');
+
+  assert.equal(tileIconKeyFor('services', 'pet'), 'paw');
+  assert.equal(tileIconKeyFor('services', 'beleza'), 'sparkles');
+  assert.equal(tileIconKeyFor('services', 'barbearia'), 'scissors');
+  assert.equal(tileIconKeyFor('services', 'tatuagem'), 'tattoo');
+  assert.equal(tileIconKeyFor('services', 'automotivo'), 'car');
+  assert.equal(tileIconKeyFor('services', 'generico'), 'generic');
+  assert.equal(tileIconKeyFor('whatsapp', 'pet'), 'whatsapp');
+  assert.equal(tileIconKeyFor('instagram', 'beleza'), 'instagram');
+  assert.equal(tileIconKeyFor('directions', 'generico'), 'pin');
+  assert.equal(tileIconKeyFor('reviews', 'generico'), 'stars');
+  assert.equal(tileIconKeyFor('hours', 'generico'), 'clock');
+  assert.equal(servicesTileLabel('tatuagem'), 'Trabalhos');
+  assert.equal(servicesTileLabel('pet'), 'Serviços');
+});
+
+test('tiles carregam subtexto e rótulo de serviços do nicho', () => {
+  const tiles = buildQuickTiles({
+    whatsappHref: 'https://wa.me/5521965107060',
+    instagramUrl: 'https://www.instagram.com/gabriel/',
+    directionsUrl: '',
+    reviewsUrl: '',
+    hasRating: false,
+    hasHours: false,
+    hasServices: true,
+    hasVideos: false,
+    hasGallery: false,
+    images: [],
+    servicesLabel: servicesTileLabel('tatuagem'),
+    sublabels: { whatsapp: '(21) 96510-7060', instagram: '@gabriel', services: '3 opções' },
+  });
+  assert.deepEqual(
+    tiles.map((t) => [t.label, t.sublabel]),
+    [
+      ['WhatsApp', '(21) 96510-7060'],
+      ['Instagram', '@gabriel'],
+      ['Trabalhos', '3 opções'],
+    ]
+  );
 });
 
 test('ordem padrão das seções', () => {
@@ -358,6 +414,12 @@ test('renderer padrão: hero, tudo num toque, avaliações, serviços, vídeos, 
   assert.match(html, /playsInline|playsinline/i);
   assert.match(html, /min-h-\[92svh\]/);
   assert.match(html, /max-w-\[480px\]/);
+  // Tiles "Tudo num toque": ícone dominante, nome da marca no topo do tile,
+  // subtexto (telefone/@) e foto só como textura esmaecida.
+  assert.match(html, /\(11\) 99999-9999/);
+  assert.match(html, /@barbearia\.aurora/);
+  assert.match(html, /opacity-\[0\.16\]/);
+  assert.match(html, /tracking-\[0\.18em\]/);
 });
 
 test('renderer demo WhatsApp único: foto principal, paleta e destino exato preservados', () => {

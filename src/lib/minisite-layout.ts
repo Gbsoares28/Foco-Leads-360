@@ -566,10 +566,154 @@ export type QuickTileKind =
 export interface QuickTile {
   kind: QuickTileKind;
   label: string;
+  /** Small line under the label (phone, @handle, address, rating, hours…). */
+  sublabel: string;
   /** Internal anchor (#id) or validated external URL. */
   href: string;
   external: boolean;
   imageUrl: string;
+}
+
+// ---- Nicho do negócio → ícone/tema dos tiles ----
+// O ícone é o elemento dominante do tile de ação; o tile de Serviços usa um
+// símbolo do ramo (patinha, tesoura, máquina de tatuagem, carro…) para a
+// grade nascer customizada por nicho, sem depender de arte gerada por IA.
+
+export type BusinessNiche =
+  | 'pet'
+  | 'barbearia'
+  | 'beleza'
+  | 'tatuagem'
+  | 'automotivo'
+  | 'saude'
+  | 'alimentacao'
+  | 'fitness'
+  | 'educacao'
+  | 'casa'
+  | 'moda'
+  | 'infantil'
+  | 'juridico'
+  | 'generico';
+
+const NICHE_PATTERNS: Array<{ niche: BusinessNiche; pattern: RegExp }> = [
+  { niche: 'tatuagem', pattern: /tatuagem|tattoo|piercing/i },
+  { niche: 'barbearia', pattern: /barbearia|barber/i },
+  {
+    niche: 'pet',
+    pattern:
+      /pet|banho\s*e\s*tosa|tosa|veterin[aá]ri|adestr|treinador\s+de\s+(c[aã]es|animais)|creche\s+(pet|canina)|hotel\s*pet/i,
+  },
+  {
+    niche: 'automotivo',
+    pattern:
+      /automotiv|oficina|insulfilm|detail|lavagem|car\s*wash|funilaria|mec[aâ]nic|borracharia|auto\s*(pe[cç]as|center|el[eé]trica)|pel[ií]cula|ppf|vitrifica/i,
+  },
+  {
+    niche: 'beleza',
+    pattern:
+      /beleza|sal[aã]o|est[eé]tica|spa|manicure|pedicure|unha|sobrancelha|c[ií]lios|maquiagem|depila|cosm[eé]tic|perfumaria|massag/i,
+  },
+  {
+    niche: 'saude',
+    pattern:
+      /cl[ií]nica|consult[oó]rio|odonto|dentista|m[eé]dic|sa[uú]de|psic[oó]log|terapeut|fisioterap|nutri|farm[aá]cia|hospital/i,
+  },
+  {
+    niche: 'alimentacao',
+    pattern:
+      /restaurante|pizzaria|lanche|hamburg|caf[eé]|padaria|confeitaria|a[cç]a[ií]|sorveteria|bar\b|boteco|marmita|delivery|comida|gourmet/i,
+  },
+  { niche: 'fitness', pattern: /academia|fitness|crossfit|pilates|yoga|personal|muscula/i },
+  {
+    niche: 'educacao',
+    pattern: /escola|curso|aula|ensino|educa|idioma|refor[cç]o|professor|instrutor/i,
+  },
+  {
+    niche: 'casa',
+    pattern:
+      /reforma|constru|marcenaria|serralheria|vidraçaria|vidracaria|pintura|eletricista|encanador|imobili[aá]ri|arquitet|m[oó]veis|decora/i,
+  },
+  { niche: 'moda', pattern: /moda|roupa|boutique|joalheria|semijoia|cal[cç]ado|loja\s+de/i },
+  { niche: 'infantil', pattern: /infantil|crian|creche|ber[cç][aá]rio|kids/i },
+  { niche: 'juridico', pattern: /advog|jur[ií]dic|contabil|cont[aá]bil|escrit[oó]rio/i },
+];
+
+/** Nicho inferido de categoria/template/nome; 'generico' quando nada casa. */
+export function nicheForBusiness(categoryOrTemplate: string, businessName = ''): BusinessNiche {
+  const value = `${categoryOrTemplate || ''} ${businessName || ''}`;
+  for (const entry of NICHE_PATTERNS) {
+    if (entry.pattern.test(value)) return entry.niche;
+  }
+  return 'generico';
+}
+
+export type TileIconKey =
+  | 'whatsapp'
+  | 'instagram'
+  | 'pin'
+  | 'stars'
+  | 'clock'
+  | 'clapper'
+  | 'camera'
+  | 'paw'
+  | 'scissors'
+  | 'sparkles'
+  | 'tattoo'
+  | 'car'
+  | 'health'
+  | 'food'
+  | 'fitness'
+  | 'education'
+  | 'home'
+  | 'fashion'
+  | 'kids'
+  | 'scale'
+  | 'generic';
+
+const NICHE_SERVICE_ICON: Record<BusinessNiche, TileIconKey> = {
+  pet: 'paw',
+  barbearia: 'scissors',
+  beleza: 'sparkles',
+  tatuagem: 'tattoo',
+  automotivo: 'car',
+  saude: 'health',
+  alimentacao: 'food',
+  fitness: 'fitness',
+  educacao: 'education',
+  casa: 'home',
+  moda: 'fashion',
+  infantil: 'kids',
+  juridico: 'scale',
+  generico: 'generic',
+};
+
+/** Ícone dominante de cada tile; Serviços segue o nicho do negócio. */
+export function tileIconKeyFor(kind: QuickTileKind, niche: BusinessNiche): TileIconKey {
+  switch (kind) {
+    case 'whatsapp':
+      return 'whatsapp';
+    case 'instagram':
+      return 'instagram';
+    case 'directions':
+      return 'pin';
+    case 'reviews':
+      return 'stars';
+    case 'hours':
+      return 'clock';
+    case 'videos':
+      return 'clapper';
+    case 'gallery':
+      return 'camera';
+    case 'services':
+      return NICHE_SERVICE_ICON[niche];
+    default:
+      return 'generic';
+  }
+}
+
+/** Rótulo do tile de serviços por nicho ("Trabalhos" na tatuagem, como nos exemplos). */
+export function servicesTileLabel(niche: BusinessNiche): string {
+  return niche === 'tatuagem' ? 'Trabalhos' : 'Serviços';
 }
 
 /**
@@ -587,8 +731,12 @@ export function buildQuickTiles(params: {
   hasVideos: boolean;
   hasGallery: boolean;
   images: string[];
+  /** Subtexto opcional por tile (telefone, @, endereço, nota, horários…). */
+  sublabels?: Partial<Record<QuickTileKind, string>>;
+  /** Rótulo do tile de serviços (ex.: "Trabalhos" na tatuagem). */
+  servicesLabel?: string;
 }): QuickTile[] {
-  const candidates: Array<Omit<QuickTile, 'imageUrl'> | null> = [
+  const candidates: Array<Omit<QuickTile, 'imageUrl' | 'sublabel'> | null> = [
     params.whatsappHref
       ? { kind: 'whatsapp', label: 'WhatsApp', href: params.whatsappHref, external: true }
       : null,
@@ -605,7 +753,12 @@ export function buildQuickTiles(params: {
       ? { kind: 'hours', label: 'Horários', href: '#horarios', external: false }
       : null,
     params.hasServices
-      ? { kind: 'services', label: 'Serviços', href: '#servicos', external: false }
+      ? {
+          kind: 'services',
+          label: params.servicesLabel?.trim() || 'Serviços',
+          href: '#servicos',
+          external: false,
+        }
       : null,
     params.hasVideos
       ? { kind: 'videos', label: 'Vídeos', href: '#videos', external: false }
@@ -614,9 +767,10 @@ export function buildQuickTiles(params: {
       ? { kind: 'gallery', label: 'Fotos', href: '#galeria', external: false }
       : null,
   ];
-  const tiles = candidates.filter(Boolean) as Array<Omit<QuickTile, 'imageUrl'>>;
+  const tiles = candidates.filter(Boolean) as Array<Omit<QuickTile, 'imageUrl' | 'sublabel'>>;
   return tiles.slice(0, 6).map((tile, idx) => ({
     ...tile,
+    sublabel: String(params.sublabels?.[tile.kind] || '').trim(),
     imageUrl: params.images.length > 0 ? params.images[idx % params.images.length] : '',
   }));
 }
