@@ -19,7 +19,7 @@ import { StatusIndicator } from '../components/StatusIndicator';
 import { ResilientImage } from '../components/ResilientImage';
 import { preloadImageBatch } from '../lib/image-cache';
 import { SocialMinisiteCreator } from './SocialMinisiteCreator';
-import { InstagramLogo, TikTokLogo } from '../components/SocialIcons';
+import { InstagramLogo } from '../components/SocialIcons';
 import type { SocialPlatform } from '../lib/social-profile';
 import {
   buildPublicMinisitePath,
@@ -440,7 +440,7 @@ export function MinisitesView({
       <div>
         <h1 className="text-2xl font-bold text-[#10253D] tracking-tight">Minisites</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Transforme as informações de uma empresa no Google, Instagram ou TikTok em um minisite
+          Transforme as informações de uma empresa no Google ou Instagram em um minisite
           profissional com inteligência artificial.
         </p>
       </div>
@@ -462,7 +462,7 @@ export function MinisitesView({
           <h2 className="text-base font-semibold text-[#10253D]">Novo minisite com IA</h2>
         </div>
 
-        {/* Data source selector: Google | Instagram | TikTok */}
+        {/* Data source selector: Google | Instagram */}
         <div
           className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit max-w-full overflow-x-auto"
           role="tablist"
@@ -472,7 +472,6 @@ export function MinisitesView({
             [
               { id: 'google', label: 'Google' },
               { id: 'instagram', label: 'Instagram' },
-              { id: 'tiktok', label: 'TikTok' },
             ] as const
           ).map((tab) => (
             <button
@@ -488,7 +487,6 @@ export function MinisitesView({
               }`}
             >
               {tab.id === 'instagram' && <InstagramLogo className="w-3.5 h-3.5" />}
-              {tab.id === 'tiktok' && <TikTokLogo className="w-3.5 h-3.5" />}
               {tab.label}
             </button>
           ))}
@@ -496,7 +494,6 @@ export function MinisitesView({
 
         {createSource !== 'google' && (
           <SocialMinisiteCreator
-            initialPlatform={createSource}
             apiFetch={apiFetch}
             apiFetchBlob={apiFetchBlob}
             effectiveDemo={effectiveDemo}

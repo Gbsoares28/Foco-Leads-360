@@ -9,13 +9,13 @@ import {
 } from './minisite-types.ts';
 
 /**
- * Pure, shared helpers for building minisites from Instagram/TikTok profiles.
+ * Pure, shared helpers for building minisites from Instagram profiles.
  * Used by the panel (review screen) and re-validated on the server before
  * anything is persisted. Bios/captions are treated as data, never as
  * instructions, and every link is validated before it can enter a page.
  */
 
-export type SocialPlatform = 'instagram' | 'tiktok';
+export type SocialPlatform = 'instagram';
 
 export type SocialFieldSource = SocialPlatform | 'manual' | 'operator' | 'demo';
 
@@ -24,7 +24,7 @@ export interface FieldProvenance {
   detail?: string;
 }
 
-export type SocialLinkKind = 'whatsapp' | 'website' | 'instagram' | 'tiktok' | 'other';
+export type SocialLinkKind = 'whatsapp' | 'website' | 'instagram' | 'other';
 
 export interface SocialLink {
   url: string;
@@ -107,14 +107,12 @@ export interface SocialPalette {
 
 export const SOCIAL_PLATFORM_LABEL: Record<SocialPlatform, string> = {
   instagram: 'Instagram',
-  tiktok: 'TikTok',
 };
 
 export function socialProfileUrl(platform: SocialPlatform, username: string): string {
   const clean = username.replace(/^@/, '').trim().toLowerCase();
-  return platform === 'instagram'
-    ? `https://www.instagram.com/${clean}/`
-    : `https://www.tiktok.com/@${clean}`;
+  void platform;
+  return `https://www.instagram.com/${clean}/`;
 }
 
 const INSTAGRAM_RESERVED_PATHS = new Set([
@@ -123,18 +121,13 @@ const INSTAGRAM_RESERVED_PATHS = new Set([
   'api', 'oauth', 'login', 'signup', 'directory', 'web', 'graphql',
 ]);
 
-const TIKTOK_RESERVED_PATHS = new Set([
-  'video', 'photo', 'tag', 'music', 'discover', 'search', 'upload', 'live',
-  'following', 'foryou', 'login', 'signup', 'about', 'legal', 'privacy',
-  'terms', 'business', 'creator', 'embed', 'share',
-]);
 
 function isValidUsername(platform: SocialPlatform, username: string): boolean {
   if (!username || username.startsWith('.') || username.endsWith('.') || username.includes('..')) {
     return false;
   }
-  if (platform === 'instagram') return /^[a-z0-9._]{1,30}$/.test(username);
-  return /^[a-z0-9._]{2,24}$/.test(username);
+  void platform;
+  return /^[a-z0-9._]{1,30}$/.test(username);
 }
 
 export type ParseSocialInputResult =
@@ -142,8 +135,8 @@ export type ParseSocialInputResult =
   | { ok: false; code: string; error: string };
 
 /**
- * Parses an @handle or a profile URL. A bare @ uses the selected platform;
- * a URL always wins over the selector. Post/reel/video URLs are rejected.
+ * Parses an Instagram @handle or profile URL. Post/reel URLs and
+ * non-Instagram profile URLs are rejected.
  */
 export function parseSocialProfileInput(
   rawInput: string,
@@ -227,48 +220,25 @@ export function parseSocialProfileInput(
     };
   }
 
-  if (host === 'vm.tiktok.com' || host === 'vt.tiktok.com') {
+  if (
+    host === 'tiktok.com' ||
+    host === 'www.tiktok.com' ||
+    host === 'm.tiktok.com' ||
+    host === 'vm.tiktok.com' ||
+    host === 'vt.tiktok.com'
+  ) {
     return {
       ok: false,
-      code: 'SHORT_LINK_UNSUPPORTED',
+      code: 'UNSUPPORTED_PLATFORM',
       error:
-        'Links curtos do TikTok (vm.tiktok.com) apontam para vídeos e não identificam o perfil. Informe o @usuário ou a URL do perfil (tiktok.com/@usuario).',
-    };
-  }
-
-  if (host === 'tiktok.com' || host === 'www.tiktok.com' || host === 'm.tiktok.com') {
-    const first = segments[0] || '';
-    if (!first.startsWith('@')) {
-      return {
-        ok: false,
-        code: 'NOT_A_PROFILE_URL',
-        error:
-          'Esse link parece ser de um vídeo ou página do TikTok, não de um perfil. Informe o @usuário ou a URL do perfil (tiktok.com/@usuario).',
-      };
-    }
-    if (segments.length > 1) {
-      return {
-        ok: false,
-        code: 'NOT_A_PROFILE_URL',
-        error: 'Informe a URL principal do perfil (tiktok.com/@usuario), sem o caminho do vídeo.',
-      };
-    }
-    const username = first.slice(1).toLowerCase();
-    if (TIKTOK_RESERVED_PATHS.has(username) || !isValidUsername('tiktok', username)) {
-      return { ok: false, code: 'INVALID_USERNAME', error: 'Usuário do TikTok inválido na URL.' };
-    }
-    return {
-      ok: true,
-      platform: 'tiktok',
-      username,
-      profileUrl: socialProfileUrl('tiktok', username),
+        'A análise a partir de perfil do TikTok não está disponível. Use um perfil do Instagram, o Google ou o preenchimento manual.',
     };
   }
 
   return {
     ok: false,
     code: 'UNSUPPORTED_HOST',
-    error: 'A URL precisa ser de um perfil do Instagram (instagram.com) ou do TikTok (tiktok.com).',
+    error: 'A URL precisa ser de um perfil do Instagram (instagram.com/usuario).',
   };
 }
 
@@ -393,9 +363,6 @@ export function classifyLink(url: string): SocialLinkKind {
   try {
     const host = new URL(url).hostname.toLowerCase();
     if (host === 'instagram.com' || host === 'www.instagram.com') return 'instagram';
-    if (host === 'tiktok.com' || host === 'www.tiktok.com' || host === 'm.tiktok.com') {
-      return 'tiktok';
-    }
   } catch {
     return 'other';
   }
@@ -406,7 +373,6 @@ export function linkLabelFor(url: string): string {
   const kind = classifyLink(url);
   if (kind === 'whatsapp') return 'Falar pelo WhatsApp';
   if (kind === 'instagram') return 'Instagram';
-  if (kind === 'tiktok') return 'TikTok';
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
@@ -438,13 +404,7 @@ export function extractLinksFromText(text: string): SocialLink[] {
 
 // ---- Social image hosts (SSRF allowlist for proxy/download) ----
 
-const SOCIAL_IMAGE_HOST_SUFFIXES = [
-  'cdninstagram.com',
-  'fbcdn.net',
-  'tiktokcdn.com',
-  'tiktokcdn-us.com',
-  'tiktokcdn-eu.com',
-];
+const SOCIAL_IMAGE_HOST_SUFFIXES = ['cdninstagram.com', 'fbcdn.net'];
 
 export function isAllowedSocialImageHost(hostname: string): boolean {
   const host = String(hostname || '').toLowerCase();
@@ -602,7 +562,7 @@ export function summarizeBio(bio: string, maxLength = 180): string {
   return `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trim()}…`;
 }
 
-// ---- Merging one or two profiles of the same brand ----
+// ---- Reviewed data from the imported Instagram profile ----
 
 export interface OperatorOverrides {
   brandName?: string;
@@ -618,27 +578,17 @@ export type MergeSocialProfilesResult =
   | { ok: false; code: string; error: string };
 
 /**
- * Merges 1-2 profiles into reviewable data. Two profiles are only merged when
- * the operator explicitly confirms they belong to the same brand — equal @
- * handles never prove that. Operator corrections always win.
+ * Turns the imported Instagram profile into reviewable data. Only the first
+ * profile is used. Operator corrections always win.
  */
 export function mergeSocialProfiles(
   profiles: SocialProfileData[],
-  options: { sameBrandConfirmed?: boolean; overrides?: OperatorOverrides } = {}
+  options: { overrides?: OperatorOverrides } = {}
 ): MergeSocialProfilesResult {
-  const list = (profiles || []).filter(Boolean).slice(0, 2);
+  const list = (profiles || []).filter(Boolean).slice(0, 1);
   if (list.length === 0) {
     return { ok: false, code: 'NO_PROFILES', error: 'Nenhum perfil para importar.' };
   }
-  if (list.length > 1 && !options.sameBrandConfirmed) {
-    return {
-      ok: false,
-      code: 'SAME_BRAND_NOT_CONFIRMED',
-      error:
-        'Confirme que os dois perfis pertencem à mesma marca antes de mesclar. @ iguais em plataformas diferentes não provam que é a mesma empresa.',
-    };
-  }
-
   const overrides = options.overrides || {};
   const provenance: Record<string, FieldProvenance> = {};
   const limitations: string[] = [];

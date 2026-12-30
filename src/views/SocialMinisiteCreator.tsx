@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, Link2, Loader2, Sparkles, TriangleAlert, X } from 'lucide-react';
-import { InstagramLogo, TikTokLogo } from '../components/SocialIcons';
+import { Check, ImagePlus, Link2, Loader2, Sparkles, TriangleAlert } from 'lucide-react';
+import { InstagramLogo } from '../components/SocialIcons';
 import {
   assessSocialData,
   buildDemoReviewedSocialData,
@@ -93,34 +93,25 @@ async function sampleImageColors(
 }
 
 export function SocialMinisiteCreator({
-  initialPlatform,
   apiFetch,
   apiFetchBlob,
   effectiveDemo,
   canCreate,
   onNavigate,
 }: {
-  initialPlatform: SocialPlatform;
   apiFetch: ApiFetch;
   apiFetchBlob: (url: string) => Promise<Blob>;
   effectiveDemo: boolean;
   canCreate: boolean;
   onNavigate: (path: string) => void;
 }) {
-  const [primaryPlatform, setPrimaryPlatform] = useState<SocialPlatform>(initialPlatform);
   const [primaryInput, setPrimaryInput] = useState('');
-  const [showSecond, setShowSecond] = useState(false);
-  const [secondPlatform, setSecondPlatform] = useState<SocialPlatform>(
-    initialPlatform === 'instagram' ? 'tiktok' : 'instagram'
-  );
-  const [secondInput, setSecondInput] = useState('');
-  const [sameBrandConfirmed, setSameBrandConfirmed] = useState(false);
 
   const [importing, setImporting] = useState(false);
   const [steps, setSteps] = useState<ImportStep[]>([]);
   const [limitations, setLimitations] = useState<SocialLimitation[]>([]);
   const [importedProfiles, setImportedProfiles] = useState<SocialProfileData[]>([]);
-  const [connecting, setConnecting] = useState<SocialPlatform | null>(null);
+  const [connecting, setConnecting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const pollRef = useRef<number | null>(null);
 
@@ -143,11 +134,6 @@ export function SocialMinisiteCreator({
   const [paletteSource, setPaletteSource] = useState<'image' | 'operator' | 'default'>('default');
   const [paletteNote, setPaletteNote] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-
-  useEffect(() => {
-    setPrimaryPlatform(initialPlatform);
-    setSecondPlatform(initialPlatform === 'instagram' ? 'tiktok' : 'instagram');
-  }, [initialPlatform]);
 
   useEffect(
     () => () => {
@@ -198,9 +184,9 @@ export function SocialMinisiteCreator({
   );
 
   const tryMerge = useCallback(
-    async (profiles: SocialProfileData[], confirmed: boolean) => {
+    async (profiles: SocialProfileData[]) => {
       if (profiles.length === 0) return;
-      const merged = mergeSocialProfiles(profiles, { sameBrandConfirmed: confirmed });
+      const merged = mergeSocialProfiles(profiles);
       if (!merged.ok) {
         setError(merged.error);
         return;
@@ -215,23 +201,15 @@ export function SocialMinisiteCreator({
     setError(null);
     setLimitations([]);
     setSteps([{ step: 'Validando perfil', status: 'done' }]);
-    const requests = [{ platform: primaryPlatform, input: primaryInput.trim() }];
+    const requests = [{ platform: 'instagram' as SocialPlatform, input: primaryInput.trim() }];
     if (!requests[0].input) {
-      setError('Informe o @usuário ou a URL do perfil.');
+      setError('Informe o @usuário ou a URL do perfil do Instagram.');
       return;
     }
-    const parsedPrimary = parseSocialProfileInput(requests[0].input, primaryPlatform);
+    const parsedPrimary = parseSocialProfileInput(requests[0].input, 'instagram');
     if (!parsedPrimary.ok) {
       setError(parsedPrimary.error);
       return;
-    }
-    if (showSecond && secondInput.trim()) {
-      const parsedSecond = parseSocialProfileInput(secondInput.trim(), secondPlatform);
-      if (!parsedSecond.ok) {
-        setError(parsedSecond.error);
-        return;
-      }
-      requests.push({ platform: secondPlatform, input: secondInput.trim() });
     }
     setImporting(true);
     try {
@@ -246,7 +224,7 @@ export function SocialMinisiteCreator({
       setLimitations(limits);
       if (profiles.length > 0) {
         setImportedProfiles(profiles);
-        await tryMerge(profiles, sameBrandConfirmed);
+        await tryMerge(profiles);
       }
       if (limits.length > 0 && profiles.length === 0) {
         setShowManual(true);
@@ -259,7 +237,7 @@ export function SocialMinisiteCreator({
     }
   };
 
-  const handleConnectOwner = async (platform: SocialPlatform) => {
+  const handleConnectOwner = async () => {
     setError(null);
     try {
       const res = await apiFetch<{
@@ -269,7 +247,7 @@ export function SocialMinisiteCreator({
         limitation?: SocialLimitation;
       }>('/api/social/connect/start', {
         method: 'POST',
-        body: JSON.stringify({ platform }),
+        body: JSON.stringify({ platform: 'instagram' }),
       });
       if (!res.ok || !res.authorizeUrl || !res.state) {
         if (res.limitation) {
@@ -282,14 +260,14 @@ export function SocialMinisiteCreator({
         return;
       }
       window.open(res.authorizeUrl, '_blank', 'noopener,noreferrer');
-      setConnecting(platform);
+      setConnecting(true);
       const state = res.state;
       const startedAt = Date.now();
       if (pollRef.current) window.clearInterval(pollRef.current);
       pollRef.current = window.setInterval(async () => {
         if (Date.now() - startedAt > 10 * 60 * 1000) {
           if (pollRef.current) window.clearInterval(pollRef.current);
-          setConnecting(null);
+          setConnecting(false);
           setError('A conexão expirou. Inicie novamente ou preencha manualmente.');
           return;
         }
@@ -301,20 +279,17 @@ export function SocialMinisiteCreator({
           }>(`/api/social/connect/result?state=${encodeURIComponent(state)}`);
           if (result.status === 'ready' && result.profile) {
             if (pollRef.current) window.clearInterval(pollRef.current);
-            setConnecting(null);
-            const next = [
-              ...importedProfiles.filter((p) => p.platform !== result.profile!.platform),
-              result.profile,
-            ].slice(0, 2);
+            setConnecting(false);
+            const next = [result.profile];
             setImportedProfiles(next);
             setSteps((prev) => [
               ...prev,
               { step: 'Conta do titular conectada', status: 'done', detail: `@${result.profile!.username}` },
             ]);
-            await tryMerge(next, sameBrandConfirmed || next.length === 1);
+            await tryMerge(next);
           } else if (result.status === 'error' || result.status === 'expired') {
             if (pollRef.current) window.clearInterval(pollRef.current);
-            setConnecting(null);
+            setConnecting(false);
             setError(result.error || 'Não foi possível conectar a conta do titular.');
             setShowManual(true);
           }
@@ -364,7 +339,7 @@ export function SocialMinisiteCreator({
       return;
     }
     const profileRefs: ReviewedSocialData['profiles'] = [];
-    const primary = parseSocialProfileInput(primaryInput, primaryPlatform);
+    const primary = parseSocialProfileInput(primaryInput, 'instagram');
     if (primary.ok) {
       profileRefs.push({
         platform: primary.platform,
@@ -372,17 +347,6 @@ export function SocialMinisiteCreator({
         profileUrl: primary.profileUrl,
         obtainedVia: 'manual',
       });
-    }
-    if (showSecond && secondInput.trim()) {
-      const second = parseSocialProfileInput(secondInput, secondPlatform);
-      if (second.ok && sameBrandConfirmed) {
-        profileRefs.push({
-          platform: second.platform,
-          username: second.username,
-          profileUrl: second.profileUrl,
-          obtainedVia: 'manual',
-        });
-      }
     }
     const data: ReviewedSocialData = {
       brandName: manual.brandName.trim(),
@@ -455,22 +419,6 @@ export function SocialMinisiteCreator({
     }
   };
 
-  const platformButton = (platform: SocialPlatform, value: SocialPlatform, onPick: (p: SocialPlatform) => void) => (
-    <button
-      key={platform}
-      type="button"
-      onClick={() => onPick(platform)}
-      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-        value === platform
-          ? 'bg-[#10253D] text-white border-[#10253D]'
-          : 'bg-white text-[#10253D] border-slate-300 hover:bg-slate-50'
-      }`}
-    >
-      {platform === 'instagram' ? <InstagramLogo className="w-3.5 h-3.5" /> : <TikTokLogo className="w-3.5 h-3.5" />}
-      {SOCIAL_PLATFORM_LABEL[platform]}
-    </button>
-  );
-
   const paletteFields: Array<{ key: keyof SocialPalette; label: string }> = [
     { key: 'primaryColor', label: 'Principal' },
     { key: 'secondaryColor', label: 'Secundária' },
@@ -497,7 +445,6 @@ export function SocialMinisiteCreator({
           <button
             type="button"
             onClick={() => {
-              setPrimaryPlatform('instagram');
               setPrimaryInput('@barbearia.aurora.demo');
               setLimitations([]);
               setSteps([
@@ -513,14 +460,13 @@ export function SocialMinisiteCreator({
         </div>
       )}
 
-      {/* Primary profile */}
+      {/* Instagram profile */}
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {platformButton('instagram', primaryPlatform, setPrimaryPlatform)}
-          {platformButton('tiktok', primaryPlatform, setPrimaryPlatform)}
-        </div>
         <label className={labelClass}>
-          @usuário ou URL do perfil de {SOCIAL_PLATFORM_LABEL[primaryPlatform]}
+          <span className="inline-flex items-center gap-1.5">
+            <InstagramLogo className="w-3.5 h-3.5" />
+            @usuário ou URL do perfil do Instagram
+          </span>
         </label>
         <div className="flex flex-col sm:flex-row gap-2">
           <input
@@ -533,11 +479,7 @@ export function SocialMinisiteCreator({
                 void handleImport();
               }
             }}
-            placeholder={
-              primaryPlatform === 'instagram'
-                ? '@minhaloja ou https://www.instagram.com/minhaloja/'
-                : '@minhaloja ou https://www.tiktok.com/@minhaloja'
-            }
+            placeholder="@minhaloja ou https://www.instagram.com/minhaloja/"
             className={`${inputClass} flex-1`}
           />
           <button
@@ -550,72 +492,7 @@ export function SocialMinisiteCreator({
             {importing ? 'Importando…' : 'Importar perfil'}
           </button>
         </div>
-        {primaryPlatform === 'tiktok' && (
-          <p className="text-[11px] text-slate-500">
-            O TikTok não permite consulta comercial por @ de terceiros nas APIs oficiais. A
-            importação automática exige que o titular conecte a conta; sem isso, use o
-            preenchimento manual.
-          </p>
-        )}
       </div>
-
-      {/* Second profile */}
-      {!showSecond ? (
-        <button
-          type="button"
-          onClick={() => setShowSecond(true)}
-          className="text-xs font-semibold text-[#1677F2] hover:underline cursor-pointer"
-        >
-          + Adicionar segundo perfil da mesma marca
-        </button>
-      ) : (
-        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#10253D]">Segundo perfil</span>
-            <button
-              type="button"
-              onClick={() => setShowSecond(false)}
-              className="text-slate-500 hover:text-[#10253D] cursor-pointer"
-              aria-label="Remover segundo perfil"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {platformButton('instagram', secondPlatform, setSecondPlatform)}
-            {platformButton('tiktok', secondPlatform, setSecondPlatform)}
-          </div>
-          <input
-            type="text"
-            value={secondInput}
-            onChange={(e) => setSecondInput(e.target.value)}
-            placeholder="@usuario ou URL do segundo perfil"
-            className={inputClass}
-          />
-          <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={sameBrandConfirmed}
-              onChange={(e) => setSameBrandConfirmed(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span>
-              Confirmo que os dois perfis pertencem à mesma marca. (@ iguais em plataformas
-              diferentes não provam que é a mesma empresa.)
-            </span>
-          </label>
-          {importedProfiles.length > 1 && !review && (
-            <button
-              type="button"
-              disabled={!sameBrandConfirmed}
-              onClick={() => void tryMerge(importedProfiles, sameBrandConfirmed)}
-              className="px-3 py-1.5 rounded-lg bg-[#10253D] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              Mesclar perfis confirmados
-            </button>
-          )}
-        </div>
-      )}
 
       {/* Progress */}
       {steps.length > 0 && (
@@ -641,7 +518,7 @@ export function SocialMinisiteCreator({
           {connecting && (
             <li className="flex items-center gap-2 text-xs text-slate-600">
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Aguardando o titular concluir a
-              conexão de {SOCIAL_PLATFORM_LABEL[connecting]} na aba aberta…
+              conexão do Instagram na aba aberta…
             </li>
           )}
         </ol>
@@ -658,8 +535,8 @@ export function SocialMinisiteCreator({
             {limitation.options.includes('connect_owner') && (
               <button
                 type="button"
-                onClick={() => void handleConnectOwner(limitation.platform)}
-                disabled={connecting === limitation.platform}
+                onClick={() => void handleConnectOwner()}
+                disabled={connecting}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10253D] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
                 <Link2 className="w-3.5 h-3.5" />

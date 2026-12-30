@@ -897,7 +897,7 @@ export function mergeGooglePlaceRefresh(params: {
   };
 }
 
-// ---- Social profile (Instagram/TikTok) minisite blocks ----
+// ---- Social profile (Instagram) minisite blocks ----
 
 export interface SocialAiStructure {
   heroTitle?: string;
@@ -962,13 +962,10 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
 
   for (const profile of data.profiles) {
     blocks.push({
-      blockType: profile.platform === 'instagram' ? 'botao_instagram' : 'botao_tiktok',
+      blockType: 'botao_instagram',
       visible: true,
       content: {
-        label:
-          profile.platform === 'instagram'
-            ? `Instagram @${profile.username}`
-            : `TikTok @${profile.username}`,
+        label: `Instagram @${profile.username}`,
         url: profile.profileUrl,
       },
     });
@@ -1049,16 +1046,17 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
   }
 
   const instagram = data.profiles.find((p) => p.platform === 'instagram');
-  const tiktok = data.profiles.find((p) => p.platform === 'tiktok');
   blocks.push({
     blockType: 'redes_sociais',
-    visible: Boolean(instagram || tiktok || website),
+    visible: Boolean(instagram || website),
     content: {
       title: 'Acompanhe nas redes',
       instagram: instagram?.profileUrl || '',
       facebook: '',
       youtube: '',
-      tiktok: tiktok?.profileUrl || '',
+      // Kept empty for block-shape compatibility; operators can fill it in
+      // the editor (Redes sociais) for minisites that link a TikTok profile.
+      tiktok: '',
       website: website || '',
     },
   });

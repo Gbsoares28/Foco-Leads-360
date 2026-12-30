@@ -120,7 +120,6 @@ import {
   buildOwnerAuthorizeUrl,
   downloadSocialImage,
   fetchInstagramOwnerProfile,
-  fetchTiktokOwnerProfile,
   importSocialProfileByInput,
   sanitizeReviewedSocialData,
   type SocialEnv,
@@ -623,12 +622,12 @@ const socialImportSchema = z.object({
   profiles: z
     .array(
       z.object({
-        platform: z.enum(['instagram', 'tiktok']),
+        platform: z.enum(['instagram']),
         input: z.string().min(1).max(300),
       })
     )
     .min(1)
-    .max(2),
+    .max(1),
   isDemo: z.boolean().optional().default(false),
 });
 
@@ -980,7 +979,7 @@ app.get('/api/google/place-photo', async (req, res) => {
   }
 });
 
-// ---- Instagram/TikTok social profile import & owner connection ----
+// ---- Instagram social profile import & owner connection ----
 // Official APIs only. Credentials stay in the backend environment; owner
 // tokens are used transiently and never returned, logged or persisted.
 
@@ -1007,7 +1006,7 @@ function socialEnv(): SocialEnv {
   return process.env as SocialEnv;
 }
 
-// Import 1-2 profiles by @/URL. Limitations are structured responses (never
+// Import an Instagram profile by @/URL. Limitations are structured (never
 // generic errors) so the panel can offer owner connection / manual entry.
 app.post(
   '/api/social/import',
@@ -1016,7 +1015,10 @@ app.post(
   async (req: AuthRequest, res) => {
     const parsed = socialImportSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: 'Informe ao menos um perfil (plataforma e @ ou URL).' });
+      return res.status(400).json({
+        error:
+          'Informe um perfil do Instagram (@ ou URL). A análise a partir de perfil do TikTok não está disponível; use Instagram, Google ou preenchimento manual.',
+      });
     }
     const results = [];
     for (const item of parsed.data.profiles) {
@@ -1063,7 +1065,13 @@ app.post(
   requireAuth,
   requirePermission('minisite:create'),
   async (req: AuthRequest, res) => {
-    const platform = req.body?.platform === 'tiktok' ? 'tiktok' : 'instagram';
+    if (req.body?.platform && req.body.platform !== 'instagram') {
+      return res.status(400).json({
+        error:
+          'A conexão de conta só está disponível para Instagram. A análise a partir de perfil do TikTok não está disponível.',
+      });
+    }
+    const platform: SocialPlatform = 'instagram';
     pruneSocialConnectStore();
     const state = crypto.randomBytes(24).toString('hex');
     const built = buildOwnerAuthorizeUrl({
@@ -1090,7 +1098,17 @@ function socialConnectHtml(title: string, message: string): string {
 
 // OAuth callback of the account holder (state-bound, single use).
 app.get('/api/social/connect/:platform/callback', async (req, res) => {
-  const platform = req.params.platform === 'tiktok' ? 'tiktok' : 'instagram';
+  if (req.params.platform !== 'instagram') {
+    return res
+      .status(400)
+      .send(
+        socialConnectHtml(
+          'Plataforma não suportada',
+          'A conexão de conta só está disponível para Instagram. Volte ao painel do Foco Leads 360.'
+        )
+      );
+  }
+  const platform: SocialPlatform = 'instagram';
   const state = typeof req.query.state === 'string' ? req.query.state : '';
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   pruneSocialConnectStore();
@@ -1107,18 +1125,11 @@ app.get('/api/social/connect/:platform/callback', async (req, res) => {
     );
   }
   try {
-    const profile =
-      platform === 'instagram'
-        ? await fetchInstagramOwnerProfile({
-            code,
-            publicBaseUrl: getServerPublicBaseUrl(req),
-            env: socialEnv(),
-          })
-        : await fetchTiktokOwnerProfile({
-            code,
-            publicBaseUrl: getServerPublicBaseUrl(req),
-            env: socialEnv(),
-          });
+    const profile = await fetchInstagramOwnerProfile({
+      code,
+      publicBaseUrl: getServerPublicBaseUrl(req),
+      env: socialEnv(),
+    });
     entry.result = profile;
     return res.send(
       socialConnectHtml(
@@ -1263,7 +1274,7 @@ app.post(
       }
 
       const payload = parsedBody.data;
-      // Social origin (Instagram/TikTok): reviewed profile data -> draft.
+      // Social origin (Instagram): reviewed profile data -> draft.
       if (payload.social) {
         const { data, warnings } = sanitizeReviewedSocialData(payload.social.data);
         if (!data.brandName.trim()) {
@@ -1343,7 +1354,6 @@ app.post(
 
         const templateId = aiStructured?.templateId || 'modelo_generico';
         const instagramProfile = data.profiles.find((profile) => profile.platform === 'instagram');
-        const tiktokProfile = data.profiles.find((profile) => profile.platform === 'tiktok');
         const needsReviewFields = [
           ...(aiStructured?.needsReviewFields ?? []),
           ...(data.category ? [] : ['segmento']),
@@ -1369,7 +1379,6 @@ app.post(
             social: {
               origin: data.profiles[0]?.platform || 'social',
               profiles: data.profiles,
-              tiktok: tiktokProfile?.profileUrl || '',
               whatsappUrl: data.whatsappUrl,
               provenance: data.provenance,
               limitations: data.limitations,

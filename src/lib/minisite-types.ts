@@ -42,7 +42,7 @@ export interface MinisiteTheme {
   logoImage?: string;
   /** 'contain' preserves logo/face framing (social profile photo as hero). */
   coverImageFit?: 'cover' | 'contain';
-  /** Minisite created from an Instagram/TikTok profile (rights gate on publish). */
+  /** Minisite created from a social profile (rights gate on publish). */
   socialOrigin?: boolean;
   rightsConfirmedAt?: string;
   rightsConfirmedBy?: string;

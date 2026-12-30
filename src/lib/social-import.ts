@@ -17,15 +17,13 @@ import {
 } from './social-profile.ts';
 
 /**
- * Server-only Instagram/TikTok integration using official APIs only.
+ * Server-only Instagram integration using official APIs only.
  * Credentials live exclusively in the backend environment; tokens from owner
  * connections are used transiently and never returned, logged or persisted.
  *
  * - Instagram by @: Business Discovery with the team's own professional
  *   account token (only Business/Creator, non-private, non-age-gated targets).
- * - Instagram/TikTok owner connection: official OAuth of the account holder.
- * - TikTok has no commercial third-party @ lookup: by-@ requests return a
- *   structured limitation with owner-connection / manual options.
+ * - Instagram owner connection: official OAuth of the account holder.
  */
 
 export interface SocialEnv {
@@ -34,8 +32,6 @@ export interface SocialEnv {
   META_GRAPH_API_VERSION?: string;
   META_INSTAGRAM_APP_ID?: string;
   META_INSTAGRAM_APP_SECRET?: string;
-  TIKTOK_CLIENT_KEY?: string;
-  TIKTOK_CLIENT_SECRET?: string;
 }
 
 export type FetchFn = typeof fetch;
@@ -322,23 +318,6 @@ export async function importInstagramByHandle(params: {
   }
 }
 
-export function tiktokByHandleLimitation(username: string): SocialImportResult {
-  return {
-    ok: false,
-    steps: [
-      { step: 'Perfil identificado', status: 'done', detail: `@${username}` },
-      { step: 'Consulta oficial por @', status: 'limited', detail: 'TikTok não oferece consulta comercial de terceiros' },
-    ],
-    limitation: {
-      code: 'TIKTOK_NO_THIRD_PARTY_LOOKUP',
-      platform: 'tiktok',
-      message:
-        'O TikTok não oferece consulta comercial por @ de perfis de terceiros nas APIs oficiais. Para importar automaticamente, o titular precisa conectar a própria conta (Login Kit). Sem isso, preencha os dados manualmente — o rascunho é gerado do mesmo jeito.',
-      options: ['connect_owner', 'manual'],
-    },
-  };
-}
-
 export async function importSocialProfileByInput(params: {
   platform: SocialPlatform;
   input: string;
@@ -358,7 +337,6 @@ export async function importSocialProfileByInput(params: {
       },
     };
   }
-  if (parsed.platform === 'tiktok') return tiktokByHandleLimitation(parsed.username);
   return importInstagramByHandle({
     username: parsed.username,
     env: params.env,
@@ -379,47 +357,24 @@ export function buildOwnerAuthorizeUrl(params: {
   env: SocialEnv;
 }): { ok: true; authorizeUrl: string } | { ok: false; limitation: SocialLimitation } {
   const redirectUri = socialConnectRedirectUri(params.platform, params.publicBaseUrl);
-  if (params.platform === 'instagram') {
-    const appId = String(params.env.META_INSTAGRAM_APP_ID || '').trim();
-    if (!appId || !String(params.env.META_INSTAGRAM_APP_SECRET || '').trim()) {
-      return {
-        ok: false,
-        limitation: {
-          code: 'INSTAGRAM_APP_CREDENTIALS_MISSING',
-          platform: 'instagram',
-          message:
-            'A conexão da conta do titular no Instagram ainda não está configurada no servidor (faltam META_INSTAGRAM_APP_ID e META_INSTAGRAM_APP_SECRET). Preencha os dados manualmente por enquanto.',
-          options: ['manual'],
-        },
-      };
-    }
-    const url = new URL('https://www.instagram.com/oauth/authorize');
-    url.searchParams.set('client_id', appId);
-    url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', 'instagram_business_basic');
-    url.searchParams.set('state', params.state);
-    return { ok: true, authorizeUrl: url.toString() };
-  }
-
-  const clientKey = String(params.env.TIKTOK_CLIENT_KEY || '').trim();
-  if (!clientKey || !String(params.env.TIKTOK_CLIENT_SECRET || '').trim()) {
+  const appId = String(params.env.META_INSTAGRAM_APP_ID || '').trim();
+  if (!appId || !String(params.env.META_INSTAGRAM_APP_SECRET || '').trim()) {
     return {
       ok: false,
       limitation: {
-        code: 'TIKTOK_APP_CREDENTIALS_MISSING',
-        platform: 'tiktok',
+        code: 'INSTAGRAM_APP_CREDENTIALS_MISSING',
+        platform: 'instagram',
         message:
-          'A conexão da conta do titular no TikTok ainda não está configurada no servidor (faltam TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET). Preencha os dados manualmente por enquanto.',
+          'A conexão da conta do titular no Instagram ainda não está configurada no servidor (faltam META_INSTAGRAM_APP_ID e META_INSTAGRAM_APP_SECRET). Preencha os dados manualmente por enquanto.',
         options: ['manual'],
       },
     };
   }
-  const url = new URL('https://www.tiktok.com/v2/auth/authorize/');
-  url.searchParams.set('client_key', clientKey);
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', 'user.info.basic,user.info.profile,user.info.stats,video.list');
+  const url = new URL('https://www.instagram.com/oauth/authorize');
+  url.searchParams.set('client_id', appId);
   url.searchParams.set('redirect_uri', redirectUri);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('scope', 'instagram_business_basic');
   url.searchParams.set('state', params.state);
   return { ok: true, authorizeUrl: url.toString() };
 }
@@ -479,93 +434,6 @@ export async function fetchInstagramOwnerProfile(params: {
       feedImages: { source: 'instagram', detail: 'Publicações recentes do titular' },
     },
     limitations: [],
-  });
-}
-
-export async function fetchTiktokOwnerProfile(params: {
-  code: string;
-  publicBaseUrl: string;
-  env: SocialEnv;
-  fetchFn?: FetchFn;
-}): Promise<SocialProfileData> {
-  const fetchFn = params.fetchFn || fetch;
-  const form = new URLSearchParams({
-    client_key: String(params.env.TIKTOK_CLIENT_KEY || ''),
-    client_secret: String(params.env.TIKTOK_CLIENT_SECRET || ''),
-    code: params.code,
-    grant_type: 'authorization_code',
-    redirect_uri: socialConnectRedirectUri('tiktok', params.publicBaseUrl),
-  });
-  const tokenResp = await fetchJson(fetchFn, 'https://open.tiktokapis.com/v2/oauth/token/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form.toString(),
-  });
-  const accessToken = cleanText(tokenResp.json.access_token, 500);
-  if (!accessToken) throw new Error('TikTok não autorizou a conexão da conta.');
-
-  const headers = { Authorization: `Bearer ${accessToken}` };
-  const fullFields =
-    'open_id,union_id,avatar_url,display_name,bio_description,profile_deep_link,profile_web_link,username,is_verified,follower_count,video_count';
-  let info = await fetchJson(
-    fetchFn,
-    `https://open.tiktokapis.com/v2/user/info/?fields=${fullFields}`,
-    { headers }
-  );
-  let user = (info.json.data as { user?: Record<string, unknown> } | undefined)?.user;
-  if (!user) {
-    // Scope-dependent fields may be rejected; retry with the basic set.
-    info = await fetchJson(
-      fetchFn,
-      'https://open.tiktokapis.com/v2/user/info/?fields=open_id,avatar_url,display_name',
-      { headers }
-    );
-    user = (info.json.data as { user?: Record<string, unknown> } | undefined)?.user;
-  }
-  if (!user) throw new Error('Não foi possível ler o perfil conectado do TikTok.');
-
-  const videos = await fetchJson(
-    fetchFn,
-    'https://open.tiktokapis.com/v2/video/list/?fields=id,title,cover_image_url,share_url,create_time',
-    {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ max_count: MAX_POSTS }),
-    }
-  ).catch(() => ({ status: 0, json: {} as Record<string, unknown> }));
-  const videoList =
-    ((videos.json.data as { videos?: unknown[] } | undefined)?.videos as Array<Record<string, unknown>>) || [];
-
-  const username = cleanText(user.username, 60).toLowerCase();
-  const profileWebLink = validateCommercialLink(cleanText(user.profile_web_link, 500)) || '';
-  return finalizeProfile({
-    platform: 'tiktok',
-    username,
-    profileUrl: username ? socialProfileUrl('tiktok', username) : profileWebLink,
-    displayName: cleanText(user.display_name, 200),
-    bio: cleanText(user.bio_description, 1000),
-    profileImageUrl: cleanText(user.avatar_url, 1000),
-    websiteUrl: profileWebLink && !profileWebLink.includes('tiktok.com') ? profileWebLink : '',
-    posts: videoList.slice(0, MAX_POSTS).map((video) => ({
-      id: cleanText(video.id, 80) || undefined,
-      caption: cleanText(video.title, 1000),
-      imageUrl: cleanText(video.cover_image_url, 1000),
-      permalink: validateCommercialLink(cleanText(video.share_url, 500)) || '',
-      mediaType: 'VIDEO',
-    })),
-    followersCount: typeof user.follower_count === 'number' ? user.follower_count : null,
-    mediaCount: typeof user.video_count === 'number' ? user.video_count : null,
-    isVerified: Boolean(user.is_verified),
-    obtainedVia: 'owner_connection',
-    provenance: {
-      brandName: { source: 'tiktok', detail: `Conta conectada pelo titular @${username}` },
-      bio: { source: 'tiktok', detail: `Bio de @${username}` },
-      profileImageUrl: { source: 'tiktok', detail: `Foto de perfil de @${username}` },
-      feedImages: { source: 'tiktok', detail: 'Vídeos recentes do titular (capas)' },
-    },
-    limitations: username
-      ? []
-      : ['O TikTok não retornou o @ (escopo user.info.profile); confirme o perfil na revisão.'],
   });
 }
 
@@ -644,10 +512,7 @@ export function sanitizeReviewedSocialData(raw: unknown): {
         url,
         caption: cleanText(img.caption, 300),
         permalink: validateCommercialLink(cleanText(img.permalink, 500)) || '',
-        platform:
-          img.platform === 'instagram' || img.platform === 'tiktok'
-            ? (img.platform as SocialPlatform)
-            : undefined,
+        platform: img.platform === 'instagram' ? 'instagram' : undefined,
       };
     })
     .filter(Boolean) as ReviewedSocialData['feedImages'];
@@ -677,9 +542,9 @@ export function sanitizeReviewedSocialData(raw: unknown): {
 
   const rawProfiles = Array.isArray(input.profiles) ? input.profiles : [];
   const profiles: ReviewedSocialData['profiles'] = [];
-  for (const item of rawProfiles.slice(0, 2)) {
+  for (const item of rawProfiles.slice(0, 1)) {
     const ref = (item || {}) as Record<string, unknown>;
-    const platform = ref.platform === 'tiktok' ? 'tiktok' : 'instagram';
+    const platform: SocialPlatform = 'instagram';
     const parsed = parseSocialProfileInput(
       cleanText(ref.profileUrl, 500) || cleanText(ref.username, 80),
       platform
