@@ -57,12 +57,10 @@ import {
   GALLERY_SECTION_SUBTITLE,
   GALLERY_SECTION_TITLE,
   nicheForBusiness,
-  applyMediaSelection,
+  buildMinisiteMediaPools,
   resolveButtonLabels,
-  resolveSectionVideos,
+  resolveMinisiteMedia,
   shortBusinessName,
-  prioritizeRealProfileMedia,
-  distributeProfileVideos,
   resolveServicesSubtitle,
   resolveVideosSubtitle,
   resolveVideosTitle,
@@ -395,20 +393,15 @@ export function MinisiteRenderer({
   const visible = blocks.filter((b) => b.visible !== false);
   const coverBlock = visible.find((b) => b.blockType === 'capa');
   const coverImage = theme.coverImage || String(coverBlock?.content?.image || '');
+  // Acervo compartilhado com o seletor do editor (mesma ordem/priorização),
+  // para o publicado ser exatamente o que o editor mostra selecionado.
   const videosBlock = visible.find((b) => b.blockType === 'videos');
-  const blockVideoItems: VideoItem[] = (
-    Array.isArray(videosBlock?.content?.videos)
-      ? (videosBlock!.content.videos as VideoItem[])
-      : []
-  ).filter((v) => v && typeof v.url === 'string' && v.url);
-  const poolVideoItems: VideoItem[] = (theme.mediaPool?.videos || []).filter(
-    (v) => v && typeof v.url === 'string' && v.url
-  );
-  const videoItems: VideoItem[] = prioritizeRealProfileMedia(
-    [...blockVideoItems, ...poolVideoItems].filter(
-      (v, idx, arr) => arr.findIndex((x) => x.url === v.url) === idx
-    )
-  );
+  const galleryBlock = visible.find((b) => b.blockType === 'galeria');
+  const { videoPool, imagePool: galleryPool } = buildMinisiteMediaPools({
+    blocks: visible,
+    mediaPool: theme.mediaPool,
+  });
+  const videoItems = videoPool as VideoItem[];
   const explicitCoverVideo = theme.coverVideo || String(coverBlock?.content?.video || '');
   const coverVideo = explicitCoverVideo || videoItems[0]?.url || '';
   const logoImage = theme.logoImage || '';
@@ -512,22 +505,6 @@ export function MinisiteRenderer({
   const servicesFromList = Array.isArray(servicesListBlock?.content?.items)
     ? (servicesListBlock!.content.items as Array<Record<string, unknown>>)
     : [];
-  const galleryBlock = visible.find((b) => b.blockType === 'galeria');
-  const blockGalleryImages: GalleryPhotoItem[] = (
-    Array.isArray(galleryBlock?.content?.images)
-      ? (galleryBlock!.content.images as GalleryPhotoItem[])
-      : []
-  ).filter((img) => img && img.url);
-  const poolGalleryImages: GalleryPhotoItem[] = (theme.mediaPool?.images || []).filter(
-    (img) => img && img.url
-  );
-  const galleryPool: GalleryPhotoItem[] = [...blockGalleryImages, ...poolGalleryImages].filter(
-    (img, idx, arr) => arr.findIndex((x) => x.url === img.url) === idx
-  );
-  const manualGallery = applyMediaSelection(galleryPool, theme.mediaSelection?.gallery);
-  const galleryImages: GalleryPhotoItem[] = (
-    manualGallery ?? prioritizeRealProfileMedia(galleryPool)
-  ).slice(0, 12);
   const services = [
     ...serviceBlocks.map((b) => ({
       name: String(b.content?.name || 'Serviço'),
@@ -549,15 +526,21 @@ export function MinisiteRenderer({
     (b) => b.blockType === 'texto' && String(b.content?.body || '').trim()
   );
 
-  // Vídeos do perfil distribuídos sem repetir: Serviços mostra vídeos do
-  // Instagram nos cards; Vídeos do perfil fica com os demais. O vídeo da
-  // capa sai do acervo para não aparecer de novo nas seções.
-  const { serviceVideos, profileVideos: allProfileVideos } = resolveSectionVideos(
-    videoItems.filter((v) => v.url !== explicitCoverVideo),
-    services.length,
-    theme.mediaSelection
-  );
-  const profileVideos = allProfileVideos.slice(0, 12);
+  // Mídia das seções pela mesma resolução do editor: seleção manual exata
+  // (ordem e itens), automática sem repetir entre Serviços/Vídeos do perfil
+  // e sem o vídeo da capa — salvo seleção manual dele.
+  const {
+    serviceVideos,
+    profileVideos,
+    galleryImages: resolvedGalleryImages,
+  } = resolveMinisiteMedia({
+    videoPool,
+    imagePool: galleryPool,
+    serviceCount: services.length,
+    selection: theme.mediaSelection,
+    coverVideoUrl: explicitCoverVideo,
+  });
+  const galleryImages = resolvedGalleryImages as GalleryPhotoItem[];
 
   const imagePool = [
     ...galleryImages.map((img) => img.url),
@@ -1053,7 +1036,7 @@ export function MinisiteRenderer({
                       background: `radial-gradient(ellipse 90% 55% at 50% 38%, ${secondaryColor}38 0%, transparent 70%), linear-gradient(180deg, rgba(0,0,0,0.22) 0%, transparent 30%, transparent 58%, rgba(0,0,0,0.55) 100%)`,
                     }}
                   />
-                  <span className="relative flex h-full flex-col items-center px-2 pt-2.5 pb-3 text-center">
+                  <span className="relative flex h-full w-full min-w-0 flex-col items-center px-2 pt-2.5 pb-3 text-center">
                     {tileBrandName && (
                       <span className="block max-w-full truncate text-[8px] font-bold uppercase tracking-[0.18em] text-white/70">
                         {tileBrandName}
@@ -1063,8 +1046,12 @@ export function MinisiteRenderer({
                       {tileIcon(tile.kind)}
                     </span>
                     <span
-                      className="block text-white text-[15px] font-extrabold leading-tight"
+                      className="block w-full max-w-full truncate px-0.5 text-white font-extrabold leading-tight tracking-tight"
                       style={{
+                        // Rótulo sempre inteiro dentro do tile: fonte
+                        // proporcional à largura da tela, com teto, e
+                        // truncamento elegante como última defesa.
+                        fontSize: 'clamp(11px, 3.9vw, 15px)',
                         fontFamily: displayFont.cssStack,
                         textShadow: '0 2px 10px rgba(0,0,0,0.5)',
                       }}

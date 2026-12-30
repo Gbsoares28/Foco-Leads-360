@@ -912,23 +912,177 @@ export function distributeProfileVideos<T extends { url: string }>(
  * Vídeos de Serviços × Vídeos do perfil respeitando a seleção manual do
  * operador quando existir (sem repetir entre as seções: o que foi escolhido
  * para uma seção sai da outra). Sem seleção, distribuição automática.
+ *
+ * Seleção manual em UMA seção não esvazia a outra: a seção automática é
+ * preenchida com o restante do acervo. O vídeo da capa só sai da
+ * distribuição automática — se o operador selecioná-lo manualmente, a
+ * seleção dele vence e o vídeo aparece na seção escolhida.
  */
 export function resolveSectionVideos<T extends { url: string }>(
   pool: T[],
   serviceCount: number,
-  selection?: { videos?: string[]; services?: string[] } | null
+  selection?: { videos?: string[]; services?: string[] } | null,
+  coverVideoUrl?: string
 ): { serviceVideos: T[]; profileVideos: T[] } {
   const manualServices = applyMediaSelection(pool, selection?.services);
   const manualProfile = applyMediaSelection(pool, selection?.videos);
+  const autoPool = coverVideoUrl ? pool.filter((v) => v.url !== coverVideoUrl) : pool;
   if (!manualServices && !manualProfile) {
-    return distributeProfileVideos(pool, serviceCount);
+    return distributeProfileVideos(autoPool, serviceCount);
   }
-  const serviceVideos = manualServices ?? [];
-  const usedByServices = new Set(serviceVideos.map((v) => v.url));
-  const profileVideos = (manualProfile ?? pool.filter((v) => !usedByServices.has(v.url))).filter(
-    (v) => !usedByServices.has(v.url)
+  if (manualServices && manualProfile) {
+    const usedByServices = new Set(manualServices.map((v) => v.url));
+    return {
+      serviceVideos: manualServices,
+      profileVideos: manualProfile.filter((v) => !usedByServices.has(v.url)),
+    };
+  }
+  if (manualServices) {
+    const usedByServices = new Set(manualServices.map((v) => v.url));
+    return {
+      serviceVideos: manualServices,
+      profileVideos: autoPool.filter((v) => !usedByServices.has(v.url)),
+    };
+  }
+  // Só Vídeos do perfil é manual: Serviços (automático) usa o restante do
+  // acervo, um vídeo por card, sem repetir os escolhidos para o perfil.
+  const usedByProfile = new Set((manualProfile as T[]).map((v) => v.url));
+  const remaining = autoPool.filter((v) => !usedByProfile.has(v.url));
+  return {
+    serviceVideos: serviceCount > 0 ? remaining.slice(0, serviceCount) : [],
+    profileVideos: manualProfile as T[],
+  };
+}
+
+export interface MinisiteMediaBlockLike {
+  blockType: string;
+  visible?: boolean;
+  content?: Record<string, unknown> | null;
+}
+
+export interface MinisiteMediaPoolItem {
+  url: string;
+  posterUrl?: string;
+  caption?: string;
+  permalink?: string;
+  originUri?: string;
+}
+
+export interface MinisiteMediaSelection {
+  videos?: string[];
+  gallery?: string[];
+  services?: string[];
+}
+
+/**
+ * Acervo de mídia do minisite — FONTE ÚNICA para o seletor do editor e para
+ * a renderização pública. Editor e site publicado precisam enxergar o mesmo
+ * acervo, na mesma ordem (priorização de rosto humano real incluída), senão
+ * a seleção mostrada no editor não é a que vai ao ar.
+ */
+export function buildMinisiteMediaPools(params: {
+  blocks?: MinisiteMediaBlockLike[] | null;
+  mediaPool?: {
+    images?: MinisiteMediaPoolItem[];
+    videos?: MinisiteMediaPoolItem[];
+  } | null;
+}): { videoPool: MinisiteMediaPoolItem[]; imagePool: MinisiteMediaPoolItem[] } {
+  const visible = (params.blocks || []).filter((b) => b && b.visible !== false);
+  const fromBlocks = (blockType: string, key: string): MinisiteMediaPoolItem[] =>
+    visible
+      .filter((b) => b.blockType === blockType)
+      .flatMap((b) =>
+        Array.isArray(b.content?.[key]) ? (b.content[key] as MinisiteMediaPoolItem[]) : []
+      );
+  const dedupe = (items: MinisiteMediaPoolItem[]) =>
+    items.filter(
+      (item, idx, arr) =>
+        item && typeof item.url === 'string' && item.url && arr.findIndex((x) => x.url === item.url) === idx
+    );
+  const videoPool = prioritizeRealProfileMedia(
+    dedupe([...fromBlocks('videos', 'videos'), ...(params.mediaPool?.videos || [])])
   );
-  return { serviceVideos, profileVideos };
+  const imagePool = prioritizeRealProfileMedia(
+    dedupe([
+      ...fromBlocks('galeria', 'images'),
+      ...(params.mediaPool?.images || []),
+      // Capas dos vídeos também são opções de foto (o editor já oferecia;
+      // a renderização precisa conhecê-las para respeitar a seleção).
+      ...videoPool
+        .filter((v) => v.posterUrl)
+        .map((v) => ({
+          url: v.posterUrl as string,
+          caption: v.caption || '',
+          originUri: v.permalink || v.originUri || '',
+        })),
+    ])
+  );
+  return { videoPool, imagePool };
+}
+
+/** Teto de exibição das seções automáticas (seleção manual não é cortada). */
+export const AUTO_MEDIA_SECTION_LIMIT = 12;
+
+/**
+ * Mídia final das três seções — mesma função no editor (para mostrar o que
+ * está selecionado/automático) e na renderização pública (para exibir).
+ * Seleção manual é respeitada exatamente, na ordem escolhida e sem corte;
+ * seção automática usa a distribuição padrão com teto de exibição.
+ */
+export function resolveMinisiteMedia(params: {
+  videoPool: MinisiteMediaPoolItem[];
+  imagePool: MinisiteMediaPoolItem[];
+  serviceCount: number;
+  selection?: MinisiteMediaSelection | null;
+  coverVideoUrl?: string;
+}): {
+  serviceVideos: MinisiteMediaPoolItem[];
+  profileVideos: MinisiteMediaPoolItem[];
+  galleryImages: MinisiteMediaPoolItem[];
+} {
+  const { serviceVideos, profileVideos } = resolveSectionVideos(
+    params.videoPool,
+    params.serviceCount,
+    params.selection,
+    params.coverVideoUrl
+  );
+  const manualGallery = applyMediaSelection(params.imagePool, params.selection?.gallery);
+  return {
+    serviceVideos,
+    profileVideos: Array.isArray(params.selection?.videos)
+      ? profileVideos
+      : profileVideos.slice(0, AUTO_MEDIA_SECTION_LIMIT),
+    galleryImages: manualGallery ?? params.imagePool.slice(0, AUTO_MEDIA_SECTION_LIMIT),
+  };
+}
+
+/**
+ * Mescla o acervo recém-importado do perfil (últimos posts) com o acervo já
+ * salvo no minisite, sem perder mídia selecionada manualmente: itens novos
+ * vêm primeiro (ordem do perfil), itens antigos não repetidos ficam depois
+ * — selecionados têm prioridade de permanência quando o teto aperta.
+ * O casamento é por permalink (a URL baixada muda a cada importação).
+ */
+export function mergeMediaPool<T extends { url: string; permalink?: string; originUri?: string }>(
+  current: T[],
+  refreshed: T[],
+  selectedUrls: string[] = [],
+  limit = 50
+): T[] {
+  const keyOf = (item: T) => item.permalink || item.originUri || item.url;
+  const refreshedKeys = new Set(refreshed.map(keyOf));
+  const selected = new Set(selectedUrls);
+  const keptOld = current.filter((item) => !refreshedKeys.has(keyOf(item)));
+  const merged = [
+    ...refreshed,
+    ...keptOld.filter((item) => selected.has(item.url)),
+    ...keptOld.filter((item) => !selected.has(item.url)),
+  ].filter((item, idx, arr) => item.url && arr.findIndex((x) => x.url === item.url) === idx);
+  if (merged.length <= limit) return merged;
+  // Teto: corta do fim, mas nunca um item selecionado manualmente.
+  const head = merged.slice(0, limit);
+  const overflowSelected = merged.slice(limit).filter((item) => selected.has(item.url));
+  return [...head, ...overflowSelected];
 }
 
 /**

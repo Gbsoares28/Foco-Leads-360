@@ -114,9 +114,9 @@ test('seleção manual de mídia respeita ordem e não repete entre seções', (
   assert.deepEqual(auto.profileVideos.map((v) => v.url), ['c', 'd']);
 });
 
-test('importação Instagram pede e guarda até 30 publicações', async () => {
+test('importação Instagram pede e guarda os últimos 50 posts', async () => {
   let requestedUrl = '';
-  const posts = Array.from({ length: 30 }, (_, i) => ({
+  const posts = Array.from({ length: 50 }, (_, i) => ({
     caption: `post ${i}`,
     media_type: i % 2 === 0 ? 'VIDEO' : 'IMAGE',
     media_product_type: i % 2 === 0 ? 'REELS' : 'FEED',
@@ -149,29 +149,29 @@ test('importação Instagram pede e guarda até 30 publicações', async () => {
     }) as unknown as typeof fetch,
   });
   assert.equal(result.ok, true);
-  assert.match(decodeURIComponent(requestedUrl), /media\.limit\(30\)/);
+  assert.match(decodeURIComponent(requestedUrl), /media\.limit\(50\)/);
   if (result.ok) {
-    assert.equal(result.profile.posts.length, 30);
+    assert.equal(result.profile.posts.length, 50);
     const merged = mergeSocialProfiles([result.profile as SocialProfileData]);
     assert.equal(merged.ok, true);
     if (merged.ok) {
-      assert.ok(merged.data.feedVideos.length >= 15);
-      assert.ok(merged.data.feedImages.length >= 15);
-      assert.ok(merged.data.feedVideos.length + merged.data.feedImages.length >= 20);
+      assert.equal(merged.data.feedVideos.length, 25);
+      assert.equal(merged.data.feedImages.length, 25);
+      assert.equal(merged.data.feedVideos.length + merged.data.feedImages.length, 50);
     }
   }
 
   const sanitized = sanitizeReviewedSocialData({
     brandName: 'Loja Teste',
-    feedImages: Array.from({ length: 35 }, (_, i) => ({
+    feedImages: Array.from({ length: 60 }, (_, i) => ({
       url: `https://scontent.cdninstagram.com/i${i}.jpg`,
     })),
-    feedVideos: Array.from({ length: 35 }, (_, i) => ({
+    feedVideos: Array.from({ length: 60 }, (_, i) => ({
       url: `https://scontent.cdninstagram.com/v${i}.mp4`,
     })),
   });
-  assert.equal(sanitized.data.feedImages.length, 30);
-  assert.equal(sanitized.data.feedVideos.length, 30);
+  assert.equal(sanitized.data.feedImages.length, 50);
+  assert.equal(sanitized.data.feedVideos.length, 50);
 });
 
 test('diagnóstico Google: score, itens honestos e relatório só com selecionados', () => {

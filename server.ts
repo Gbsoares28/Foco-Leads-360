@@ -110,6 +110,7 @@ import {
 import {
   DEMO_SOCIAL_PROFILE,
   isWhatsappOnlyContact,
+  mergeSocialProfiles,
   parseSocialProfileInput,
   sanitizeSocialPalette,
   summarizeBio,
@@ -140,6 +141,7 @@ import {
 } from './src/lib/prospeccao-instagram.ts';
 import { lookup as dnsLookup } from 'dns/promises';
 import { analyzeGoogleHealth } from './src/lib/google-health.ts';
+import { mergeMediaPool } from './src/lib/minisite-layout.ts';
 
 dotenv.config();
 
@@ -1329,7 +1331,7 @@ app.post(
         const [persistedProfileImage, persistedFeedImages, persistedFeedVideos] =
           await Promise.all([
             persistSocialImage(data.profileImageUrl, warnings),
-            // Acervo de até 30 mídias: baixar com concorrência limitada.
+            // Acervo dos últimos 50 posts: baixar com concorrência limitada.
             mapWithConcurrency(data.feedImages, 4, async (img) => ({
               ...img,
               url: await persistSocialImage(img.url, warnings),
@@ -1462,7 +1464,7 @@ app.post(
           coverImageFit: 'contain',
           socialOrigin: true,
           // Acervo completo do perfil para o seletor de mídia do editor
-          // (Vídeos do perfil / Galeria / Serviços, 20+ opções).
+          // (últimos 50 posts: estáticos, carrosséis e reels).
           mediaPool: {
             images: [
               ...persistedFeedImages.map((img) => ({
@@ -1479,8 +1481,8 @@ app.post(
                 })),
             ]
               .filter((img, idx, arr) => img.url && arr.findIndex((x) => x.url === img.url) === idx)
-              .slice(0, 30),
-            videos: persistedFeedVideos.slice(0, 30).map((vid) => ({
+              .slice(0, 50),
+            videos: persistedFeedVideos.slice(0, 50).map((vid) => ({
               url: vid.url,
               posterUrl: vid.posterUrl || '',
               caption: vid.caption || '',
@@ -2122,6 +2124,153 @@ app.post(
         return res.status(error.status).json({ error: error.message, code: error.code });
       }
       const message = error instanceof Error ? error.message : 'Erro ao atualizar dados do Google.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
+
+// Refresh the profile media pool (last 50 Instagram posts) of an existing
+// minisite, preserving the operator's manual media selection.
+app.post(
+  '/api/minisites/:id/refresh-media-pool',
+  requireAuth,
+  requirePermission('minisite:edit'),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'ID de minisite inválido.' });
+      }
+      const detail = await getMinisiteDetail({ id, incrementViews: false });
+      if (!detail) {
+        return res.status(404).json({ error: 'Minisite não encontrado.' });
+      }
+      const rawHandle =
+        (typeof req.body?.instagram === 'string' && req.body.instagram.trim()) ||
+        detail.business?.instagram ||
+        '';
+      const parsedHandle = parseSocialProfileInput(String(rawHandle), 'instagram');
+      if (!parsedHandle.ok) {
+        return res.status(400).json({
+          error:
+            'Informe o @ do Instagram da empresa (campo Instagram do perfil) para atualizar o acervo.',
+        });
+      }
+      const imported = await importInstagramByHandle({
+        username: parsedHandle.username,
+        env: socialEnv(),
+      });
+      if (!imported.ok) {
+        return res.status(422).json({ error: imported.limitation.message });
+      }
+      const mergedProfile = mergeSocialProfiles([imported.profile]);
+      if (!mergedProfile.ok) {
+        return res.status(422).json({ error: 'Não foi possível ler as publicações do perfil.' });
+      }
+      const { feedImages, feedVideos } = mergedProfile.data;
+      const currentTheme = (detail.theme || {}) as Record<string, unknown>;
+      const currentPool = (currentTheme.mediaPool || {}) as {
+        images?: Array<Record<string, unknown>>;
+        videos?: Array<Record<string, unknown>>;
+      };
+      const currentImages = Array.isArray(currentPool.images) ? currentPool.images : [];
+      const currentVideos = Array.isArray(currentPool.videos) ? currentPool.videos : [];
+      // Reaproveita o que já foi baixado (mesmo permalink), baixa só o novo.
+      const existingImageByPermalink = new Map(
+        currentImages
+          .filter((img) => img.originUri)
+          .map((img) => [String(img.originUri), String(img.url || '')])
+      );
+      const existingVideoByPermalink = new Map(
+        currentVideos
+          .filter((vid) => vid.permalink)
+          .map((vid) => [String(vid.permalink), vid])
+      );
+      const warnings: string[] = [];
+      const [persistedImages, persistedVideos] = await Promise.all([
+        mapWithConcurrency(feedImages, 4, async (img) => ({
+          url:
+            (img.permalink && existingImageByPermalink.get(img.permalink)) ||
+            (await persistSocialImage(img.url, warnings)),
+          caption: img.caption || '',
+          originUri: img.permalink || '',
+        })),
+        mapWithConcurrency(feedVideos, 3, async (vid) => {
+          const existing = vid.permalink
+            ? existingVideoByPermalink.get(vid.permalink)
+            : undefined;
+          return {
+            url: existing ? String(existing.url || '') : await persistSocialVideo(vid.url, warnings),
+            posterUrl: existing
+              ? String(existing.posterUrl || '')
+              : vid.posterUrl
+                ? await persistSocialImage(vid.posterUrl, warnings)
+                : '',
+            caption: vid.caption || '',
+            permalink: vid.permalink || '',
+          };
+        }),
+      ]);
+      const selection = (currentTheme.mediaSelection || {}) as Record<string, unknown>;
+      const selectedUrls = Object.values(selection).flatMap((value) =>
+        Array.isArray(value) ? value.map(String) : []
+      );
+      const refreshedImages = [
+        ...persistedImages,
+        ...persistedVideos
+          .filter((vid) => vid.posterUrl)
+          .map((vid) => ({
+            url: vid.posterUrl,
+            caption: vid.caption || '',
+            originUri: vid.permalink || '',
+          })),
+      ].filter((img, idx, arr) => img.url && arr.findIndex((x) => x.url === img.url) === idx);
+      const mediaPool = {
+        images: mergeMediaPool(
+          currentImages as Array<{ url: string; originUri?: string }>,
+          refreshedImages,
+          selectedUrls,
+          50
+        ),
+        videos: mergeMediaPool(
+          currentVideos as Array<{ url: string; permalink?: string }>,
+          persistedVideos.filter((vid) => vid.url),
+          selectedUrls,
+          50
+        ),
+      };
+      const refreshed = await updateMinisiteFull({
+        minisiteId: id,
+        title: detail.title,
+        templateId: detail.templateId,
+        theme: { ...currentTheme, mediaPool },
+        seo: (detail.seo || {}) as Record<string, unknown>,
+        blocks: (detail.blocks || []).map((b) => ({
+          blockType: b.blockType,
+          visible: b.visible,
+          content: (b.content || {}) as Record<string, unknown>,
+        })),
+        actorId: req.profile!.id,
+      });
+      if (!refreshed) {
+        return res.status(404).json({ error: 'Minisite não encontrado após atualizar o acervo.' });
+      }
+      const distinctPosts = new Set(
+        imported.profile.posts.map((post) => post.permalink || post.id || post.imageUrl)
+      ).size;
+      res.json({
+        minisite: refreshed,
+        summary: {
+          username: imported.profile.username,
+          postsImported: distinctPosts,
+          videos: mediaPool.videos.length,
+          images: mediaPool.images.length,
+          warnings,
+        },
+      });
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Erro ao atualizar o acervo do perfil.';
       res.status(500).json({ error: message });
     }
   }

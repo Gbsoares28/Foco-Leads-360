@@ -66,8 +66,9 @@ import {
   validateSlug,
 } from '../lib/slug-utils';
 import {
-  distributeProfileVideos,
+  buildMinisiteMediaPools,
   resolveButtonLabels,
+  resolveMinisiteMedia,
   shortBusinessName,
 } from '../lib/minisite-layout';
 
@@ -199,6 +200,11 @@ export function MinisiteEditorPreview({
   const [refreshingGoogle, setRefreshingGoogle] = useState(false);
   const [googlePhotos, setGooglePhotos] = useState<GalleryPhotoItem[]>([]);
   const [googleRefreshFeedback, setGoogleRefreshFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [refreshingMediaPool, setRefreshingMediaPool] = useState(false);
+  const [mediaPoolFeedback, setMediaPoolFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
@@ -721,6 +727,46 @@ export function MinisiteEditorPreview({
     }
   };
 
+  // Puxa os últimos 50 posts do Instagram para o acervo do seletor, sem
+  // recriar o minisite e sem perder a seleção manual já feita.
+  const handleRefreshMediaPool = async () => {
+    if (!minisite || isDemoSession || !profile) {
+      setMediaPoolFeedback({
+        type: 'error',
+        message: 'Entre com sua conta para atualizar o acervo do perfil.',
+      });
+      return;
+    }
+    setRefreshingMediaPool(true);
+    setMediaPoolFeedback(null);
+    try {
+      if (saveStatus === 'dirty') {
+        await persistSave();
+      }
+      const res = await apiFetch<{
+        minisite: EditorMinisiteDetail;
+        summary: { postsImported: number; videos: number; images: number; username: string };
+      }>(`/api/minisites/${minisite.id}/refresh-media-pool`, {
+        method: 'POST',
+        body: JSON.stringify({ instagram: businessProfile.instagram || '' }),
+      });
+      if (!res?.minisite) {
+        throw new Error('O servidor não retornou o acervo atualizado.');
+      }
+      hydrateFromDetail(res.minisite);
+      const s = res.summary;
+      setMediaPoolFeedback({
+        type: 'success',
+        message: `Acervo atualizado de @${s.username}: ${s.postsImported} publicações recentes (${s.videos} vídeos · ${s.images} fotos) disponíveis no seletor. Sua seleção foi mantida.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao atualizar o acervo do perfil.';
+      setMediaPoolFeedback({ type: 'error', message: msg });
+    } finally {
+      setRefreshingMediaPool(false);
+    }
+  };
+
   const applyGooglePhotoAsCover = (photo: GalleryPhotoItem) => {
     const highResUrl = photo.url.replace(/([?&]w=)\d+/, '$11080');
     setTheme((t) => ({
@@ -909,43 +955,46 @@ export function MinisiteEditorPreview({
     ],
   };
 
-  // Acervo de mídia do perfil (pool salvo na criação + blocos atuais).
-  const editorVideoPool = [
-    ...blocks
-      .filter((b) => b.blockType === 'videos')
-      .flatMap((b) =>
-        Array.isArray(b.content?.videos)
-          ? (b.content.videos as Array<{ url: string; posterUrl?: string; caption?: string }>)
-          : []
-      ),
-    ...(theme.mediaPool?.videos || []),
-  ].filter((v, idx, arr) => v?.url && arr.findIndex((x) => x.url === v.url) === idx);
-  const editorImagePool = [
-    ...blocks
-      .filter((b) => b.blockType === 'galeria')
-      .flatMap((b) =>
-        Array.isArray(b.content?.images)
-          ? (b.content.images as Array<{ url: string; caption?: string }>)
-          : []
-      ),
-    ...(theme.mediaPool?.images || []),
-    ...editorVideoPool
-      .filter((v) => v.posterUrl)
-      .map((v) => ({ url: v.posterUrl as string, caption: v.caption || '' })),
-  ].filter((img, idx, arr) => img?.url && arr.findIndex((x) => x.url === img.url) === idx);
+  // Acervo e resolução de mídia compartilhados com a renderização pública:
+  // o que o seletor mostra (automático ou manual) é o que vai ao ar.
+  const { videoPool: editorVideoPool, imagePool: editorImagePool } = buildMinisiteMediaPools({
+    blocks,
+    mediaPool: theme.mediaPool,
+  });
   const editorServiceCount =
-    blocks.filter((b) => b.blockType === 'produto_servico').length +
+    blocks.filter(
+      (b) =>
+        b.visible !== false &&
+        b.blockType === 'produto_servico' &&
+        String(b.content?.name || 'Serviço').trim()
+    ).length +
     blocks
-      .filter((b) => b.blockType === 'servicos')
+      .filter((b) => b.visible !== false && b.blockType === 'servicos')
       .reduce(
-        (sum, b) => sum + (Array.isArray(b.content?.items) ? b.content.items.length : 0),
+        (sum, b) =>
+          sum +
+          (Array.isArray(b.content?.items)
+            ? b.content.items.filter(
+                (item) =>
+                  item && String((item as Record<string, unknown>).name || 'Serviço').trim()
+              ).length
+            : 0),
         0
       );
-  const autoSectionVideos = distributeProfileVideos(editorVideoPool, editorServiceCount);
+  const editorCoverVideo =
+    theme.coverVideo ||
+    String(blocks.find((b) => b.blockType === 'capa')?.content?.video || '');
+  const resolvedEditorMedia = resolveMinisiteMedia({
+    videoPool: editorVideoPool,
+    imagePool: editorImagePool,
+    serviceCount: editorServiceCount,
+    selection: theme.mediaSelection,
+    coverVideoUrl: editorCoverVideo,
+  });
   const autoMediaUrls: Record<'videos' | 'gallery' | 'services', string[]> = {
-    videos: autoSectionVideos.profileVideos.slice(0, 12).map((v) => v.url),
-    services: autoSectionVideos.serviceVideos.map((v) => v.url),
-    gallery: editorImagePool.slice(0, 12).map((img) => img.url),
+    videos: resolvedEditorMedia.profileVideos.map((v) => v.url),
+    services: resolvedEditorMedia.serviceVideos.map((v) => v.url),
+    gallery: resolvedEditorMedia.galleryImages.map((img) => img.url),
   };
   const toggleMediaSelection = (
     section: 'videos' | 'gallery' | 'services',
@@ -953,10 +1002,18 @@ export function MinisiteEditorPreview({
   ) => {
     setTheme((t) => {
       const current = t.mediaSelection?.[section] ?? autoMediaUrls[section];
-      const next = current.includes(url)
-        ? current.filter((u) => u !== url)
-        : [...current, url];
-      return { ...t, mediaSelection: { ...(t.mediaSelection || {}), [section]: next } };
+      const adding = !current.includes(url);
+      const next = adding ? [...current, url] : current.filter((u) => u !== url);
+      const mediaSelection = { ...(t.mediaSelection || {}), [section]: next };
+      // Um vídeo não fica marcado em Serviços e Vídeos do perfil ao mesmo
+      // tempo: ao adicionar numa seção, sai da seleção manual da outra.
+      if (adding && (section === 'services' || section === 'videos')) {
+        const other = section === 'services' ? 'videos' : 'services';
+        if (Array.isArray(mediaSelection[other])) {
+          mediaSelection[other] = mediaSelection[other].filter((u) => u !== url);
+        }
+      }
+      return { ...t, mediaSelection };
     });
     markDirty();
   };
@@ -1725,17 +1782,46 @@ export function MinisiteEditorPreview({
               </div>
 
               {/* Seletor de mídia do perfil */}
-              {(editorVideoPool.length > 0 || editorImagePool.length > 0) && (
+              {(editorVideoPool.length > 0 ||
+                editorImagePool.length > 0 ||
+                businessProfile.instagram) && (
                 <div className="space-y-4 pt-2 border-t border-slate-100">
                   <div>
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Mídia do perfil ({editorVideoPool.length} vídeos · {editorImagePool.length} fotos)
-                    </h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Mídia do perfil ({editorVideoPool.length} vídeos · {editorImagePool.length} fotos)
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={handleRefreshMediaPool}
+                        disabled={refreshingMediaPool || !businessProfile.instagram}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-semibold text-[#10253D] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${refreshingMediaPool ? 'animate-spin' : ''}`}
+                        />
+                        {refreshingMediaPool
+                          ? 'Buscando posts...'
+                          : 'Atualizar acervo (últimos 50 posts)'}
+                      </button>
+                    </div>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Escolha quais vídeos e fotos entram em cada seção. A ordem exibida é a
-                      ordem de seleção. Sem seleção manual, a distribuição automática é usada
-                      e nenhum vídeo se repete entre Serviços e Vídeos do perfil.
+                      Escolha quais vídeos e fotos entram em cada seção — o publicado respeita
+                      exatamente esta seleção e ordem. Sem seleção manual, a distribuição
+                      automática é usada e nenhum vídeo se repete entre Serviços e Vídeos do
+                      perfil.
                     </p>
+                    {mediaPoolFeedback && (
+                      <p
+                        className={`text-[11px] mt-1.5 font-medium ${
+                          mediaPoolFeedback.type === 'success'
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }`}
+                      >
+                        {mediaPoolFeedback.message}
+                      </p>
+                    )}
                   </div>
                   {(
                     [

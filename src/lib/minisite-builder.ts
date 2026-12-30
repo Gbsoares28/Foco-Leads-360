@@ -1037,9 +1037,9 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     });
   }
 
-  // Acervo completo (até 30): a renderização distribui entre Serviços e Vídeos
+  // Acervo completo (últimos 50 posts): a renderização distribui entre Serviços e Vídeos
   // do perfil sem repetir, e o editor permite selecionar manualmente.
-  const videos = prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url)).slice(0, 30);
+  const videos = prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url)).slice(0, 50);
   if (videos.length > 0) {
     blocks.push({
       blockType: 'videos',
@@ -1057,7 +1057,7 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     });
   }
 
-  const gallery = prioritizeRealProfileMedia(params.feedImages.filter((img) => img.url)).slice(0, 30);
+  const gallery = prioritizeRealProfileMedia(params.feedImages.filter((img) => img.url)).slice(0, 50);
   if (gallery.length > 0) {
     blocks.push({
       blockType: 'galeria',
