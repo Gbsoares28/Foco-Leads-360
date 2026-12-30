@@ -134,7 +134,18 @@ export function MinisitesView({
   const effectiveDemo = isDemoSession || showDemoData;
 
   // Creation form state
-  const [createSource, setCreateSource] = useState<'google' | SocialPlatform>('google');
+  const [prefillHandle] = useState<string>(() => {
+    try {
+      const value = sessionStorage.getItem('foco:prefill-instagram-handle') || '';
+      if (value) sessionStorage.removeItem('foco:prefill-instagram-handle');
+      return value;
+    } catch {
+      return '';
+    }
+  });
+  const [createSource, setCreateSource] = useState<'google' | SocialPlatform>(
+    prefillHandle ? 'instagram' : 'google'
+  );
   const [rightsConfirmedById, setRightsConfirmedById] = useState<Record<number, boolean>>({});
   const [queryOrUrl, setQueryOrUrl] = useState('');
   const [description, setDescription] = useState('');
@@ -499,6 +510,7 @@ export function MinisitesView({
             effectiveDemo={effectiveDemo}
             canCreate={Boolean(profile) && !isDemoSession}
             onNavigate={onNavigate}
+            initialInput={prefillHandle}
           />
         )}
 

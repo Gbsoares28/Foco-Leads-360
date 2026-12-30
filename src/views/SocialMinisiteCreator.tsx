@@ -98,14 +98,16 @@ export function SocialMinisiteCreator({
   effectiveDemo,
   canCreate,
   onNavigate,
+  initialInput = '',
 }: {
   apiFetch: ApiFetch;
   apiFetchBlob: (url: string) => Promise<Blob>;
   effectiveDemo: boolean;
   canCreate: boolean;
   onNavigate: (path: string) => void;
+  initialInput?: string;
 }) {
-  const [primaryInput, setPrimaryInput] = useState('');
+  const [primaryInput, setPrimaryInput] = useState(initialInput);
 
   const [importing, setImporting] = useState(false);
   const [steps, setSteps] = useState<ImportStep[]>([]);
