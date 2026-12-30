@@ -40,6 +40,12 @@ export interface MinisiteTheme {
   coverImage?: string;
   coverVideo?: string;
   logoImage?: string;
+  /** 'contain' preserves logo/face framing (social profile photo as hero). */
+  coverImageFit?: 'cover' | 'contain';
+  /** Minisite created from an Instagram/TikTok profile (rights gate on publish). */
+  socialOrigin?: boolean;
+  rightsConfirmedAt?: string;
+  rightsConfirmedBy?: string;
   fixedWhatsappButton?: boolean;
   whatsappDefaultMessage?: string;
   showOpenBadge?: boolean;

@@ -6,6 +6,16 @@ import type {
   MinisiteTheme,
 } from './minisite-types.ts';
 
+import {
+  isWhatsappOnlyContact,
+  linkLabelFor,
+  summarizeBio,
+  validateCommercialLink,
+  validateWhatsappUrl,
+  type ReviewedSocialData,
+} from './social-profile.ts';
+
+
 export function isGooglePlacePhotoUrl(url?: string | null): boolean {
   return Boolean(url && url.includes('/api/google/place-photo'));
 }
@@ -885,4 +895,173 @@ export function mergeGooglePlaceRefresh(params: {
       coverAutoFilled,
     },
   };
+}
+
+// ---- Social profile (Instagram/TikTok) minisite blocks ----
+
+export interface SocialAiStructure {
+  heroTitle?: string;
+  heroSubtitle?: string;
+  institutionalText?: string;
+  sectionTitle?: string;
+  services?: Array<{ name: string; description?: string; needsReview?: boolean }>;
+  ctaLabel?: string;
+}
+
+/**
+ * Deterministic block builder for social-origin minisites. Works with or
+ * without AI structure: unknown fields (prices, hours, address, services)
+ * are omitted unless supported by the reviewed data / AI extraction.
+ * The profile photo is the hero image; the exact validated WhatsApp URL
+ * from the bio is preserved in the block.
+ */
+export function buildMinisiteBlocksFromSocialProfile(params: {
+  data: ReviewedSocialData;
+  profileImageUrl: string;
+  feedImages: Array<{ url: string; caption?: string; permalink?: string }>;
+  aiStructured?: SocialAiStructure | null;
+}): Array<{ blockType: string; visible: boolean; content: Record<string, unknown> }> {
+  const { data, aiStructured } = params;
+  const brandName = data.brandName.trim() || 'Nova marca';
+  const heroTitle = extractCleanBrandTitle(aiStructured?.heroTitle || '') || brandName;
+  const heroSubtitle = (
+    aiStructured?.heroSubtitle?.trim() ||
+    summarizeBio(data.bio, 160) ||
+    data.category.trim()
+  ).slice(0, 180);
+  const whatsapp = validateWhatsappUrl(data.whatsappUrl);
+  const whatsappOnly = isWhatsappOnlyContact(data);
+
+  const blocks: Array<{ blockType: string; visible: boolean; content: Record<string, unknown> }> = [
+    {
+      blockType: 'capa',
+      visible: true,
+      content: {
+        title: heroTitle,
+        subtitle: heroSubtitle,
+        image: params.profileImageUrl || '',
+        imageFit: 'contain',
+        source: 'social_profile',
+      },
+    },
+  ];
+
+  if (whatsapp) {
+    blocks.push({
+      blockType: 'whatsapp',
+      visible: true,
+      content: {
+        label: whatsappOnly ? 'Falar pelo WhatsApp' : aiStructured?.ctaLabel || 'Falar pelo WhatsApp',
+        phone: whatsapp.phone,
+        url: whatsapp.url,
+        message: `Olá! Vim pelo minisite de ${brandName}.`,
+        primaryCta: whatsappOnly,
+      },
+    });
+  }
+
+  for (const profile of data.profiles) {
+    blocks.push({
+      blockType: profile.platform === 'instagram' ? 'botao_instagram' : 'botao_tiktok',
+      visible: true,
+      content: {
+        label:
+          profile.platform === 'instagram'
+            ? `Instagram @${profile.username}`
+            : `TikTok @${profile.username}`,
+        url: profile.profileUrl,
+      },
+    });
+  }
+
+  const website = validateCommercialLink(data.websiteUrl);
+  if (website) {
+    blocks.push({
+      blockType: 'botao_link',
+      visible: true,
+      content: { label: 'Visitar site', url: website, icon: 'globe', style: 'primary' },
+    });
+  }
+  for (const link of data.links.slice(0, 3)) {
+    const valid = validateCommercialLink(link.url);
+    if (!valid || valid === website) continue;
+    blocks.push({
+      blockType: 'botao_link',
+      visible: true,
+      content: {
+        label: link.label || linkLabelFor(valid),
+        url: valid,
+        icon: 'link',
+        style: 'primary',
+      },
+    });
+  }
+
+  const services =
+    aiStructured?.services && aiStructured.services.length > 0
+      ? aiStructured.services
+      : data.supportedServices.map((s) => ({ ...s, needsReview: false }));
+  if (services.length > 0) {
+    blocks.push({
+      blockType: 'titulo_secao',
+      visible: true,
+      content: { title: aiStructured?.sectionTitle || 'O que oferecemos', subtitle: '' },
+    });
+    for (const svc of services.slice(0, 6)) {
+      if (!svc.name?.trim()) continue;
+      blocks.push({
+        blockType: 'produto_servico',
+        visible: true,
+        content: {
+          name: svc.name.trim(),
+          description: (svc.description || '').trim(),
+          price: '',
+          image: '',
+          needsReview: Boolean(svc.needsReview),
+        },
+      });
+    }
+  }
+
+  const gallery = params.feedImages.filter((img) => img.url).slice(0, 6);
+  if (gallery.length > 0) {
+    blocks.push({
+      blockType: 'galeria',
+      visible: true,
+      content: {
+        title: 'Do nosso perfil',
+        images: gallery.map((img) => ({
+          url: img.url,
+          caption: img.caption || '',
+          originUri: img.permalink || '',
+        })),
+      },
+    });
+  }
+
+  const bodyText = (aiStructured?.institutionalText?.trim() || summarizeBio(data.bio, 420)).trim();
+  if (bodyText) {
+    blocks.push({
+      blockType: 'texto',
+      visible: true,
+      content: { title: 'Sobre nós', body: bodyText },
+    });
+  }
+
+  const instagram = data.profiles.find((p) => p.platform === 'instagram');
+  const tiktok = data.profiles.find((p) => p.platform === 'tiktok');
+  blocks.push({
+    blockType: 'redes_sociais',
+    visible: Boolean(instagram || tiktok || website),
+    content: {
+      title: 'Acompanhe nas redes',
+      instagram: instagram?.profileUrl || '',
+      facebook: '',
+      youtube: '',
+      tiktok: tiktok?.profileUrl || '',
+      website: website || '',
+    },
+  });
+
+  return blocks;
 }

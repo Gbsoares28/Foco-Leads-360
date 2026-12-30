@@ -413,6 +413,7 @@ export async function listMinisites(params: {
         businessPhone: businesses.phone,
         businessWhatsapp: businesses.whatsapp,
         businessGooglePlaceId: businesses.googlePlaceId,
+        businessSourceMetadata: businesses.sourceMetadata,
       })
       .from(minisites)
       .innerJoin(businesses, eq(minisites.businessId, businesses.id))
@@ -900,6 +901,112 @@ export async function publishMinisiteSnapshot(params: {
   });
 
   return result;
+}
+
+/**
+ * Social-origin (Instagram/TikTok) minisites require explicit confirmation of
+ * brand/image usage rights before official publication. The confirmation is
+ * recorded in the existing business sourceMetadata JSON and mirrored in the
+ * minisite theme (no destructive migration).
+ */
+export function socialRightsState(params: {
+  theme?: Record<string, unknown> | null;
+  sourceMetadata?: Record<string, unknown> | null;
+}): { isSocialOrigin: boolean; rightsConfirmed: boolean; rightsConfirmedAt: string | null; rightsConfirmedBy: string | null } {
+  const theme = params.theme || {};
+  const meta = params.sourceMetadata || {};
+  const social = (meta.social || {}) as Record<string, unknown>;
+  const isSocialOrigin = Boolean(
+    theme.socialOrigin === true ||
+      social.origin === 'instagram' ||
+      social.origin === 'tiktok' ||
+      social.origin === 'social' ||
+      (Array.isArray(social.profiles) && social.profiles.length > 0)
+  );
+  const rightsConfirmedAt =
+    (typeof social.rightsConfirmedAt === 'string' && social.rightsConfirmedAt) ||
+    (typeof theme.rightsConfirmedAt === 'string' && theme.rightsConfirmedAt) ||
+    null;
+  const rightsConfirmedBy =
+    (typeof social.rightsConfirmedBy === 'string' && social.rightsConfirmedBy) ||
+    (typeof theme.rightsConfirmedBy === 'string' && theme.rightsConfirmedBy) ||
+    null;
+  return {
+    isSocialOrigin,
+    rightsConfirmed: Boolean(rightsConfirmedAt),
+    rightsConfirmedAt,
+    rightsConfirmedBy,
+  };
+}
+
+export async function getMinisiteSocialRights(minisiteId: number) {
+  const rows = await db
+    .select({ minisite: minisites, business: businesses })
+    .from(minisites)
+    .innerJoin(businesses, eq(minisites.businessId, businesses.id))
+    .where(eq(minisites.id, minisiteId))
+    .limit(1);
+  if (rows.length === 0) return null;
+  const { minisite, business } = rows[0];
+  return {
+    minisiteId: minisite.id,
+    businessId: business.id,
+    status: minisite.status,
+    ...socialRightsState({
+      theme: minisite.theme as Record<string, unknown>,
+      sourceMetadata: business.sourceMetadata as Record<string, unknown>,
+    }),
+  };
+}
+
+export async function recordMinisiteRightsConfirmation(params: {
+  minisiteId: number;
+  actorId: number;
+  actorLabel: string;
+}) {
+  const rows = await db
+    .select({ minisite: minisites, business: businesses })
+    .from(minisites)
+    .innerJoin(businesses, eq(minisites.businessId, businesses.id))
+    .where(eq(minisites.id, params.minisiteId))
+    .limit(1);
+  if (rows.length === 0) return null;
+  const { minisite, business } = rows[0];
+  const now = new Date();
+  const currentMeta = (business.sourceMetadata as Record<string, unknown>) || {};
+  const currentSocial = (currentMeta.social || {}) as Record<string, unknown>;
+  const nextMeta = {
+    ...currentMeta,
+    social: {
+      ...currentSocial,
+      rightsConfirmedAt: now.toISOString(),
+      rightsConfirmedBy: params.actorLabel,
+      rightsConfirmedById: params.actorId,
+    },
+  };
+  const currentTheme = (minisite.theme as Record<string, unknown>) || {};
+  const nextTheme = {
+    ...currentTheme,
+    socialOrigin: true,
+    rightsConfirmedAt: now.toISOString(),
+    rightsConfirmedBy: params.actorLabel,
+  };
+  await db
+    .update(businesses)
+    .set({ sourceMetadata: nextMeta, updatedAt: now })
+    .where(eq(businesses.id, business.id));
+  await db
+    .update(minisites)
+    .set({ theme: nextTheme, updatedAt: now })
+    .where(eq(minisites.id, minisite.id));
+  await db.insert(auditLogs).values({
+    actorId: params.actorId,
+    action: 'minisite.social_rights_confirmed',
+    entityType: 'minisite',
+    entityId: String(minisite.id),
+    metadata: { slug: minisite.slug, confirmedAt: now.toISOString() },
+  });
+  return { rightsConfirmedAt: now.toISOString(), rightsConfirmedBy: params.actorLabel };
 }
 
 export async function unpublishMinisite(params: {
