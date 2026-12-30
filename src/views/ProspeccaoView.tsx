@@ -13,6 +13,8 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { InstagramLogo } from '../components/SocialIcons';
+import { ProspeccaoInstagram } from './ProspeccaoInstagram';
 
 interface ProspectResult {
   placeId: string;
@@ -71,6 +73,7 @@ interface SearchHistoryItem {
 
 export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => void }) {
   const { apiFetch, showDemoData, isDemoSession, profile, logout } = useAuth();
+  const [sourceTab, setSourceTab] = useState<'google' | 'instagram'>('google');
 
   const [country, setCountry] = useState('BR');
   const [stateUf, setStateUf] = useState('');
@@ -254,7 +257,9 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
         <div>
           <h1 className="text-2xl font-bold text-[#10253D] tracking-tight">Buscar comércios</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Encontre empresas locais pelo Google Places, identifique quem ainda não tem site e crie a prévia em segundos.
+            {sourceTab === 'google'
+              ? 'Encontre empresas locais pelo Google Places, identifique quem ainda não tem site e crie a prévia em segundos.'
+              : 'Descubra empresas pelo nicho e bairro, veja quem está sem link na bio do Instagram e analise a saúde da ficha no Google.'}
           </p>
         </div>
 
@@ -268,6 +273,45 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
         </button>
       </div>
 
+      {/* Fonte da prospecção: Google | Instagram */}
+      <div
+        className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit max-w-full overflow-x-auto"
+        role="tablist"
+        aria-label="Fonte da prospecção"
+      >
+        {(
+          [
+            { id: 'google', label: 'Google' },
+            { id: 'instagram', label: 'Instagram' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={sourceTab === tab.id}
+            onClick={() => setSourceTab(tab.id)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              sourceTab === tab.id
+                ? 'bg-white text-[#10253D] shadow-sm'
+                : 'text-slate-600 hover:text-[#10253D]'
+            }`}
+          >
+            {tab.id === 'instagram' && <InstagramLogo className="w-3.5 h-3.5" />}
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {sourceTab === 'instagram' ? (
+        <ProspeccaoInstagram
+          apiFetch={apiFetch}
+          showDemoData={showDemoData}
+          canAct={Boolean(profile) && !isDemoSession}
+          onNavigate={onNavigate}
+        />
+      ) : (
+        <>
       {/* Search Form */}
       <form
         onSubmit={handleSearch}
@@ -593,6 +637,8 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
             ))}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

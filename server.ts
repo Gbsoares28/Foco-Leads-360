@@ -121,10 +121,23 @@ import {
   downloadSocialImage,
   downloadSocialVideo,
   fetchInstagramOwnerProfile,
+  importInstagramByHandle,
   importSocialProfileByInput,
   sanitizeReviewedSocialData,
   type SocialEnv,
 } from './src/lib/social-import.ts';
+import {
+  buildDemoProspectInstagramResults,
+  buildProspectResult,
+  extractInstagramHandleFromUrl,
+  extractInstagramHandlesFromHtml,
+  isPrivateHostname,
+  isPublicHttpUrl,
+  parseManualHandles,
+  type ProspectInstagramProfile,
+  type ProspectInstagramResult,
+} from './src/lib/prospeccao-instagram.ts';
+import { lookup as dnsLookup } from 'dns/promises';
 
 dotenv.config();
 
@@ -2535,6 +2548,329 @@ app.post('/api/prospeccao/buscar', optionalAuthOrDemo, async (req: AuthRequest, 
     res.status(500).json({ error: message });
   }
 });
+
+// ---- INSTAGRAM PROSPECTING + GOOGLE HEALTH ----
+// Meta's official API has no account search by niche/neighborhood: discovery
+// starts from Google Places, the @ is resolved from legitimate public sources
+// (Places website field, Instagram link on the business's own public site, or
+// operator-pasted handles) and read via Business Discovery. No scraping.
+
+const INSTAGRAM_PROSPECT_CACHE_TTL_MS = 10 * 60 * 1000;
+const instagramProspectCache = new Map<
+  string,
+  { expiresAt: number; profile: ProspectInstagramProfile | null; error: string }
+>();
+
+async function analyzeInstagramHandleCached(
+  handle: string
+): Promise<{ profile: ProspectInstagramProfile | null; error: string }> {
+  const cached = instagramProspectCache.get(handle);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { profile: cached.profile, error: cached.error };
+  }
+  const result = await importInstagramByHandle({ username: handle, env: socialEnv() });
+  const entry = result.ok
+    ? {
+        profile: {
+          username: result.profile.username,
+          profileUrl: result.profile.profileUrl,
+          displayName: result.profile.displayName,
+          bio: result.profile.bio,
+          profileImageUrl: result.profile.profileImageUrl,
+          followersCount: result.profile.followersCount ?? null,
+          mediaCount: result.profile.mediaCount ?? null,
+          websiteUrl: result.profile.websiteUrl,
+          whatsappUrl: result.profile.whatsappUrl,
+          whatsappPhone: result.profile.whatsappPhone,
+        } satisfies ProspectInstagramProfile,
+        error: '',
+      }
+    : { profile: null, error: result.limitation.message };
+  if (instagramProspectCache.size > 200) instagramProspectCache.clear();
+  instagramProspectCache.set(handle, {
+    ...entry,
+    expiresAt: Date.now() + INSTAGRAM_PROSPECT_CACHE_TTL_MS,
+  });
+  return entry;
+}
+
+/** SSRF-safe fetch of a business's own public homepage to find its @ link. */
+async function fetchPublicSiteHtml(rawUrl: string): Promise<string | null> {
+  let url = rawUrl;
+  for (let hop = 0; hop <= 3; hop++) {
+    if (!isPublicHttpUrl(url)) return null;
+    const parsed = new URL(url);
+    try {
+      const addresses = await dnsLookup(parsed.hostname, { all: true });
+      if (addresses.length === 0 || addresses.some((a) => isPrivateHostname(a.address))) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+    let resp: Response;
+    try {
+      resp = await fetch(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+        headers: { 'User-Agent': 'FocoLeads360/1.0 (+prospeccao; contato no site)' },
+      });
+    } catch {
+      return null;
+    }
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location');
+      if (!location) return null;
+      url = new URL(location, url).toString();
+      continue;
+    }
+    if (!resp.ok) return null;
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('text/html') && !contentType.includes('text/plain')) return null;
+    const reader = resp.body?.getReader();
+    if (!reader) return null;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const MAX_BYTES = 512 * 1024;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.length;
+        if (total > MAX_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          break;
+        }
+        chunks.push(value);
+      }
+    }
+    return Buffer.concat(chunks).toString('utf-8');
+  }
+  return null;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      out[index] = await fn(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+app.post(
+  '/api/prospeccao/instagram/buscar',
+  optionalAuthOrDemo,
+  requirePermission('minisite:create'),
+  async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        country: z.string().optional().default('BR'),
+        state: z.string().optional().default(''),
+        city: z.string().optional().default(''),
+        niche: z.string().optional().default(''),
+        bairro: z.string().optional().default(''),
+        subBairro: z.string().optional().default(''),
+        handlesManuais: z.string().optional().default(''),
+        isDemo: z.boolean().optional().default(false),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Dados inválidos para a busca no Instagram.' });
+      }
+      const data = parsed.data;
+      const isDemo = req.isDemoSession ? true : data.isDemo;
+      const manualHandles = parseManualHandles(data.handlesManuais);
+      const metaConfigured = Boolean(
+        String(process.env.META_INSTAGRAM_BUSINESS_ACCOUNT_ID || '').trim() &&
+          String(process.env.META_INSTAGRAM_ACCESS_TOKEN || '').trim()
+      );
+
+      if (isDemo) {
+        return res.json({
+          results: buildDemoProspectInstagramResults(),
+          requestsUsed: 0,
+          metaConfigured,
+          demo: true,
+          notes: [
+            'Modo Demonstração: empresas e perfis fictícios, sem chamadas ao Google ou à Meta.',
+          ],
+        });
+      }
+
+      if (!data.city.trim() && manualHandles.length === 0) {
+        return res.status(400).json({
+          error: 'Informe cidade e nicho para descobrir empresas, ou cole @ manuais para analisar.',
+        });
+      }
+      if (data.city.trim() && !data.niche.trim()) {
+        return res.status(400).json({ error: 'Informe o nicho / segmento da busca.' });
+      }
+
+      const notes: string[] = [
+        'A API oficial da Meta não busca contas por nicho/bairro: as empresas vêm do Google Places e o @ é localizado em fontes públicas (ficha/site da empresa ou @ informado) antes da análise oficial do perfil.',
+      ];
+      if (!metaConfigured) {
+        notes.push(
+          'Credenciais Meta não configuradas no servidor: os perfis não puderam ser analisados automaticamente. Configure META_INSTAGRAM_BUSINESS_ACCOUNT_ID e META_INSTAGRAM_ACCESS_TOKEN ou use o modo Demonstração.'
+        );
+      }
+
+      let requestsUsed = 0;
+      const results: ProspectInstagramResult[] = [];
+
+      if (data.city.trim() && data.niche.trim()) {
+        const area = [data.subBairro.trim(), data.bairro.trim()].filter(Boolean).join(', ');
+        const searchResult = await searchPlacesProspecting({
+          country: data.country,
+          state: data.state.trim(),
+          city: data.city.trim(),
+          niche: data.niche.trim(),
+          neighborhoods: area ? [area] : [],
+        });
+        requestsUsed = searchResult.requestsUsed;
+        const places = searchResult.results.slice(0, 20);
+        const leader = searchResult.topCompetitor;
+
+        const placeResults = await mapWithConcurrency(places, 4, async (place) => {
+          let handle: string | null = extractInstagramHandleFromUrl(place.website);
+          let handleSource: ProspectInstagramResult['handleSource'] = handle
+            ? 'google_website'
+            : null;
+          if (!handle && place.website && isPublicHttpUrl(place.website)) {
+            const html = await fetchPublicSiteHtml(place.website).catch(() => null);
+            if (html) {
+              const handles = extractInstagramHandlesFromHtml(html);
+              if (handles.length > 0) {
+                handle = handles[0];
+                handleSource = 'site_da_empresa';
+              }
+            }
+          }
+          let profile: ProspectInstagramProfile | null = null;
+          let profileError = '';
+          if (handle) {
+            const analyzed = await analyzeInstagramHandleCached(handle);
+            profile = analyzed.profile;
+            profileError = analyzed.error;
+          } else {
+            profileError =
+              'Nenhum @ localizado na ficha ou no site público da empresa. Informe o @ manualmente para analisar o perfil.';
+          }
+          return buildProspectResult({
+            id: place.placeId || handle || place.name,
+            businessName: place.name,
+            category: place.category,
+            city: place.city || data.city.trim(),
+            neighborhood: place.neighborhood || data.bairro.trim(),
+            state: place.state || data.state.trim(),
+            address: place.formattedAddress,
+            phone: place.phone,
+            whatsapp: place.whatsappCandidate,
+            website: place.website,
+            googleMapsUrl: place.googleMapsUri,
+            placeId: place.placeId,
+            rating: place.rating,
+            userRatingCount: place.userRatingCount,
+            handleSource,
+            profile,
+            profileError,
+            googleHealthInput: {
+              name: place.name,
+              category: place.category,
+              rating: place.rating,
+              userRatingCount: place.userRatingCount,
+              photosCount: place.photos.length,
+              weekdayDescriptions: place.weekdayDescriptions,
+              phone: place.phone,
+              whatsapp: place.whatsappCandidate,
+              website: place.website,
+              description: place.description,
+              address: place.formattedAddress,
+              businessStatus: place.businessStatus,
+              googleMapsUrl: place.googleMapsUri,
+              competitorName: leader?.name,
+              competitorReviews: leader?.reviews ?? null,
+            },
+            place: {
+              placeId: place.placeId,
+              name: place.name,
+              category: place.category,
+              types: place.types,
+              description: place.description,
+              address: place.formattedAddress,
+              city: place.city,
+              neighborhood: place.neighborhood,
+              state: place.state,
+              phone: place.phone,
+              whatsappCandidate: place.whatsappCandidate,
+              website: place.website,
+              googleMapsUrl: place.googleMapsUri,
+              directionsUri: place.directionsUri,
+              reviewsUri: place.reviewsUri,
+              writeReviewUri: place.writeReviewUri,
+              photosUri: place.photosUri,
+              rating: place.rating,
+              userRatingCount: place.userRatingCount,
+              openNow: place.openNow,
+              weekdayDescriptions: place.weekdayDescriptions,
+              location: place.location,
+              reviews: place.reviews,
+              photos: place.photos,
+              leadScore: place.leadScore,
+              competitorName: place.competitorName,
+              competitorReviews: place.competitorReviews,
+              gapReviews: place.gapReviews,
+              opportunityReasons: place.opportunityReasons,
+            },
+          });
+        });
+        results.push(...placeResults);
+      }
+
+      const knownHandles = new Set(
+        results.map((r) => r.profile?.username).filter(Boolean) as string[]
+      );
+      const manualResults = await mapWithConcurrency(
+        manualHandles.filter((h) => !knownHandles.has(h)),
+        4,
+        async (handle) => {
+          const analyzed = await analyzeInstagramHandleCached(handle);
+          return buildProspectResult({
+            id: `manual-${handle}`,
+            businessName: analyzed.profile?.displayName || `@${handle}`,
+            city: data.city.trim(),
+            neighborhood: data.bairro.trim(),
+            state: data.state.trim(),
+            handleSource: 'manual',
+            profile: analyzed.profile,
+            profileError: analyzed.error,
+            googleHealthInput: null,
+          });
+        }
+      );
+      results.push(...manualResults);
+
+      results.sort((a, b) => b.opportunityScore - a.opportunityScore);
+      res.json({ results, requestsUsed, metaConfigured, demo: false, notes });
+    } catch (error: unknown) {
+      if (error instanceof GoogleMapsQuotaError) {
+        return res.status(429).json({ error: error.message, code: error.code });
+      }
+      const message =
+        error instanceof Error ? error.message : 'Erro na prospecção pelo Instagram.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
 
 // ---- CRM / PAINEL DE LEADS ROUTES ----
 app.get('/api/crm/leads', optionalAuthOrDemo, async (req: AuthRequest, res) => {
