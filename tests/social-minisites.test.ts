@@ -49,7 +49,7 @@ function profile(partial: Partial<SocialProfileData>): SocialProfileData {
 
 // ---- Parse @ / URL ----
 
-test('parse: @ solto usa a plataforma selecionada', () => {
+test('parse: @ solto é perfil do Instagram', () => {
   const ig = parseSocialProfileInput('@MinhaLoja', 'instagram');
   assert.equal(ig.ok, true);
   if (ig.ok) {
@@ -57,21 +57,25 @@ test('parse: @ solto usa a plataforma selecionada', () => {
     assert.equal(ig.username, 'minhaloja');
     assert.equal(ig.profileUrl, 'https://www.instagram.com/minhaloja/');
   }
-  const tt = parseSocialProfileInput('@minhaloja', 'tiktok');
-  assert.equal(tt.ok, true);
-  if (tt.ok) assert.equal(tt.profileUrl, 'https://www.tiktok.com/@minhaloja');
 });
 
-test('parse: URL vence o seletor e normaliza o perfil', () => {
-  const parsed = parseSocialProfileInput('https://www.tiktok.com/@Loja.Exemplo?lang=pt', 'instagram');
-  assert.equal(parsed.ok, true);
-  if (parsed.ok) {
-    assert.equal(parsed.platform, 'tiktok');
-    assert.equal(parsed.username, 'loja.exemplo');
-  }
-  const ig = parseSocialProfileInput('instagram.com/loja.exemplo/', 'tiktok');
+test('parse: URL do Instagram normaliza o perfil; TikTok é rejeitado', () => {
+  const ig = parseSocialProfileInput('instagram.com/Loja.Exemplo/', 'instagram');
   assert.equal(ig.ok, true);
-  if (ig.ok) assert.equal(ig.platform, 'instagram');
+  if (ig.ok) {
+    assert.equal(ig.platform, 'instagram');
+    assert.equal(ig.username, 'loja.exemplo');
+  }
+  // Análise por TikTok removida por decisão do Gabriel (2026-12-30).
+  for (const input of [
+    'https://www.tiktok.com/@loja.exemplo',
+    'tiktok.com/@loja.exemplo',
+    'https://vm.tiktok.com/ZMabc/',
+  ]) {
+    const parsed = parseSocialProfileInput(input, 'instagram');
+    assert.equal(parsed.ok, false, input);
+    if (!parsed.ok) assert.equal(parsed.code, 'UNSUPPORTED_PLATFORM');
+  }
 });
 
 test('parse: rejeita URL de post/reel/vídeo e link curto', () => {
@@ -79,8 +83,6 @@ test('parse: rejeita URL de post/reel/vídeo e link curto', () => {
     ['https://www.instagram.com/p/ABC123/', 'instagram'],
     ['https://www.instagram.com/reel/ABC123/', 'instagram'],
     ['https://www.instagram.com/loja.exemplo/p/ABC123/', 'instagram'],
-    ['https://www.tiktok.com/@loja/video/123456', 'tiktok'],
-    ['https://vm.tiktok.com/ZMabc/', 'tiktok'],
     ['https://example.com/loja', 'instagram'],
   ] as const) {
     const parsed = parseSocialProfileInput(input, platform);
@@ -127,20 +129,15 @@ test('links: só https válido; javascript/data/localhost rejeitados', () => {
 
 // ---- Merge / proveniência / prioridade do operador ----
 
-test('merge: dois perfis exigem confirmação de mesma marca', () => {
+test('merge: usa apenas o perfil do Instagram importado', () => {
   const ig = profile({});
-  const tt = profile({
-    platform: 'tiktok',
-    profileUrl: 'https://www.tiktok.com/@loja.exemplo',
-    obtainedVia: 'owner_connection',
-  });
-  const denied = mergeSocialProfiles([ig, tt]);
-  assert.equal(denied.ok, false);
-  if (!denied.ok) assert.equal(denied.code, 'SAME_BRAND_NOT_CONFIRMED');
-
-  const merged = mergeSocialProfiles([ig, tt], { sameBrandConfirmed: true });
+  const other = profile({ username: 'outra.loja', profileUrl: 'https://www.instagram.com/outra.loja/' });
+  const merged = mergeSocialProfiles([ig, other]);
   assert.equal(merged.ok, true);
-  if (merged.ok) assert.equal(merged.data.profiles.length, 2);
+  if (merged.ok) {
+    assert.equal(merged.data.profiles.length, 1);
+    assert.equal(merged.data.profiles[0].username, 'loja.exemplo');
+  }
 });
 
 test('merge: correções do operador vencem e origem fica registrada', () => {
@@ -190,16 +187,17 @@ test('paleta: cores recorrentes da marca com contraste legível', () => {
 
 // ---- Limitações por plataforma / integração (fetch mockado) ----
 
-test('tiktok por @: limitação explicada com opções', async () => {
+test('importação: URL do TikTok é rejeitada com limitação clara', async () => {
   const result = await importSocialProfileByInput({
-    platform: 'tiktok',
-    input: '@loja.exemplo',
+    platform: 'instagram',
+    input: 'https://www.tiktok.com/@loja.exemplo',
     env: {},
   });
   assert.equal(result.ok, false);
   if (!result.ok) {
-    assert.equal(result.limitation.code, 'TIKTOK_NO_THIRD_PARTY_LOOKUP');
-    assert.deepEqual(result.limitation.options, ['connect_owner', 'manual']);
+    assert.equal(result.limitation.code, 'UNSUPPORTED_PLATFORM');
+    assert.match(result.limitation.message, /TikTok não está disponível/);
+    assert.deepEqual(result.limitation.options, ['manual']);
   }
 });
 
@@ -329,19 +327,25 @@ test('builder social parcial/manual: só o sustentado entra', () => {
     websiteUrl: 'javascript:alert(1)',
     profileImageUrl: 'https://example.com/roubo.jpg',
     feedImages: [{ url: '/uploads/foto.jpg', caption: 'Peça nova' }],
-    profiles: [{ platform: 'tiktok', username: 'loja.manual', profileUrl: 'https://www.tiktok.com/@loja.manual' }],
+    profiles: [{ platform: 'instagram', username: 'loja.manual', profileUrl: 'https://www.instagram.com/loja.manual/' }],
     links: [{ url: 'https://loja.com.br' }],
   });
   assert.equal(data.websiteUrl, '');
   assert.equal(data.profileImageUrl, '', 'imagem fora da allowlist removida');
   assert.equal(data.whatsappPhone, '5511999999999');
+  const { data: tiktokRef } = sanitizeReviewedSocialData({
+    brandName: 'Loja Manual',
+    profiles: [{ platform: 'tiktok', username: 'loja.manual', profileUrl: 'https://www.tiktok.com/@loja.manual' }],
+  });
+  assert.equal(tiktokRef.profiles.length, 0, 'referência de perfil TikTok não entra na criação');
 
   const blocks = buildMinisiteBlocksFromSocialProfile({
     data,
     profileImageUrl: data.profileImageUrl,
     feedImages: data.feedImages,
   });
-  assert.ok(blocks.some((b) => b.blockType === 'botao_tiktok'));
+  assert.ok(blocks.some((b) => b.blockType === 'botao_instagram'));
+  assert.ok(!blocks.some((b) => b.blockType === 'botao_tiktok'));
   assert.ok(!blocks.some((b) => b.blockType === 'produto_servico'));
 });
 

@@ -904,7 +904,7 @@ export async function publishMinisiteSnapshot(params: {
 }
 
 /**
- * Social-origin (Instagram/TikTok) minisites require explicit confirmation of
+ * Social-origin minisites require explicit confirmation of
  * brand/image usage rights before official publication. The confirmation is
  * recorded in the existing business sourceMetadata JSON and mirrored in the
  * minisite theme (no destructive migration).
@@ -919,7 +919,7 @@ export function socialRightsState(params: {
   const isSocialOrigin = Boolean(
     theme.socialOrigin === true ||
       social.origin === 'instagram' ||
-      social.origin === 'tiktok' ||
+      social.origin === 'tiktok' || // legacy: minisites created before TikTok analysis was removed
       social.origin === 'social' ||
       (Array.isArray(social.profiles) && social.profiles.length > 0)
   );
