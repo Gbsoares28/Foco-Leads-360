@@ -1037,8 +1037,9 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     });
   }
 
-  // Até 10: a renderização distribui entre Serviços e Vídeos do perfil sem repetir.
-  const videos = prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url)).slice(0, 10);
+  // Acervo completo (até 30): a renderização distribui entre Serviços e Vídeos
+  // do perfil sem repetir, e o editor permite selecionar manualmente.
+  const videos = prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url)).slice(0, 30);
   if (videos.length > 0) {
     blocks.push({
       blockType: 'videos',
@@ -1056,7 +1057,7 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     });
   }
 
-  const gallery = prioritizeRealProfileMedia(params.feedImages.filter((img) => img.url)).slice(0, 6);
+  const gallery = prioritizeRealProfileMedia(params.feedImages.filter((img) => img.url)).slice(0, 30);
   if (gallery.length > 0) {
     blocks.push({
       blockType: 'galeria',

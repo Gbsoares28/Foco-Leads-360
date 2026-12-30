@@ -41,6 +41,7 @@ import {
   CRM_STAGES,
   deleteCommercialScript,
   deleteCrmLead,
+  deleteProspectingSearches,
   deleteQrCode,
   getOperatorSettings,
   listCommercialScripts,
@@ -138,6 +139,7 @@ import {
   type ProspectInstagramResult,
 } from './src/lib/prospeccao-instagram.ts';
 import { lookup as dnsLookup } from 'dns/promises';
+import { analyzeGoogleHealth } from './src/lib/google-health.ts';
 
 dotenv.config();
 
@@ -1327,21 +1329,18 @@ app.post(
         const [persistedProfileImage, persistedFeedImages, persistedFeedVideos] =
           await Promise.all([
             persistSocialImage(data.profileImageUrl, warnings),
-            Promise.all(
-              data.feedImages.map(async (img) => ({
-                ...img,
-                url: await persistSocialImage(img.url, warnings),
-              }))
-            ),
-            Promise.all(
-              (data.feedVideos || []).map(async (vid) => ({
-                ...vid,
-                url: await persistSocialVideo(vid.url, warnings),
-                posterUrl: vid.posterUrl
-                  ? await persistSocialImage(vid.posterUrl, warnings)
-                  : '',
-              }))
-            ),
+            // Acervo de até 30 mídias: baixar com concorrência limitada.
+            mapWithConcurrency(data.feedImages, 4, async (img) => ({
+              ...img,
+              url: await persistSocialImage(img.url, warnings),
+            })),
+            mapWithConcurrency(data.feedVideos || [], 3, async (vid) => ({
+              ...vid,
+              url: await persistSocialVideo(vid.url, warnings),
+              posterUrl: vid.posterUrl
+                ? await persistSocialImage(vid.posterUrl, warnings)
+                : '',
+            })),
           ]);
 
         let aiStructured: Awaited<ReturnType<typeof structureMinisiteWithGemini>> | null = null;
@@ -1462,6 +1461,32 @@ app.post(
           logoImage: persistedProfileImage,
           coverImageFit: 'contain',
           socialOrigin: true,
+          // Acervo completo do perfil para o seletor de mídia do editor
+          // (Vídeos do perfil / Galeria / Serviços, 20+ opções).
+          mediaPool: {
+            images: [
+              ...persistedFeedImages.map((img) => ({
+                url: img.url,
+                caption: img.caption || '',
+                originUri: img.permalink || '',
+              })),
+              ...persistedFeedVideos
+                .filter((vid) => vid.posterUrl)
+                .map((vid) => ({
+                  url: vid.posterUrl as string,
+                  caption: vid.caption || '',
+                  originUri: vid.permalink || '',
+                })),
+            ]
+              .filter((img, idx, arr) => img.url && arr.findIndex((x) => x.url === img.url) === idx)
+              .slice(0, 30),
+            videos: persistedFeedVideos.slice(0, 30).map((vid) => ({
+              url: vid.url,
+              posterUrl: vid.posterUrl || '',
+              caption: vid.caption || '',
+              permalink: vid.permalink || '',
+            })),
+          },
           fixedWhatsappButton: Boolean(data.whatsappUrl),
           showOpenBadge: false,
           openBadgeText: '',
@@ -2479,6 +2504,125 @@ app.get(
   }
 );
 
+
+// ---- DIAGNÓSTICOS: saúde da ficha do Google ----
+// Análise prévia para argumentação de venda. Só dados reais da Places API;
+// postagens/vídeos/360º/respostas não são expostos pela API e vão como
+// "nao_verificavel" (nunca como ausência afirmada).
+app.post('/api/diagnosticos/google', optionalAuthOrDemo, async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      businessId: z.number().int().positive().optional(),
+      placeId: z.string().max(300).optional().default(''),
+      query: z.string().max(200).optional().default(''),
+      isDemo: z.boolean().optional().default(false),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Dados inválidos para o diagnóstico.' });
+    }
+    const isDemo = req.isDemoSession ? true : parsed.data.isDemo;
+
+    let business: Awaited<ReturnType<typeof getBusinessById>> | null = null;
+    if (parsed.data.businessId) {
+      business = await getBusinessById(parsed.data.businessId);
+      if (!business || business.isDemo !== isDemo) {
+        return res.status(404).json({ error: 'Empresa não encontrada.' });
+      }
+    }
+
+    let place = null as Awaited<ReturnType<typeof getPlaceDetailsById>> | null;
+    let candidates: Array<Record<string, unknown>> = [];
+    const targetPlaceId = parsed.data.placeId.trim() || business?.googlePlaceId || '';
+    if (targetPlaceId) {
+      place = await getPlaceDetailsById(targetPlaceId);
+    } else {
+      const query =
+        parsed.data.query.trim() ||
+        (business
+          ? [business.name, business.neighborhood, business.city, business.state]
+              .filter(Boolean)
+              .join(' ')
+          : '');
+      if (!query) {
+        return res.status(400).json({
+          error: 'Escolha uma empresa cadastrada ou informe nome e cidade para diagnosticar.',
+        });
+      }
+      const found = await searchPlacesByText({ textQuery: query, pageSize: 5 });
+      if (found.length === 0) {
+        return res.status(404).json({
+          error: 'Nenhuma ficha encontrada no Google para essa busca. Confira nome e cidade.',
+        });
+      }
+      place = found[0];
+      candidates = found.map((c) => ({
+        placeId: c.placeId,
+        name: c.name,
+        category: c.category,
+        address: c.formattedAddress,
+        rating: c.rating,
+        userRatingCount: c.userRatingCount,
+      }));
+    }
+
+    const report = analyzeGoogleHealth({
+      name: place.name || business?.name || '',
+      category: place.category || business?.category || '',
+      rating: place.rating,
+      userRatingCount: place.userRatingCount,
+      photosCount: place.photos?.length ?? null,
+      weekdayDescriptions: place.weekdayDescriptions,
+      phone: place.phone || business?.phone || '',
+      whatsapp: place.whatsappCandidate || business?.whatsapp || '',
+      website: place.website || business?.website || '',
+      description: place.description || '',
+      address: place.formattedAddress || business?.address || '',
+      businessStatus: place.businessStatus,
+      googleMapsUrl: place.googleMapsUri || business?.googleMapsUrl || '',
+    });
+
+    res.json({
+      business: business
+        ? {
+            id: business.id,
+            name: business.name,
+            category: business.category,
+            city: business.city,
+            phone: business.phone,
+            whatsapp: business.whatsapp,
+            instagram: business.instagram,
+          }
+        : null,
+      place: {
+        placeId: place.placeId,
+        name: place.name,
+        category: place.category,
+        address: place.formattedAddress,
+        phone: place.phone,
+        whatsappCandidate: place.whatsappCandidate,
+        website: place.website,
+        googleMapsUrl: place.googleMapsUri,
+        rating: place.rating,
+        userRatingCount: place.userRatingCount,
+        photosCount: place.photos?.length ?? 0,
+        weekdayDescriptions: place.weekdayDescriptions,
+      },
+      candidates,
+      report,
+    });
+  } catch (error: unknown) {
+    if (error instanceof GoogleMapsQuotaError) {
+      return res.status(429).json({ error: error.message, code: error.code });
+    }
+    if (error instanceof GooglePlacesApiError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
+    const message = error instanceof Error ? error.message : 'Erro ao diagnosticar a ficha.';
+    res.status(500).json({ error: message });
+  }
+});
+
 // ---- PROSPECTION ROUTES (/prospeccao) ----
 app.get('/api/prospeccao/usage', optionalAuthOrDemo, async (req: AuthRequest, res) => {
   try {
@@ -2488,6 +2632,34 @@ app.get('/api/prospeccao/usage', optionalAuthOrDemo, async (req: AuthRequest, re
     res.json({ history });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Erro ao consultar uso.';
+    res.status(500).json({ error: message });
+  }
+});
+
+// Excluir buscas recentes (uma, selecionadas ou todas). Demo só apaga demo.
+app.delete('/api/prospeccao/buscas', optionalAuthOrDemo, async (req: AuthRequest, res) => {
+  try {
+    const schema = z.object({
+      ids: z.array(z.number().int().positive()).max(100).optional(),
+      all: z.boolean().optional().default(false),
+      isDemo: z.boolean().optional().default(false),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success || (!parsed.data.all && !(parsed.data.ids && parsed.data.ids.length > 0))) {
+      return res.status(400).json({ error: 'Selecione ao menos uma busca para excluir.' });
+    }
+    const isDemo = req.isDemoSession ? true : parsed.data.isDemo;
+    if (!isDemo && !req.profile) {
+      return res.status(401).json({ error: 'Entre com sua conta para excluir buscas.' });
+    }
+    const deleted = await deleteProspectingSearches({
+      ids: parsed.data.all ? undefined : parsed.data.ids,
+      isDemo,
+    });
+    const history = await listProspectingSearches(isDemo);
+    res.json({ deleted, history });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Erro ao excluir buscas.';
     res.status(500).json({ error: message });
   }
 });

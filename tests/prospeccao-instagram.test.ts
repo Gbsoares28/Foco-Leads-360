@@ -128,7 +128,7 @@ test('itens não expostos pela API nunca são afirmados como ausentes', () => {
 test('ficha forte pontua alto', () => {
   const week = Array.from({ length: 7 }, (_, i) => `dia ${i}: 09:00–18:00`);
   const report = analyzeGoogleHealth({
-    name: 'Bistrô', rating: 4.9, userRatingCount: 486, photosCount: 10,
+    name: 'Bistrô', category: 'Restaurante', rating: 4.9, userRatingCount: 486, photosCount: 10,
     weekdayDescriptions: week, phone: '(21) 99999-0000', whatsapp: '5521999990000',
     website: 'https://bistro.example.com.br', description: 'Cozinha brasileira.',
     address: 'Rua Exemplo, 400', businessStatus: 'OPERATIONAL',

@@ -65,6 +65,11 @@ import {
   getConfiguredPublicBaseUrl,
   validateSlug,
 } from '../lib/slug-utils';
+import {
+  distributeProfileVideos,
+  resolveButtonLabels,
+  shortBusinessName,
+} from '../lib/minisite-layout';
 
 interface EditorMinisiteDetail {
   id: number;
@@ -904,6 +909,71 @@ export function MinisiteEditorPreview({
     ],
   };
 
+  // Acervo de mídia do perfil (pool salvo na criação + blocos atuais).
+  const editorVideoPool = [
+    ...blocks
+      .filter((b) => b.blockType === 'videos')
+      .flatMap((b) =>
+        Array.isArray(b.content?.videos)
+          ? (b.content.videos as Array<{ url: string; posterUrl?: string; caption?: string }>)
+          : []
+      ),
+    ...(theme.mediaPool?.videos || []),
+  ].filter((v, idx, arr) => v?.url && arr.findIndex((x) => x.url === v.url) === idx);
+  const editorImagePool = [
+    ...blocks
+      .filter((b) => b.blockType === 'galeria')
+      .flatMap((b) =>
+        Array.isArray(b.content?.images)
+          ? (b.content.images as Array<{ url: string; caption?: string }>)
+          : []
+      ),
+    ...(theme.mediaPool?.images || []),
+    ...editorVideoPool
+      .filter((v) => v.posterUrl)
+      .map((v) => ({ url: v.posterUrl as string, caption: v.caption || '' })),
+  ].filter((img, idx, arr) => img?.url && arr.findIndex((x) => x.url === img.url) === idx);
+  const editorServiceCount =
+    blocks.filter((b) => b.blockType === 'produto_servico').length +
+    blocks
+      .filter((b) => b.blockType === 'servicos')
+      .reduce(
+        (sum, b) => sum + (Array.isArray(b.content?.items) ? b.content.items.length : 0),
+        0
+      );
+  const autoSectionVideos = distributeProfileVideos(editorVideoPool, editorServiceCount);
+  const autoMediaUrls: Record<'videos' | 'gallery' | 'services', string[]> = {
+    videos: autoSectionVideos.profileVideos.slice(0, 12).map((v) => v.url),
+    services: autoSectionVideos.serviceVideos.map((v) => v.url),
+    gallery: editorImagePool.slice(0, 12).map((img) => img.url),
+  };
+  const toggleMediaSelection = (
+    section: 'videos' | 'gallery' | 'services',
+    url: string
+  ) => {
+    setTheme((t) => {
+      const current = t.mediaSelection?.[section] ?? autoMediaUrls[section];
+      const next = current.includes(url)
+        ? current.filter((u) => u !== url)
+        : [...current, url];
+      return { ...t, mediaSelection: { ...(t.mediaSelection || {}), [section]: next } };
+    });
+    markDirty();
+  };
+  const resetMediaSelection = (section: 'videos' | 'gallery' | 'services') => {
+    setTheme((t) => {
+      const next = { ...(t.mediaSelection || {}) };
+      delete next[section];
+      return { ...t, mediaSelection: next };
+    });
+    markDirty();
+  };
+  const autoButtonLabels = resolveButtonLabels({
+    businessName: businessProfile.name || title,
+    category: businessProfile.category,
+    shortName: theme.shortName,
+  });
+
   const activeSlug = slug || minisite.slug;
   const canonicalPublicPath = buildPublicMinisitePath(activeSlug);
   const canonicalPublicUrl = buildPublicMinisiteUrl(activeSlug, {
@@ -1596,6 +1666,160 @@ export function MinisiteEditorPreview({
                   )}
                 </div>
               </div>
+
+
+              {/* Textos dos botões + nome curto */}
+              <div className="space-y-3.5 pt-2 border-t border-slate-100">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Textos dos botões
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Deixe vazio para usar o padrão automático. O nome curto evita que nomes
+                    longos deformem a barra fixa inferior.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#10253D] mb-1">
+                      Nome curto do negócio
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.shortName || ''}
+                      onChange={(e) => {
+                        setTheme((t) => ({ ...t, shortName: e.target.value }));
+                        markDirty();
+                      }}
+                      placeholder={shortBusinessName(businessProfile.name || title, businessProfile.category)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-[#10253D]"
+                    />
+                  </div>
+                  {(
+                    [
+                      ['primary', 'Botão principal (capa)', autoButtonLabels.primary],
+                      ['fixedPrimary', 'Botão principal (barra fixa)', autoButtonLabels.fixedPrimary],
+                      ['whatsapp', 'Botão WhatsApp (capa)', autoButtonLabels.whatsapp],
+                      ['fixedWhatsapp', 'Botão WhatsApp (barra fixa)', autoButtonLabels.fixedWhatsapp],
+                      ['instagram', 'Botão Instagram', autoButtonLabels.instagram],
+                    ] as const
+                  ).map(([key, label, placeholder]) => (
+                    <div key={key}>
+                      <label className="block text-xs font-semibold text-[#10253D] mb-1">{label}</label>
+                      <input
+                        type="text"
+                        value={theme.buttonLabels?.[key] || ''}
+                        onChange={(e) => {
+                          setTheme((t) => ({
+                            ...t,
+                            buttonLabels: { ...(t.buttonLabels || {}), [key]: e.target.value },
+                          }));
+                          markDirty();
+                        }}
+                        placeholder={placeholder}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-[#10253D]"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Seletor de mídia do perfil */}
+              {(editorVideoPool.length > 0 || editorImagePool.length > 0) && (
+                <div className="space-y-4 pt-2 border-t border-slate-100">
+                  <div>
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Mídia do perfil ({editorVideoPool.length} vídeos · {editorImagePool.length} fotos)
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Escolha quais vídeos e fotos entram em cada seção. A ordem exibida é a
+                      ordem de seleção. Sem seleção manual, a distribuição automática é usada
+                      e nenhum vídeo se repete entre Serviços e Vídeos do perfil.
+                    </p>
+                  </div>
+                  {(
+                    [
+                      ['services', 'Serviços (vídeos nos cards)', editorVideoPool],
+                      ['videos', 'Vídeos do perfil', editorVideoPool],
+                      ['gallery', 'Galeria de fotos', editorImagePool],
+                    ] as const
+                  ).map(([section, label, pool]) => {
+                    const selected = theme.mediaSelection?.[section] ?? autoMediaUrls[section];
+                    const isManual = Array.isArray(theme.mediaSelection?.[section]);
+                    return (
+                      <div key={section} className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-bold text-[#10253D]">
+                            {label}{' '}
+                            <span className="font-medium text-slate-500">
+                              — {selected.length} selecionado(s) de {pool.length} opções
+                              {isManual ? ' · seleção manual' : ' · automático'}
+                            </span>
+                          </div>
+                          {isManual && (
+                            <button
+                              type="button"
+                              onClick={() => resetMediaSelection(section)}
+                              className="text-[11px] font-semibold text-[#1677F2] hover:underline cursor-pointer"
+                            >
+                              Voltar ao automático
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-72 overflow-y-auto pr-1">
+                          {pool.map((item) => {
+                            const order = selected.indexOf(item.url);
+                            const checked = order >= 0;
+                            const thumb =
+                              'posterUrl' in item && item.posterUrl ? item.posterUrl : item.url;
+                            const isVideoItem = section !== 'gallery';
+                            return (
+                              <button
+                                key={`${section}-${item.url}`}
+                                type="button"
+                                aria-pressed={checked}
+                                title={item.caption || item.url}
+                                onClick={() => toggleMediaSelection(section, item.url)}
+                                className={`relative aspect-[3/4] rounded-lg overflow-hidden border-2 cursor-pointer bg-slate-100 ${
+                                  checked ? 'border-[#1677F2]' : 'border-transparent opacity-60'
+                                }`}
+                              >
+                                {isVideoItem && !('posterUrl' in item && item.posterUrl) ? (
+                                  <video
+                                    src={item.url}
+                                    muted
+                                    preload="metadata"
+                                    className="absolute inset-0 w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <ResilientImage
+                                    src={thumb}
+                                    alt={item.caption || 'Mídia do perfil'}
+                                    variant="thumb"
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    className="absolute inset-0 w-full h-full object-cover"
+                                  />
+                                )}
+                                {checked && (
+                                  <span className="absolute top-1 left-1 min-w-5 h-5 px-1 rounded-full bg-[#1677F2] text-white text-[11px] font-bold flex items-center justify-center">
+                                    {order + 1}
+                                  </span>
+                                )}
+                                {isVideoItem && (
+                                  <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[9px] font-bold">
+                                    VÍDEO
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Ordered Interactive Blocks List */}
               <div className="space-y-2.5 pt-3 border-t border-slate-100">

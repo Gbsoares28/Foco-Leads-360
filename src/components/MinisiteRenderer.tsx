@@ -57,7 +57,10 @@ import {
   GALLERY_SECTION_SUBTITLE,
   GALLERY_SECTION_TITLE,
   nicheForBusiness,
-  primaryCtaLabelFor,
+  applyMediaSelection,
+  resolveButtonLabels,
+  resolveSectionVideos,
+  shortBusinessName,
   prioritizeRealProfileMedia,
   distributeProfileVideos,
   resolveServicesSubtitle,
@@ -393,12 +396,18 @@ export function MinisiteRenderer({
   const coverBlock = visible.find((b) => b.blockType === 'capa');
   const coverImage = theme.coverImage || String(coverBlock?.content?.image || '');
   const videosBlock = visible.find((b) => b.blockType === 'videos');
+  const blockVideoItems: VideoItem[] = (
+    Array.isArray(videosBlock?.content?.videos)
+      ? (videosBlock!.content.videos as VideoItem[])
+      : []
+  ).filter((v) => v && typeof v.url === 'string' && v.url);
+  const poolVideoItems: VideoItem[] = (theme.mediaPool?.videos || []).filter(
+    (v) => v && typeof v.url === 'string' && v.url
+  );
   const videoItems: VideoItem[] = prioritizeRealProfileMedia(
-    (
-      Array.isArray(videosBlock?.content?.videos)
-        ? (videosBlock!.content.videos as VideoItem[])
-        : []
-    ).filter((v) => v && typeof v.url === 'string' && v.url)
+    [...blockVideoItems, ...poolVideoItems].filter(
+      (v, idx, arr) => arr.findIndex((x) => x.url === v.url) === idx
+    )
   );
   const explicitCoverVideo = theme.coverVideo || String(coverBlock?.content?.video || '');
   const coverVideo = explicitCoverVideo || videoItems[0]?.url || '';
@@ -504,13 +513,21 @@ export function MinisiteRenderer({
     ? (servicesListBlock!.content.items as Array<Record<string, unknown>>)
     : [];
   const galleryBlock = visible.find((b) => b.blockType === 'galeria');
-  const galleryImages: GalleryPhotoItem[] = prioritizeRealProfileMedia(
-    (
-      Array.isArray(galleryBlock?.content?.images)
-        ? (galleryBlock!.content.images as GalleryPhotoItem[])
-        : []
-    ).filter((img) => img && img.url)
+  const blockGalleryImages: GalleryPhotoItem[] = (
+    Array.isArray(galleryBlock?.content?.images)
+      ? (galleryBlock!.content.images as GalleryPhotoItem[])
+      : []
+  ).filter((img) => img && img.url);
+  const poolGalleryImages: GalleryPhotoItem[] = (theme.mediaPool?.images || []).filter(
+    (img) => img && img.url
   );
+  const galleryPool: GalleryPhotoItem[] = [...blockGalleryImages, ...poolGalleryImages].filter(
+    (img, idx, arr) => arr.findIndex((x) => x.url === img.url) === idx
+  );
+  const manualGallery = applyMediaSelection(galleryPool, theme.mediaSelection?.gallery);
+  const galleryImages: GalleryPhotoItem[] = (
+    manualGallery ?? prioritizeRealProfileMedia(galleryPool)
+  ).slice(0, 12);
   const services = [
     ...serviceBlocks.map((b) => ({
       name: String(b.content?.name || 'Serviço'),
@@ -535,10 +552,12 @@ export function MinisiteRenderer({
   // Vídeos do perfil distribuídos sem repetir: Serviços mostra vídeos do
   // Instagram nos cards; Vídeos do perfil fica com os demais. O vídeo da
   // capa sai do acervo para não aparecer de novo nas seções.
-  const { serviceVideos, profileVideos } = distributeProfileVideos(
+  const { serviceVideos, profileVideos: allProfileVideos } = resolveSectionVideos(
     videoItems.filter((v) => v.url !== explicitCoverVideo),
-    services.length
+    services.length,
+    theme.mediaSelection
   );
+  const profileVideos = allProfileVideos.slice(0, 12);
 
   const imagePool = [
     ...galleryImages.map((img) => img.url),
@@ -552,14 +571,17 @@ export function MinisiteRenderer({
     whatsappHref && !instagramUrl && !websiteUrl && !address && rating === null
   );
   const businessDisplayName = String(minisite.business?.name || heroTitle || '').trim();
-  const primaryLabel = whatsappOnlyContact
-    ? 'Falar pelo WhatsApp'
-    : primaryCtaLabelFor(
-        `${minisite.business?.category || ''} ${minisite.templateId || ''}`,
-        businessDisplayName
-      );
+  const buttonLabels = resolveButtonLabels({
+    businessName: businessDisplayName,
+    category: `${minisite.business?.category || ''} ${minisite.templateId || ''}`,
+    shortName: theme.shortName,
+    overrides: theme.buttonLabels,
+    whatsappOnlyContact,
+    storedWhatsappLabel: whatsappLabel,
+  });
+  const primaryLabel = buttonLabels.primary;
   const fallbackPrimary = instagramUrl
-    ? { label: 'Ver Instagram', href: instagramUrl }
+    ? { label: buttonLabels.instagram, href: instagramUrl }
     : websiteUrl
       ? { label: 'Visitar site', href: websiteUrl }
       : phoneHref
@@ -572,7 +594,9 @@ export function MinisiteRenderer({
     `${minisite.business?.category || ''} ${minisite.templateId || ''}`,
     businessDisplayName
   );
-  const tileBrandName = businessDisplayName.split(/\s*[/|]\s*/)[0].trim();
+  const tileBrandName =
+    String(theme.shortName || '').trim() ||
+    shortBusinessName(businessDisplayName, minisite.business?.category || '');
   const whatsappDigitsLocal = rawWhatsappDigits.startsWith('55')
     ? rawWhatsappDigits.slice(2)
     : rawWhatsappDigits;
@@ -667,7 +691,7 @@ export function MinisiteRenderer({
   if (minisite.business?.category) heroBadges.push(minisite.business.category);
   if (instagramUrl && instagramRaw.includes('@')) heroBadges.push(instagramRaw);
 
-  const primaryButton = (className: string) =>
+  const primaryButton = (className: string, label = primaryLabel) =>
     whatsappHref && !whatsappOnlyContact ? (
       <button
         type="button"
@@ -676,7 +700,7 @@ export function MinisiteRenderer({
         style={{ backgroundColor: primaryColor, color: buttonTextColor }}
       >
         <Calendar className="w-4 h-4 shrink-0" />
-        <span>{primaryLabel}</span>
+        <span className="truncate">{label}</span>
       </button>
     ) : whatsappHref ? (
       <a
@@ -687,7 +711,7 @@ export function MinisiteRenderer({
         style={{ backgroundColor: primaryColor, color: buttonTextColor }}
       >
         <WhatsAppLogo className="w-4 h-4 shrink-0" />
-        <span>{primaryLabel}</span>
+        <span className="truncate">{label}</span>
       </a>
     ) : fallbackPrimary ? (
       <a
@@ -697,7 +721,7 @@ export function MinisiteRenderer({
         className={className}
         style={{ backgroundColor: primaryColor, color: buttonTextColor }}
       >
-        <span>{fallbackPrimary.label}</span>
+        <span className="truncate">{fallbackPrimary.label}</span>
       </a>
     ) : null;
 
@@ -711,7 +735,7 @@ export function MinisiteRenderer({
         style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
       >
         <WhatsAppLogo className="w-4 h-4 shrink-0" />
-        <span>{label}</span>
+        <span className="truncate">{label}</span>
       </a>
     ) : null;
 
@@ -926,11 +950,11 @@ export function MinisiteRenderer({
           )}
           <div className="mt-6 w-full flex flex-col gap-2.5">
             {primaryButton(
-              'w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold shadow-lg cursor-pointer'
+              'w-full min-w-0 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold shadow-lg cursor-pointer overflow-hidden'
             )}
             {whatsappButton(
-              'w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold shadow-lg',
-              whatsappLabel === 'WhatsApp' ? 'Chamar no WhatsApp' : whatsappLabel
+              'w-full min-w-0 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold shadow-lg overflow-hidden',
+              buttonLabels.whatsapp
             )}
           </div>
         </div>
@@ -1328,7 +1352,7 @@ export function MinisiteRenderer({
             ref={videosRef}
             className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
           >
-            {profileVideos.slice(0, 5).map((video, idx) => (
+            {profileVideos.map((video, idx) => (
               <article
                 key={`${video.url}-${idx}`}
                 className="relative w-[68%] shrink-0 snap-start aspect-[3/4] rounded-[24px] overflow-hidden bg-black"
@@ -1917,7 +1941,7 @@ export function MinisiteRenderer({
       {hasFixedBar && (
         <div className="sticky bottom-3 z-30 px-4 pointer-events-none">
           <div
-            className="pointer-events-auto flex gap-2 p-2 rounded-full"
+            className="pointer-events-auto flex gap-2 p-2 rounded-[28px]"
             style={{
               backgroundColor: darkTheme ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.92)',
               backdropFilter: 'blur(14px)',
@@ -1926,11 +1950,12 @@ export function MinisiteRenderer({
             }}
           >
             {primaryButton(
-              'flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full text-sm font-extrabold cursor-pointer'
+              'flex-1 min-w-0 h-12 inline-flex items-center justify-center gap-2 px-4 rounded-full text-sm font-extrabold cursor-pointer overflow-hidden',
+              buttonLabels.fixedPrimary
             )}
             {whatsappButton(
-              'flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full text-sm font-extrabold',
-              'WhatsApp'
+              'flex-1 min-w-0 h-12 inline-flex items-center justify-center gap-2 px-4 rounded-full text-sm font-extrabold overflow-hidden',
+              buttonLabels.fixedWhatsapp
             )}
           </div>
         </div>

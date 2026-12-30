@@ -54,7 +54,7 @@ export type SocialImportResult =
   | { ok: true; profile: SocialProfileData; steps: ImportStep[] }
   | { ok: false; limitation: SocialLimitation; steps: ImportStep[] };
 
-const MAX_POSTS = 12;
+const MAX_POSTS = 30;
 
 function graphVersion(env: SocialEnv): string {
   const raw = String(env.META_GRAPH_API_VERSION || 'v25.0').trim();
@@ -132,7 +132,7 @@ async function fetchJson(
 }
 
 const IG_MEDIA_FIELDS =
-  'media.limit(12){caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count}';
+  'media.limit(30){caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count}';
 const IG_FULL_FIELDS = `business_discovery.username(USERNAME){username,name,biography,website,profile_picture_url,followers_count,media_count,${IG_MEDIA_FIELDS}}`;
 const IG_PUBLIC_FIELDS = `business_discovery.username(USERNAME){username,biography,website,followers_count,media_count,${IG_MEDIA_FIELDS}}`;
 
@@ -415,7 +415,7 @@ export async function fetchInstagramOwnerProfile(params: {
   if (me.json.error) throw new Error('Não foi possível ler o perfil conectado do Instagram.');
   const media = await fetchJson(
     fetchFn,
-    'https://graph.instagram.com/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp&limit=12',
+    'https://graph.instagram.com/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp&limit=30',
     { headers }
   ).catch(() => ({ status: 0, json: {} as Record<string, unknown> }));
 
@@ -555,7 +555,7 @@ export function sanitizeReviewedSocialData(raw: unknown): {
 
   const rawFeed = Array.isArray(input.feedImages) ? input.feedImages : [];
   const feedImages = rawFeed
-    .slice(0, 6)
+    .slice(0, 30)
     .map((item) => {
       const img = (item || {}) as Record<string, unknown>;
       const url = cleanText(img.url, 1000);
@@ -574,7 +574,7 @@ export function sanitizeReviewedSocialData(raw: unknown): {
 
   const rawVideos = Array.isArray(input.feedVideos) ? input.feedVideos : [];
   const feedVideos = rawVideos
-    .slice(0, 5)
+    .slice(0, 30)
     .map((item) => {
       const vid = (item || {}) as Record<string, unknown>;
       const url = cleanText(vid.url, 1500);
