@@ -9,7 +9,9 @@ import {
   Phone,
   Search,
   Sparkles,
+  Pencil,
   Star,
+  Trash2,
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -95,6 +97,8 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sentToLeadIds, setSentToLeadIds] = useState<Record<string, boolean>>({});
   const [busyPlaceId, setBusyPlaceId] = useState<string | null>(null);
+  const [selectedSearchIds, setSelectedSearchIds] = useState<number[]>([]);
+  const [deletingSearches, setDeletingSearches] = useState(false);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -110,6 +114,49 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
+
+  const applySearchToForm = (h: SearchHistoryItem) => {
+    setCountry(h.country || 'BR');
+    setCity(h.city);
+    setStateUf(h.state || '');
+    setNiche(h.niche);
+    setNeighborhoods(h.neighborhoods || '');
+    setFeedback('Busca carregada nos filtros acima — ajuste o que quiser e busque de novo.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const deleteSearches = async (ids: number[] | 'all') => {
+    if (ids !== 'all' && ids.length === 0) return;
+    const label =
+      ids === 'all'
+        ? 'todas as buscas recentes'
+        : ids.length === 1
+          ? 'esta busca recente'
+          : `${ids.length} buscas recentes selecionadas`;
+    if (!window.confirm(`Excluir ${label}?`)) return;
+    setDeletingSearches(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ deleted: number; history: SearchHistoryItem[] }>(
+        '/api/prospeccao/buscas',
+        {
+          method: 'DELETE',
+          body: JSON.stringify(
+            ids === 'all'
+              ? { all: true, isDemo: showDemoData }
+              : { ids, isDemo: showDemoData }
+          ),
+        }
+      );
+      setHistory(res.history || []);
+      setSelectedSearchIds([]);
+      setFeedback(`${res.deleted} busca(s) recente(s) excluída(s).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao excluir buscas recentes.');
+    } finally {
+      setDeletingSearches(false);
+    }
+  };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -604,33 +651,82 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
       {/* Recent Search History */}
       {history.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-          <h2 className="text-sm font-bold text-[#10253D]">Buscas recentes</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-[#10253D]">Buscas recentes</h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="inline-flex items-center gap-1.5 font-medium text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedSearchIds.length === history.length}
+                  onChange={(e) =>
+                    setSelectedSearchIds(e.target.checked ? history.map((h) => h.id) : [])
+                  }
+                  className="rounded border-slate-300"
+                />
+                <span>Selecionar todas</span>
+              </label>
+              <button
+                type="button"
+                disabled={deletingSearches || selectedSearchIds.length === 0}
+                onClick={() => deleteSearches(selectedSearchIds)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir selecionadas ({selectedSearchIds.length})</span>
+              </button>
+              <button
+                type="button"
+                disabled={deletingSearches}
+                onClick={() => deleteSearches('all')}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-[#10253D] cursor-pointer disabled:opacity-50"
+              >
+                Limpar todas
+              </button>
+            </div>
+          </div>
           <div className="divide-y divide-slate-100">
             {history.map((h) => (
               <div
                 key={h.id}
                 className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
               >
-                <div className="text-[#10253D] font-medium">
-                  {h.niche} em {h.city}
-                  {h.state ? ` (${h.state})` : ''}
-                  {h.neighborhoods ? ` · ${h.neighborhoods}` : ''}
-                </div>
+                <label className="inline-flex items-center gap-2.5 text-[#10253D] font-medium cursor-pointer min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={selectedSearchIds.includes(h.id)}
+                    onChange={(e) =>
+                      setSelectedSearchIds((prev) =>
+                        e.target.checked ? [...prev, h.id] : prev.filter((id) => id !== h.id)
+                      )
+                    }
+                    className="rounded border-slate-300 shrink-0"
+                  />
+                  <span>
+                    {h.niche} em {h.city}
+                    {h.state ? ` (${h.state})` : ''}
+                    {h.neighborhoods ? ` · ${h.neighborhoods}` : ''}
+                  </span>
+                </label>
                 <div className="flex items-center gap-3 text-slate-500 tabular-nums">
                   <span>{h.resultsCount} empresas</span>
                   <span>·</span>
                   <span>{new Date(h.createdAt).toLocaleDateString('pt-BR')}</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setCity(h.city);
-                      setStateUf(h.state);
-                      setNiche(h.niche);
-                      setNeighborhoods(h.neighborhoods);
-                    }}
-                    className="text-[#1677F2] font-semibold hover:underline cursor-pointer"
+                    onClick={() => applySearchToForm(h)}
+                    className="inline-flex items-center gap-1 text-[#1677F2] font-semibold hover:underline cursor-pointer"
                   >
-                    Preencher
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Editar</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingSearches}
+                    onClick={() => deleteSearches([h.id])}
+                    className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Excluir</span>
                   </button>
                 </div>
               </div>

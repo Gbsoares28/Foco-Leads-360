@@ -11,6 +11,7 @@ import { TeamView } from './views/TeamView';
 import { LogsView } from './views/LogsView';
 import { RoadmapModuleView } from './views/RoadmapModuleView';
 import { ProspeccaoView } from './views/ProspeccaoView';
+import { DiagnosticosView } from './views/DiagnosticosView';
 import { CrmPipelineView } from './views/CrmPipelineView';
 import { QrCodesView } from './views/QrCodesView';
 import { ScriptsView } from './views/ScriptsView';
@@ -42,17 +43,6 @@ const ROADMAP_MODULES: Record<
       'Etapas: Encontrado, Qualificado, Abordagem, Respondeu, Demonstração enviada, Proposta enviada, Negociação, Ganho, Perdido',
       'Vínculo com minisite demonstrativo e propostas',
       'Histórico de atividades e próximo contato',
-    ],
-  },
-  '/diagnosticos': {
-    title: 'Diagnósticos digitais',
-    phase: 5,
-    description:
-      'Análise técnica complementar de presença digital com Google PageSpeed Insights e pontuação de 0 a 100 baseada em evidências.',
-    deliverables: [
-      'Integração real com Google PageSpeed Insights',
-      'Critérios objetivos de experiência mobile, SEO básico e conversão',
-      'Relatório revisável com Gemini',
     ],
   },
   '/propostas': {
@@ -254,6 +244,9 @@ function AppRouter() {
     }
     if (currentPath === '/prospeccao') {
       return <ProspeccaoView onNavigate={navigate} />;
+    }
+    if (currentPath === '/diagnosticos') {
+      return <DiagnosticosView onNavigate={navigate} />;
     }
     if (currentPath === '/crm') {
       return <CrmPipelineView onNavigate={navigate} />;

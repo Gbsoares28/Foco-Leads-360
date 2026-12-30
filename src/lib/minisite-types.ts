@@ -49,6 +49,30 @@ export interface MinisiteTheme {
   rightsConfirmedBy?: string;
   fixedWhatsappButton?: boolean;
   whatsappDefaultMessage?: string;
+  /** Nome curto editável usado nos botões/tiles (vazio = automático). */
+  shortName?: string;
+  /** Textos editáveis dos botões (vazio = padrão automático). */
+  buttonLabels?: {
+    primary?: string;
+    fixedPrimary?: string;
+    whatsapp?: string;
+    fixedWhatsapp?: string;
+    instagram?: string;
+  };
+  /** Acervo de mídia do perfil (até 30) para o seletor do editor. */
+  mediaPool?: {
+    images?: GalleryPhotoItem[];
+    videos?: VideoItem[];
+  };
+  /**
+   * Seleção manual do operador por seção (URLs na ordem escolhida).
+   * Ausente = distribuição automática; presente (mesmo vazia) = manual.
+   */
+  mediaSelection?: {
+    videos?: string[];
+    gallery?: string[];
+    services?: string[];
+  };
   showOpenBadge?: boolean;
   openBadgeText?: string;
   brandAnalysisSummary?: string;

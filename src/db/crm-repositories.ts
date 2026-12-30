@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   auditLogs,
@@ -53,6 +53,21 @@ export async function saveProspectingSearch(params: {
     })
     .returning();
   return inserted;
+}
+
+export async function deleteProspectingSearches(params: {
+  ids?: number[];
+  isDemo: boolean;
+}): Promise<number> {
+  const conditions = [eq(prospectingSearches.isDemo, params.isDemo)];
+  if (params.ids && params.ids.length > 0) {
+    conditions.push(inArray(prospectingSearches.id, params.ids));
+  }
+  const deleted = await db
+    .delete(prospectingSearches)
+    .where(and(...conditions))
+    .returning({ id: prospectingSearches.id });
+  return deleted.length;
 }
 
 export async function listProspectingSearches(isDemo: boolean) {

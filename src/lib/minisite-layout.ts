@@ -380,6 +380,102 @@ export function talkToBusinessLabel(rawName: string, category = ''): string {
   return `Falar com ${articleForBusinessName(name)} ${name}`;
 }
 
+const SHORT_NAME_STOP_WORDS = new Set([
+  'pet', 'shop', 'petshop', 'clinica', 'veterinaria', 'veterinario', 'salao',
+  'barbearia', 'estetica', 'loja', 'centro', 'instituto', 'academia', 'escola',
+  'hotel', 'hospital', 'mercado', 'restaurante', 'studio', 'estudio', 'atelie',
+  'rj', 'sp', 'mg', 'ba', 'pr', 'rs', 'sc', 'go', 'df', 'pe', 'ce', 'pa',
+]);
+
+/**
+ * Nome curto automático para botões/tiles: corta descritores de ramo e
+ * localização do fim do nome ("Animal Ville RJ Pet Shop Vila Isabel" →
+ * "Animal Ville"). Nunca devolve vazio se houver nome.
+ */
+export function shortBusinessName(rawName: string, category = ''): string {
+  const talk = talkNameForBusiness(rawName, category);
+  if (!talk) return '';
+  const words = talk.split(/\s+/).filter(Boolean);
+  if (words.length <= 2) return talk;
+  const categoryWords = new Set(
+    String(category || '').split(/\s+/).map(normalizeWord).filter(Boolean)
+  );
+  let cut = words.length;
+  for (let i = 1; i < words.length; i += 1) {
+    const w = normalizeWord(words[i]);
+    if (SHORT_NAME_STOP_WORDS.has(w) || categoryWords.has(w)) {
+      cut = i;
+      break;
+    }
+  }
+  const short = words.slice(0, Math.max(1, cut)).join(' ');
+  return short.length >= 3 ? short : talk;
+}
+
+export interface ButtonLabelsOverride {
+  primary?: string;
+  fixedPrimary?: string;
+  whatsapp?: string;
+  fixedWhatsapp?: string;
+  instagram?: string;
+}
+
+/**
+ * Resolve os textos dos botões: edição manual do operador vence; vazio usa o
+ * padrão automático (nome curto no botão principal e na barra fixa, para não
+ * deformar a pílula com nomes longos).
+ */
+export function resolveButtonLabels(params: {
+  businessName: string;
+  category?: string;
+  shortName?: string;
+  overrides?: ButtonLabelsOverride | null;
+  whatsappOnlyContact?: boolean;
+  storedWhatsappLabel?: string;
+}): { primary: string; fixedPrimary: string; whatsapp: string; fixedWhatsapp: string; instagram: string } {
+  const short =
+    String(params.shortName || '').trim() ||
+    shortBusinessName(params.businessName, params.category || '');
+  const autoPrimary = params.whatsappOnlyContact
+    ? 'Falar pelo WhatsApp'
+    : primaryCtaLabelFor(params.category || '', short || params.businessName);
+  const storedWhatsapp = String(params.storedWhatsappLabel || '').trim();
+  const autoWhatsapp =
+    storedWhatsapp && storedWhatsapp !== 'WhatsApp' ? storedWhatsapp : 'Chamar no WhatsApp';
+  const pick = (value: string | undefined, fallback: string) =>
+    String(value || '').trim() || fallback;
+  const primary = pick(params.overrides?.primary, autoPrimary);
+  return {
+    primary,
+    fixedPrimary: pick(params.overrides?.fixedPrimary, primary),
+    whatsapp: pick(params.overrides?.whatsapp, autoWhatsapp),
+    fixedWhatsapp: pick(params.overrides?.fixedWhatsapp, 'WhatsApp'),
+    instagram: pick(params.overrides?.instagram, 'Ver Instagram'),
+  };
+}
+
+/**
+ * Aplica a seleção manual de mídia de uma seção: devolve os itens do acervo
+ * nas URLs/ordem escolhidas. `undefined` = sem seleção manual (automático).
+ */
+export function applyMediaSelection<T extends { url: string }>(
+  pool: T[],
+  selectedUrls: string[] | undefined
+): T[] | null {
+  if (!Array.isArray(selectedUrls)) return null;
+  const byUrl = new Map(pool.map((item) => [item.url, item]));
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (const url of selectedUrls) {
+    const item = byUrl.get(url);
+    if (item && !seen.has(url)) {
+      seen.add(url);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 function contractedArticle(name: string): string {
   const article = articleForBusinessName(name);
   return article === 'a' ? 'da' : article === 'as' ? 'das' : article === 'os' ? 'dos' : 'do';
@@ -810,6 +906,29 @@ export function distributeProfileVideos<T extends { url: string }>(
     serviceVideos: unique.slice(0, serviceTake),
     profileVideos: unique.slice(serviceTake),
   };
+}
+
+/**
+ * Vídeos de Serviços × Vídeos do perfil respeitando a seleção manual do
+ * operador quando existir (sem repetir entre as seções: o que foi escolhido
+ * para uma seção sai da outra). Sem seleção, distribuição automática.
+ */
+export function resolveSectionVideos<T extends { url: string }>(
+  pool: T[],
+  serviceCount: number,
+  selection?: { videos?: string[]; services?: string[] } | null
+): { serviceVideos: T[]; profileVideos: T[] } {
+  const manualServices = applyMediaSelection(pool, selection?.services);
+  const manualProfile = applyMediaSelection(pool, selection?.videos);
+  if (!manualServices && !manualProfile) {
+    return distributeProfileVideos(pool, serviceCount);
+  }
+  const serviceVideos = manualServices ?? [];
+  const usedByServices = new Set(serviceVideos.map((v) => v.url));
+  const profileVideos = (manualProfile ?? pool.filter((v) => !usedByServices.has(v.url))).filter(
+    (v) => !usedByServices.has(v.url)
+  );
+  return { serviceVideos, profileVideos };
 }
 
 /**

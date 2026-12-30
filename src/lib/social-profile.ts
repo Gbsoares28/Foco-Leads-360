@@ -722,7 +722,7 @@ export function mergeSocialProfiles(
     for (const post of profile.posts || []) {
       const isVideo =
         Boolean(post.videoUrl) || /video|reel/i.test(post.mediaType || '');
-      if (isVideo && post.videoUrl && !seenVideos.has(post.videoUrl) && feedVideos.length < 5) {
+      if (isVideo && post.videoUrl && !seenVideos.has(post.videoUrl) && feedVideos.length < 30) {
         seenVideos.add(post.videoUrl);
         feedVideos.push({
           url: post.videoUrl,
@@ -733,7 +733,7 @@ export function mergeSocialProfiles(
         });
         continue;
       }
-      if (!post.imageUrl || seenImages.has(post.imageUrl) || feedImages.length >= 6) continue;
+      if (!post.imageUrl || seenImages.has(post.imageUrl) || feedImages.length >= 30) continue;
       seenImages.add(post.imageUrl);
       feedImages.push({
         url: post.imageUrl,

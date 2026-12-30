@@ -265,6 +265,24 @@ export function analyzeGoogleHealth(input: GoogleHealthInput): GoogleHealthRepor
     }));
   }
 
+  // Categoria / segmento
+  const category = (input.category || '').trim();
+  if (!category) {
+    items.push(item({
+      id: 'categoria', label: 'Categoria da empresa', status: 'atencao', weight: 6, earnedRatio: 0.2,
+      evidence: 'Categoria não retornada pela API.',
+      impact: 'A categoria principal define para quais buscas ("pet shop perto de mim") a ficha pode aparecer.',
+      recommendation: 'Revisar categoria principal e secundárias da ficha conforme os serviços reais.',
+    }));
+  } else {
+    items.push(item({
+      id: 'categoria', label: 'Categoria da empresa', status: 'ok', weight: 6, earnedRatio: 1,
+      evidence: `Categoria identificada: ${category}.`,
+      impact: 'Ajuda o Google a mostrar a ficha nas buscas do segmento.',
+      recommendation: 'Conferir categorias secundárias dos serviços oferecidos.',
+    }));
+  }
+
   // Itens que a Places API não expõe — nunca afirmar ausência.
   const notVerifiable: Array<[string, string, string, string]> = [
     ['postagens', 'Postagens na ficha',
