@@ -59,7 +59,7 @@ export interface MinisiteTheme {
     fixedWhatsapp?: string;
     instagram?: string;
   };
-  /** Acervo de mídia do perfil (até 30) para o seletor do editor. */
+  /** Acervo de mídia do perfil (últimos 50 posts) para o seletor do editor. */
   mediaPool?: {
     images?: GalleryPhotoItem[];
     videos?: VideoItem[];

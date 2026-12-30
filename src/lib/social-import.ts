@@ -54,7 +54,7 @@ export type SocialImportResult =
   | { ok: true; profile: SocialProfileData; steps: ImportStep[] }
   | { ok: false; limitation: SocialLimitation; steps: ImportStep[] };
 
-const MAX_POSTS = 30;
+const MAX_POSTS = 50;
 
 function graphVersion(env: SocialEnv): string {
   const raw = String(env.META_GRAPH_API_VERSION || 'v25.0').trim();
@@ -131,33 +131,55 @@ async function fetchJson(
   return { status: resp.status, json };
 }
 
+// Últimos 50 posts (estáticos, carrosséis e reels). O conjunto completo pede
+// os filhos do carrossel; se a Meta recusar o campo, o retry público abaixo
+// volta ao conjunto sem filhos — nunca quebra a importação.
 const IG_MEDIA_FIELDS =
-  'media.limit(30){caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count}';
+  'media.limit(50){caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count,children{media_type,media_url,thumbnail_url}}';
+const IG_MEDIA_FIELDS_PUBLIC =
+  'media.limit(50){caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count}';
 const IG_FULL_FIELDS = `business_discovery.username(USERNAME){username,name,biography,website,profile_picture_url,followers_count,media_count,${IG_MEDIA_FIELDS}}`;
-const IG_PUBLIC_FIELDS = `business_discovery.username(USERNAME){username,biography,website,followers_count,media_count,${IG_MEDIA_FIELDS}}`;
+const IG_PUBLIC_FIELDS = `business_discovery.username(USERNAME){username,biography,website,followers_count,media_count,${IG_MEDIA_FIELDS_PUBLIC}}`;
 
 function mapInstagramMedia(raw: unknown): SocialPost[] {
   const data = (raw as { data?: unknown[] } | undefined)?.data;
   if (!Array.isArray(data)) return [];
-  return data.slice(0, MAX_POSTS).map((item) => {
+  const posts: SocialPost[] = [];
+  // Últimos 50 posts; filhos de carrossel entram como opções extras logo
+  // após o post pai (mesma legenda/permalink).
+  for (const item of data.slice(0, MAX_POSTS)) {
     const post = item as Record<string, unknown>;
-    const mediaType = cleanText(post.media_type, 40);
-    const productType = cleanText(post.media_product_type, 40);
-    const isVideo = mediaType === 'VIDEO' || productType === 'REELS';
-    const mediaUrl = cleanText(post.media_url, 1500);
-    const thumbnailUrl = cleanText(post.thumbnail_url, 1000);
-    const imageUrl = isVideo ? thumbnailUrl : mediaUrl || thumbnailUrl;
-    return {
-      id: cleanText(post.id, 80) || undefined,
-      caption: cleanText(post.caption, 1000),
-      imageUrl,
-      permalink: validateCommercialLink(cleanText(post.permalink, 500)) || '',
-      timestamp: cleanText(post.timestamp, 60) || undefined,
-      mediaType: productType === 'REELS' ? 'REELS' : mediaType || undefined,
-      videoUrl: isVideo && mediaUrl ? mediaUrl : undefined,
-      thumbnailUrl: thumbnailUrl || undefined,
+    const caption = cleanText(post.caption, 1000);
+    const permalink = validateCommercialLink(cleanText(post.permalink, 500)) || '';
+    const timestamp = cleanText(post.timestamp, 60) || undefined;
+    const pushMedia = (media: Record<string, unknown>) => {
+      const mediaType = cleanText(media.media_type, 40);
+      const productType = cleanText(media.media_product_type, 40);
+      const isVideo = mediaType === 'VIDEO' || productType === 'REELS';
+      const mediaUrl = cleanText(media.media_url, 1500);
+      const thumbnailUrl = cleanText(media.thumbnail_url, 1000);
+      const imageUrl = isVideo ? thumbnailUrl : mediaUrl || thumbnailUrl;
+      if (!imageUrl && !mediaUrl) return;
+      posts.push({
+        id: cleanText(media.id, 80) || undefined,
+        caption,
+        imageUrl,
+        permalink,
+        timestamp,
+        mediaType: productType === 'REELS' ? 'REELS' : mediaType || undefined,
+        videoUrl: isVideo && mediaUrl ? mediaUrl : undefined,
+        thumbnailUrl: thumbnailUrl || undefined,
+      });
     };
-  });
+    pushMedia(post);
+    const children = (post.children as { data?: unknown[] } | undefined)?.data;
+    if (Array.isArray(children)) {
+      for (const child of children.slice(0, 10)) {
+        pushMedia(child as Record<string, unknown>);
+      }
+    }
+  }
+  return posts;
 }
 
 export async function importInstagramByHandle(params: {
@@ -413,11 +435,19 @@ export async function fetchInstagramOwnerProfile(params: {
     { headers }
   );
   if (me.json.error) throw new Error('Não foi possível ler o perfil conectado do Instagram.');
-  const media = await fetchJson(
+  let media = await fetchJson(
     fetchFn,
-    'https://graph.instagram.com/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp&limit=30',
+    'https://graph.instagram.com/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,children{media_type,media_url,thumbnail_url}&limit=50',
     { headers }
   ).catch(() => ({ status: 0, json: {} as Record<string, unknown> }));
+  if (media.json.error) {
+    // Campo children recusado: repete sem ele, mantendo os 50 posts.
+    media = await fetchJson(
+      fetchFn,
+      'https://graph.instagram.com/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp&limit=50',
+      { headers }
+    ).catch(() => ({ status: 0, json: {} as Record<string, unknown> }));
+  }
 
   const username = cleanText(me.json.username, 60).toLowerCase();
   return finalizeProfile({
@@ -555,7 +585,7 @@ export function sanitizeReviewedSocialData(raw: unknown): {
 
   const rawFeed = Array.isArray(input.feedImages) ? input.feedImages : [];
   const feedImages = rawFeed
-    .slice(0, 30)
+    .slice(0, 50)
     .map((item) => {
       const img = (item || {}) as Record<string, unknown>;
       const url = cleanText(img.url, 1000);
@@ -574,7 +604,7 @@ export function sanitizeReviewedSocialData(raw: unknown): {
 
   const rawVideos = Array.isArray(input.feedVideos) ? input.feedVideos : [];
   const feedVideos = rawVideos
-    .slice(0, 30)
+    .slice(0, 50)
     .map((item) => {
       const vid = (item || {}) as Record<string, unknown>;
       const url = cleanText(vid.url, 1500);
