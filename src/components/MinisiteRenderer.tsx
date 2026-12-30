@@ -732,14 +732,14 @@ export function MinisiteRenderer({
     // evidência das logos de WhatsApp/Instagram, em qualquer paleta.
     const themed = (Icon: typeof Sparkles, filled = false) => (
       <span
-        className="relative flex items-center justify-center w-[68px] h-[68px] rounded-full text-white"
+        className="relative flex items-center justify-center w-[56%] max-w-[68px] aspect-square rounded-full text-white"
         style={{
           background: `radial-gradient(circle at 32% 28%, ${palette.from}, ${palette.to} 74%)`,
           boxShadow: `inset 0 0 0 1.5px rgba(255,255,255,0.45), inset 0 -8px 16px rgba(0,0,0,0.22), 0 10px 24px rgba(0,0,0,0.4), 0 0 28px ${palette.glow}`,
         }}
       >
         <Icon
-          className="w-10 h-10"
+          className="w-[58%] h-[58%]"
           strokeWidth={2.1}
           fill={filled ? '#FFFFFF' : 'none'}
           style={{ filter: 'drop-shadow(0 3px 6px rgba(0,0,0,0.4))' }}
@@ -750,23 +750,23 @@ export function MinisiteRenderer({
       case 'whatsapp':
         return (
           <span
-            className="relative flex items-center justify-center w-[68px] h-[68px] rounded-full text-white"
+            className="relative flex items-center justify-center w-[56%] max-w-[68px] aspect-square rounded-full text-white"
             style={{
               background: 'radial-gradient(circle at 35% 30%, #2FE07A, #128C4B 72%)',
               boxShadow:
                 'inset 0 0 0 1px rgba(255,255,255,0.35), 0 10px 24px rgba(0,0,0,0.35), 0 0 26px rgba(37,211,102,0.45)',
             }}
           >
-            <WhatsAppLogo className="w-10 h-10" />
+            <WhatsAppLogo className="w-[58%] h-[58%]" />
           </span>
         );
       case 'instagram':
         return (
           <span
-            className="relative flex items-center justify-center w-[68px] h-[68px]"
+            className="relative flex items-center justify-center w-[56%] max-w-[68px] aspect-square"
             style={{ filter: 'drop-shadow(0 10px 20px rgba(0,0,0,0.45))' }}
           >
-            <InstagramLogo className="w-16 h-16" />
+            <InstagramLogo className="w-full h-full" />
           </span>
         );
       case 'pin':
@@ -1036,33 +1036,40 @@ export function MinisiteRenderer({
                       background: `radial-gradient(ellipse 90% 55% at 50% 38%, ${secondaryColor}38 0%, transparent 70%), linear-gradient(180deg, rgba(0,0,0,0.22) 0%, transparent 30%, transparent 58%, rgba(0,0,0,0.55) 100%)`,
                     }}
                   />
-                  <span className="relative flex h-full w-full min-w-0 flex-col items-center px-2 pt-2.5 pb-3 text-center">
-                    {tileBrandName && (
-                      <span className="block max-w-full truncate text-[8px] font-bold uppercase tracking-[0.18em] text-white/70">
-                        {tileBrandName}
-                      </span>
-                    )}
-                    <span className="flex flex-1 items-center justify-center py-1">
+                  {/* Estrutura fixa do tile (padrão para qualquer negócio):
+                      nome da marca no topo, ícone dominante no centro,
+                      rótulo e subtexto embaixo — texto sempre visível,
+                      organizado e enquadrado, sem vazar nem sumir. */}
+                  <span className="relative grid h-full w-full min-w-0 grid-rows-[auto_1fr_auto_auto] items-center justify-items-center px-2 pt-2.5 pb-3 text-center">
+                    <span
+                      className="block max-w-full truncate text-[8px] font-bold uppercase tracking-[0.18em]"
+                      style={{ color: 'rgba(255,255,255,0.75)' }}
+                    >
+                      {tileBrandName || '\u00A0'}
+                    </span>
+                    <span className="flex min-h-0 w-full items-center justify-center py-1">
                       {tileIcon(tile.kind)}
                     </span>
                     <span
-                      className="block w-full max-w-full truncate px-0.5 text-white font-extrabold leading-tight tracking-tight"
+                      className="block w-full max-w-full truncate px-0.5 font-extrabold leading-tight tracking-tight"
                       style={{
-                        // Rótulo sempre inteiro dentro do tile: fonte
-                        // proporcional à largura da tela, com teto, e
-                        // truncamento elegante como última defesa.
-                        fontSize: 'clamp(11px, 3.9vw, 15px)',
+                        // Rótulo sempre inteiro e visível dentro do tile:
+                        // cor branca explícita, fonte proporcional à tela
+                        // com teto e truncamento elegante como última defesa.
+                        color: '#FFFFFF',
+                        fontSize: 'clamp(12px, 3.8vw, 15px)',
                         fontFamily: displayFont.cssStack,
-                        textShadow: '0 2px 10px rgba(0,0,0,0.5)',
+                        textShadow: '0 2px 10px rgba(0,0,0,0.55)',
                       }}
                     >
                       {tile.label}
                     </span>
-                    {tile.sublabel && (
-                      <span className="mt-0.5 block max-w-full truncate text-[9.5px] font-semibold text-white/80">
-                        {tile.sublabel}
-                      </span>
-                    )}
+                    <span
+                      className="mt-0.5 block max-w-full truncate text-[9.5px] font-semibold"
+                      style={{ color: 'rgba(255,255,255,0.85)' }}
+                    >
+                      {tile.sublabel || '\u00A0'}
+                    </span>
                   </span>
                 </a>
               ))}

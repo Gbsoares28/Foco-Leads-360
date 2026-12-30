@@ -743,17 +743,49 @@ export function MinisiteEditorPreview({
       if (saveStatus === 'dirty') {
         await persistSave();
       }
-      const res = await apiFetch<{
+      // O servidor baixa em rodadas com orçamento de tempo (evita o 502 do
+      // proxy ao baixar até 50 posts de uma vez): repete até completar,
+      // mostrando o progresso. Cada rodada reaproveita o já baixado.
+      type RefreshRes = {
         minisite: EditorMinisiteDetail;
-        summary: { postsImported: number; videos: number; images: number; username: string };
-      }>(`/api/minisites/${minisite.id}/refresh-media-pool`, {
-        method: 'POST',
-        body: JSON.stringify({ instagram: businessProfile.instagram || '' }),
-      });
-      if (!res?.minisite) {
-        throw new Error('O servidor não retornou o acervo atualizado.');
+        summary: {
+          postsImported: number;
+          videos: number;
+          images: number;
+          username: string;
+          pendingDownloads?: number;
+          complete?: boolean;
+        };
+      };
+      let res: RefreshRes | null = null;
+      for (let round = 1; round <= 15; round += 1) {
+        res = await apiFetch<RefreshRes>(
+          `/api/minisites/${minisite.id}/refresh-media-pool`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ instagram: businessProfile.instagram || '' }),
+          }
+        );
+        if (!res?.minisite) {
+          throw new Error('O servidor não retornou o acervo atualizado.');
+        }
+        hydrateFromDetail(res.minisite);
+        const pending = res.summary.pendingDownloads ?? 0;
+        if (res.summary.complete !== false && pending === 0) break;
+        setMediaPoolFeedback({
+          type: 'success',
+          message: `Baixando publicações de @${res.summary.username}… rodada ${round} concluída, faltam ${pending} mídia(s). Não feche esta tela.`,
+        });
+        if (round === 15) {
+          setMediaPoolFeedback({
+            type: 'error',
+            message:
+              'O acervo foi atualizado parcialmente e algumas mídias ainda estão com a URL original do Instagram. Clique em "Atualizar acervo" novamente para continuar de onde parou — sua seleção foi mantida.',
+          });
+          return;
+        }
       }
-      hydrateFromDetail(res.minisite);
+      if (!res) throw new Error('O servidor não retornou o acervo atualizado.');
       const s = res.summary;
       setMediaPoolFeedback({
         type: 'success',

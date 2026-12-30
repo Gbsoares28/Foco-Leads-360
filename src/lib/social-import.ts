@@ -485,7 +485,8 @@ const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 export async function downloadSocialImage(
   rawUrl: string,
-  fetchFn: FetchFn = fetch
+  fetchFn: FetchFn = fetch,
+  timeoutMs = 10000
 ): Promise<DownloadedImage> {
   let current = String(rawUrl || '').trim();
   for (let hop = 0; hop <= 3; hop += 1) {
@@ -494,7 +495,7 @@ export async function downloadSocialImage(
     }
     const resp = await fetchFn(current, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
       headers: { Accept: 'image/jpeg,image/png,image/webp' },
     });
     if ([301, 302, 303, 307, 308].includes(resp.status)) {
@@ -531,7 +532,8 @@ const MAX_SOCIAL_VIDEO_BYTES = 30 * 1024 * 1024;
  */
 export async function downloadSocialVideo(
   rawUrl: string,
-  fetchFn: FetchFn = fetch
+  fetchFn: FetchFn = fetch,
+  timeoutMs = 30000
 ): Promise<DownloadedVideo> {
   let current = String(rawUrl || '').trim();
   for (let hop = 0; hop <= 3; hop += 1) {
@@ -540,7 +542,7 @@ export async function downloadSocialVideo(
     }
     const resp = await fetchFn(current, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
       headers: { Accept: 'video/mp4' },
     });
     if ([301, 302, 303, 307, 308].includes(resp.status)) {

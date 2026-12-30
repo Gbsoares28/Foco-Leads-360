@@ -147,7 +147,7 @@ test('renderização pública exibe os vídeos selecionados nos cards de Serviç
   assert.ok(positions.every((pos) => pos >= 0), 'vídeos selecionados presentes');
   assert.ok(positions[0] < positions[1] && positions[1] < positions[2], 'ordem da seleção');
   // Rótulos dos tiles com enquadramento responsivo (sem vazar).
-  assert.match(html, /clamp\(11px, 3\.9vw, 15px\)/);
+  assert.match(html, /clamp\(12px, 3\.8vw, 15px\)/);
   assert.match(html, /max-w-full truncate/);
 });
 
