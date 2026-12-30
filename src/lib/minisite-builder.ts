@@ -14,6 +14,13 @@ import {
   validateWhatsappUrl,
   type ReviewedSocialData,
 } from './social-profile.ts';
+import {
+  brandValuePhrase,
+  businessContextPhrase,
+  GALLERY_SECTION_SUBTITLE,
+  GALLERY_SECTION_TITLE,
+  prioritizeRealProfileMedia,
+} from './minisite-layout.ts';
 
 
 export function isGooglePlacePhotoUrl(url?: string | null): boolean {
@@ -488,8 +495,8 @@ export function buildMinisiteBlocksFromGooglePlace(
       blockType: 'galeria',
       visible: true,
       content: {
-        title: 'Conheça nosso espaço',
-        subtitle: 'Fotos reais do ambiente e do atendimento.',
+        title: GALLERY_SECTION_TITLE,
+        subtitle: GALLERY_SECTION_SUBTITLE,
         images: galleryImages,
       },
     });
@@ -501,7 +508,7 @@ export function buildMinisiteBlocksFromGooglePlace(
       visible: true,
       content: {
         title: aiStructured.sectionTitle || 'O que oferecemos',
-        subtitle: 'Serviços e frentes de atendimento da casa.',
+        subtitle: businessContextPhrase({ name: heroTitle || finalName, description: bodyText }),
       },
     });
 
@@ -812,8 +819,8 @@ export function mergeGooglePlaceRefresh(params: {
       blockType: 'galeria',
       visible: true,
       content: {
-        title: 'Conheça nosso espaço',
-        subtitle: 'Fotos reais do ambiente e do atendimento.',
+        title: GALLERY_SECTION_TITLE,
+        subtitle: GALLERY_SECTION_SUBTITLE,
         images: googleGallery,
       },
     });
@@ -946,7 +953,7 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
         subtitle: heroSubtitle,
         image: params.profileImageUrl || '',
         imageFit: 'contain',
-        video: (params.feedVideos || []).find((v) => v.url)?.url || '',
+        video: prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url))[0]?.url || '',
         source: 'social_profile',
       },
     },
@@ -1010,7 +1017,7 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
       visible: true,
       content: {
         title: aiStructured?.sectionTitle || 'O que oferecemos',
-        subtitle: 'Direto do perfil: o que a marca faz e mostra no dia a dia.',
+        subtitle: businessContextPhrase({ name: brandName, category: data.category, description: data.bio }),
       },
     });
     services.slice(0, 6).forEach((svc, svcIdx) => {
@@ -1029,14 +1036,14 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     });
   }
 
-  const videos = (params.feedVideos || []).filter((v) => v.url).slice(0, 5);
+  const videos = prioritizeRealProfileMedia((params.feedVideos || []).filter((v) => v.url)).slice(0, 5);
   if (videos.length > 0) {
     blocks.push({
       blockType: 'videos',
       visible: true,
       content: {
         title: 'O trabalho em movimento',
-        subtitle: 'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.',
+        subtitle: brandValuePhrase({ name: brandName, category: data.category }),
         videos: videos.map((v) => ({
           url: v.url,
           posterUrl: v.posterUrl || '',
@@ -1047,14 +1054,14 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     });
   }
 
-  const gallery = params.feedImages.filter((img) => img.url).slice(0, 6);
+  const gallery = prioritizeRealProfileMedia(params.feedImages.filter((img) => img.url)).slice(0, 6);
   if (gallery.length > 0) {
     blocks.push({
       blockType: 'galeria',
       visible: true,
       content: {
-        title: 'Do nosso perfil',
-        subtitle: 'Registros recentes publicados pela marca.',
+        title: GALLERY_SECTION_TITLE,
+        subtitle: GALLERY_SECTION_SUBTITLE,
         images: gallery.map((img) => ({
           url: img.url,
           caption: img.caption || '',
