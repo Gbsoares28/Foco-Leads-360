@@ -48,7 +48,12 @@ export function PublicMinisiteEntry({ slug, mode }: { slug: string; mode: Public
       .then((data) => {
         if (!active) return;
         setMinisite(data.minisite);
-        document.title = data.minisite.seo?.title || data.minisite.title;
+        const editableShare = ['negocio','pro'].includes(String((data.minisite.theme as any)?.planId || ''));
+        document.title = editableShare && data.minisite.seo?.title ? data.minisite.seo.title : data.minisite.title;
+        const setMeta = (selector: string, attr: string, value?: string) => { if (!value) return; let el = document.head.querySelector(selector); if (!el) { el = document.createElement('meta'); const [k, v] = selector.replace('meta[','').replace(']','').split('='); el.setAttribute(k, v.replace(/"/g,'')); document.head.appendChild(el); } el.setAttribute(attr, value); };
+        setMeta('meta[property="og:title"]', 'content', document.title);
+        setMeta('meta[property="og:description"]', 'content', editableShare ? data.minisite.seo?.description : undefined);
+        setMeta('meta[property="og:image"]', 'content', editableShare && data.minisite.seo?.image ? data.minisite.seo.image : (data.minisite.theme as any)?.coverImage || (data.minisite.theme as any)?.logoImage);
         if (mode === 'public') {
           const canonicalHref = data.publicUrl || buildPublicMinisiteUrl(data.minisite.slug);
           let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');

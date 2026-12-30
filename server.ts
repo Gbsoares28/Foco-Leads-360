@@ -156,6 +156,20 @@ import {
 import { lookup as dnsLookup } from 'dns/promises';
 import { analyzeGoogleHealth } from './src/lib/google-health.ts';
 import { mergeMediaPool } from './src/lib/minisite-layout.ts';
+import { getMinisiteMetrics, recordPublicMetric } from './src/db/metrics-repositories.ts';
+import { instagramProfileToBusinessForm, mergeBusinessForm, placeToBusinessForm } from './src/lib/business-search.ts';
+import { planFeatures } from './src/lib/plans.ts';
+
+// Erro interno nunca vaza SQL/stack para a tela: log no servidor e
+// mensagem clara em pt-BR para o operador.
+function safeServerError(error: unknown, fallback: string): string {
+  console.error('[foco-leads-360]', error);
+  const message = error instanceof Error ? error.message : '';
+  if (/failed query|create table|insert into|update .* set|delete from|params:|syntax error|relation .* does not exist/i.test(message)) {
+    return 'Não foi possível concluir agora por um problema interno no banco de dados. Nenhum dado foi perdido — tente novamente em instantes.';
+  }
+  return message && message.length < 240 ? message : fallback;
+}
 
 dotenv.config();
 
@@ -2621,6 +2635,74 @@ app.get('/api/public/minisite/:slug', async (req, res) => {
   }
 });
 
+
+// Busca de empresa no Google e no Instagram para preencher o cadastro.
+// Google: Places API oficial. Instagram: Business Discovery oficial quando
+// a busca é @/URL; para nome, tenta extrair o @ do site da ficha do Google.
+app.post('/api/businesses/search', requireAuth, requirePermission('business:create'), async (req: AuthRequest, res) => {
+  try {
+    const query = String(req.body?.query || '').trim();
+    if (query.length < 2) return res.status(400).json({ error: 'Informe o nome da empresa, cidade ou @ do Instagram para buscar.' });
+    const results: Array<Record<string, unknown>> = [];
+    const notes: string[] = [];
+    const handle = parseSocialProfileInput(query, 'instagram');
+    if (handle.ok && (query.startsWith('@') || query.includes('instagram.com'))) {
+      const imported = await importSocialProfileByInput({ platform: 'instagram', input: query, env: socialEnv() });
+      if (imported.ok) {
+        let form = instagramProfileToBusinessForm(imported.profile);
+        // Complementa com a ficha do Google quando existir.
+        try {
+          const places = await searchPlacesByText({ textQuery: [imported.profile.displayName || imported.profile.username, form.city].filter(Boolean).join(' '), pageSize: 3 });
+          const match = pickGooglePlaceMatch(places, { name: imported.profile.displayName || '', website: form.website, phone: '', whatsapp: form.whatsapp, instagram: form.instagram, address: '' });
+          if (match.confident) form = mergeBusinessForm(placeToBusinessForm(match.confident), form);
+        } catch { notes.push('Instagram encontrado; ficha do Google não confirmada automaticamente.'); }
+        results.push({ source: 'instagram', label: `${form.name} · ${form.instagram}`, form });
+      } else {
+        notes.push(imported.limitation.message);
+      }
+    }
+    if (results.length === 0) {
+      const places = await searchPlacesByText({ textQuery: query, pageSize: 8 });
+      for (const place of places) {
+        let form = placeToBusinessForm(place);
+        if (form.website) {
+          try {
+            const html = await fetchPublicPage(form.website);
+            const ig = extractSocialLinks(html, 'site-oficial').find((l) => l.platform === 'instagram');
+            if (ig) form = { ...form, instagram: ig.handle ? `@${ig.handle}` : ig.url };
+          } catch { /* site fora do ar não bloqueia o preenchimento */ }
+        }
+        results.push({ source: 'google', label: `${place.name}${place.city ? ` · ${place.city}` : ''}${place.rating ? ` · ${place.rating.toFixed(1)}★` : ''}`, form, rating: place.rating, userRatingCount: place.userRatingCount });
+      }
+      if (places.length === 0) notes.push('Nenhuma empresa encontrada no Google para essa busca. Tente nome + bairro/cidade ou o @ do Instagram.');
+    }
+    res.json({ results, notes, limitation: 'Instagram: apenas perfis comerciais/criadores públicos via API oficial da Meta. Dados não públicos não são inventados — confira antes de salvar.' });
+  } catch (error: unknown) {
+    if (error instanceof GoogleMapsQuotaError) return res.status(429).json({ error: error.message, code: error.code });
+    res.status(500).json({ error: safeServerError(error, 'Erro ao buscar empresas no Google/Instagram.') });
+  }
+});
+
+
+// Métricas: clique em botão/tile do site publicado (sem dados pessoais).
+app.post('/api/public/site/:slug/events', async (req, res) => {
+  try {
+    const ok = await recordPublicMetric(String(req.params.slug || '').trim().toLowerCase(), req.body || {});
+    res.status(ok ? 202 : 404).json({ ok });
+  } catch (error: unknown) {
+    res.status(500).json({ error: safeServerError(error, 'Erro ao registrar métrica.') });
+  }
+});
+app.get('/api/minisites/:id/metrics', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const data = await getMinisiteMetrics(Number(req.params.id), String(req.query.month || ''));
+    if (!data) return res.status(404).json({ error: 'Minisite não encontrado.' });
+    res.json(data);
+  } catch (error: unknown) {
+    res.status(500).json({ error: safeServerError(error, 'Erro ao carregar métricas.') });
+  }
+});
+
 // Businesses listing & manual creation
 app.get('/api/businesses', optionalAuthOrDemo, async (req: AuthRequest, res) => {
   try {
@@ -4034,7 +4116,7 @@ app.get('/api/operacoes', optionalAuthOrDemo, async (req: AuthRequest, res) => {
     const isDemo = req.isDemoSession ? true : req.query.demo === 'true';
     res.json(await listOperations(isDemo));
   } catch (error: unknown) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao carregar operações.' });
+    res.status(500).json({ error: safeServerError(error, 'Erro ao carregar operações.') });
   }
 });
 
@@ -4046,7 +4128,7 @@ app.post('/api/operacoes/:entity', requireAuth, async (req: AuthRequest, res) =>
     const item = await createOperation(entity, req.body || {}, isDemo);
     res.status(201).json({ item });
   } catch (error: unknown) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao criar registro.' });
+    res.status(500).json({ error: safeServerError(error, 'Erro ao criar registro.') });
   }
 });
 
@@ -4058,7 +4140,7 @@ app.patch('/api/operacoes/:entity/:id', requireAuth, async (req: AuthRequest, re
     if (!item) return res.status(404).json({ error: 'Registro não encontrado.' });
     res.json({ item });
   } catch (error: unknown) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao atualizar registro.' });
+    res.status(500).json({ error: safeServerError(error, 'Erro ao atualizar registro.') });
   }
 });
 
@@ -4070,7 +4152,7 @@ app.delete('/api/operacoes/:entity/:id', requireAuth, async (req: AuthRequest, r
     if (!deleted) return res.status(404).json({ error: 'Registro não encontrado.' });
     res.json({ deleted: true });
   } catch (error: unknown) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao excluir registro.' });
+    res.status(500).json({ error: safeServerError(error, 'Erro ao excluir registro.') });
   }
 });
 
@@ -4155,12 +4237,24 @@ async function handlePublicRootStatus(
       return res.redirect(302, canonicalPath);
     }
     if (process.env.NODE_ENV === 'production') {
-      res.setHeader(
-        'Cache-Control',
-        'public, max-age=30, s-maxage=60, stale-while-revalidate=120'
-      );
+      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=120');
     }
-    return next();
+    // Prévia ao compartilhar (OG) por plano: Essencial usa título/imagem do
+    // negócio; Negócio/Pro usam título, descrição e imagem editáveis.
+    try {
+      const site = lookup.minisite as Record<string, any>;
+      const editable = planFeatures(site.theme?.planId).sharePreviewEditable;
+      const esc = (v: unknown) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const title = editable && site.seo?.title ? site.seo.title : site.title || site.business?.name || 'Minisite';
+      const description = editable && site.seo?.description ? site.seo.description : site.business?.description || site.theme?.subtitle || '';
+      const image = editable && site.seo?.image ? site.seo.image : site.theme?.coverImage || site.theme?.logoImage || site.business?.profileImageUrl || '';
+      let html = await renderHtml(req.originalUrl);
+      html = html.replace(/<title>[^<]*<\/title>/, `<title>${esc(title)}</title>`);
+      const meta = `<meta property="og:title" content="${esc(title)}" /><meta property="og:description" content="${esc(description)}" />${image ? `<meta property="og:image" content="${esc(image)}" />` : ''}<meta name="description" content="${esc(description)}" />`;
+      html = html.replace(/<meta property="og:title"[^>]*\/>/, meta);
+      if (req.method === 'HEAD') return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end();
+      return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+    } catch { return next(); }
   } catch (err) {
     return next(err);
   }

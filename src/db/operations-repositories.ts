@@ -13,12 +13,22 @@ import {
 } from './schema.ts';
 
 // Tabelas operacionais já previstas no schema; garante existência em
-// produção (CREATE IF NOT EXISTS, sem tocar em dados).
-let ensured = false;
-export async function ensureOperationsTables() {
-  if (ensured) return;
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS public.tasks (
+// produção sem tocar em dados.
+// Causa do erro em produção (2026-12-30): os cinco CREATE TABLE iam numa
+// única chamada parametrizada — o driver pg recusa múltiplos comandos numa
+// prepared statement ("cannot insert multiple commands...") — e a coluna
+// estava escrita `due-date` (hífen) em vez de `due_date`. Agora cada
+// comando roda separado, na ordem das dependências, e colunas que faltem
+// em tabelas já criadas parcialmente são acrescentadas.
+const OPERATIONS_DDL = [
+  `CREATE TABLE IF NOT EXISTS public.clients (
+      id serial PRIMARY KEY,
+      business_id integer NOT NULL REFERENCES public.businesses(id) ON DELETE CASCADE,
+      status text NOT NULL DEFAULT 'ativo',
+      is_demo boolean NOT NULL DEFAULT false,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  `CREATE TABLE IF NOT EXISTS public.tasks (
       id serial PRIMARY KEY,
       opportunity_id integer REFERENCES public.opportunities(id) ON DELETE CASCADE,
       business_id integer REFERENCES public.businesses(id) ON DELETE CASCADE,
@@ -28,8 +38,8 @@ export async function ensureOperationsTables() {
       status text NOT NULL DEFAULT 'pendente',
       is_demo boolean NOT NULL DEFAULT false,
       created_at timestamp NOT NULL DEFAULT now()
-    );
-    CREATE TABLE IF NOT EXISTS public.proposals (
+    )`,
+  `CREATE TABLE IF NOT EXISTS public.proposals (
       id serial PRIMARY KEY,
       opportunity_id integer REFERENCES public.opportunities(id) ON DELETE CASCADE,
       business_id integer REFERENCES public.businesses(id) ON DELETE CASCADE,
@@ -38,23 +48,16 @@ export async function ensureOperationsTables() {
       status text NOT NULL DEFAULT 'rascunho',
       is_demo boolean NOT NULL DEFAULT false,
       created_at timestamp NOT NULL DEFAULT now()
-    );
-    CREATE TABLE IF NOT EXISTS public.clients (
-      id serial PRIMARY KEY,
-      business_id integer NOT NULL REFERENCES public.businesses(id) ON DELETE CASCADE,
-      status text NOT NULL DEFAULT 'ativo',
-      is_demo boolean NOT NULL DEFAULT false,
-      created_at timestamp NOT NULL DEFAULT now()
-    );
-    CREATE TABLE IF NOT EXISTS public.projects (
+    )`,
+  `CREATE TABLE IF NOT EXISTS public.projects (
       id serial PRIMARY KEY,
       client_id integer NOT NULL REFERENCES public.clients(id) ON DELETE CASCADE,
       name text NOT NULL,
       status text NOT NULL DEFAULT 'em_andamento',
       is_demo boolean NOT NULL DEFAULT false,
       created_at timestamp NOT NULL DEFAULT now()
-    );
-    CREATE TABLE IF NOT EXISTS public.financial_entries (
+    )`,
+  `CREATE TABLE IF NOT EXISTS public.financial_entries (
       id serial PRIMARY KEY,
       client_id integer REFERENCES public.clients(id) ON DELETE CASCADE,
       description text NOT NULL,
@@ -64,9 +67,26 @@ export async function ensureOperationsTables() {
       status text NOT NULL DEFAULT 'pendente',
       is_demo boolean NOT NULL DEFAULT false,
       created_at timestamp NOT NULL DEFAULT now()
-    );
-  `);
-  ensured = true;
+    )`,
+  // Reparo idempotente para instalações parciais/antigas.
+  `ALTER TABLE public.financial_entries ADD COLUMN IF NOT EXISTS due_date timestamp`,
+  `ALTER TABLE public.financial_entries ADD COLUMN IF NOT EXISTS paid_at timestamp`,
+  `ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS due_at timestamp`,
+  `ALTER TABLE public.proposals ADD COLUMN IF NOT EXISTS content jsonb NOT NULL DEFAULT '{}'::jsonb`,
+];
+let ensured = false;
+let ensuring: Promise<void> | null = null;
+export async function ensureOperationsTables() {
+  if (ensured) return;
+  if (!ensuring) {
+    ensuring = (async () => {
+      for (const statement of OPERATIONS_DDL) {
+        await db.execute(sql.raw(statement));
+      }
+      ensured = true;
+    })().finally(() => { ensuring = null; });
+  }
+  await ensuring;
 }
 
 export async function listOperations(isDemo: boolean) {
