@@ -690,7 +690,18 @@ export type QuickTileKind =
   | 'hours'
   | 'services'
   | 'videos'
-  | 'gallery';
+  | 'gallery'
+  | 'tiktok'
+  | 'youtube'
+  | 'facebook'
+  | 'linkedin'
+  | 'threads'
+  | 'x'
+  | 'pinterest'
+  | 'spotify'
+  | 'kwai'
+  | 'pix'
+  | 'qrcode';
 
 export interface QuickTile {
   kind: QuickTileKind;
@@ -797,6 +808,28 @@ export type TileIconKey =
   | 'fashion'
   | 'kids'
   | 'scale'
+  | 'tiktok'
+  | 'youtube'
+  | 'facebook'
+  | 'linkedin'
+  | 'threads'
+  | 'x'
+  | 'pinterest'
+  | 'spotify'
+  | 'kwai'
+  | 'pix'
+  | 'qrcode'
+  | 'calendar'
+  | 'phone'
+  | 'mail'
+  | 'globe'
+  | 'image'
+  | 'play'
+  | 'heart'
+  | 'gift'
+  | 'tag'
+  | 'shopping'
+  | 'menu'
   | 'generic';
 
 const NICHE_SERVICE_ICON: Record<BusinessNiche, TileIconKey> = {
@@ -836,7 +869,7 @@ export function tileIconKeyFor(kind: QuickTileKind, niche: BusinessNiche): TileI
     case 'services':
       return NICHE_SERVICE_ICON[niche];
     default:
-      return 'generic';
+      return kind as TileIconKey;
   }
 }
 
@@ -873,6 +906,28 @@ export const TILE_ICON_PALETTE: Record<TileIconKey, { from: string; to: string; 
   fashion: { from: '#E879F9', to: '#A21CAF', glow: 'rgba(162,28,175,0.55)' },
   kids: { from: '#FACC15', to: '#F97316', glow: 'rgba(249,115,22,0.55)' },
   scale: { from: '#94A3B8', to: '#334155', glow: 'rgba(71,85,105,0.55)' },
+  tiktok: { from: '#25F4EE', to: '#FE2C55', glow: 'rgba(254,44,85,0.55)' },
+  youtube: { from: '#FF4E45', to: '#C81E1E', glow: 'rgba(255,0,0,0.5)' },
+  facebook: { from: '#2D9CDB', to: '#1877F2', glow: 'rgba(24,119,242,0.55)' },
+  linkedin: { from: '#38BDF8', to: '#0A66C2', glow: 'rgba(10,102,194,0.55)' },
+  threads: { from: '#6B7280', to: '#111827', glow: 'rgba(17,24,39,0.55)' },
+  x: { from: '#4B5563', to: '#000000', glow: 'rgba(0,0,0,0.55)' },
+  pinterest: { from: '#FF5A5F', to: '#BD081C', glow: 'rgba(230,0,35,0.55)' },
+  spotify: { from: '#2FE07A', to: '#1DB954', glow: 'rgba(29,185,84,0.55)' },
+  kwai: { from: '#FFB03A', to: '#FF5A00', glow: 'rgba(255,90,0,0.55)' },
+  pix: { from: '#2DD4BF', to: '#0F766E', glow: 'rgba(50,188,173,0.6)' },
+  qrcode: { from: '#818CF8', to: '#4338CA', glow: 'rgba(99,102,241,0.55)' },
+  calendar: { from: '#FB923C', to: '#EA580C', glow: 'rgba(234,88,12,0.55)' },
+  phone: { from: '#34D399', to: '#047857', glow: 'rgba(5,150,105,0.55)' },
+  mail: { from: '#60A5FA', to: '#1D4ED8', glow: 'rgba(37,99,235,0.55)' },
+  globe: { from: '#38BDF8', to: '#0369A1', glow: 'rgba(2,132,199,0.55)' },
+  image: { from: '#FB7185', to: '#E11D48', glow: 'rgba(225,29,72,0.55)' },
+  play: { from: '#A78BFA', to: '#6D28D9', glow: 'rgba(124,58,237,0.55)' },
+  heart: { from: '#F472B6', to: '#DB2777', glow: 'rgba(219,39,119,0.55)' },
+  gift: { from: '#FACC15', to: '#F97316', glow: 'rgba(249,115,22,0.55)' },
+  tag: { from: '#2DD4BF', to: '#0F766E', glow: 'rgba(13,148,136,0.55)' },
+  shopping: { from: '#FBBF24', to: '#D97706', glow: 'rgba(217,119,6,0.55)' },
+  menu: { from: '#FB923C', to: '#C2410C', glow: 'rgba(194,65,12,0.55)' },
   generic: { from: '#38BDF8', to: '#7C3AED', glow: 'rgba(99,102,241,0.55)' },
 };
 
@@ -1100,17 +1155,54 @@ export function buildQuickTiles(params: {
   hasVideos: boolean;
   hasGallery: boolean;
   images: string[];
-  /** Subtexto opcional por tile (telefone, @, endereço, nota, horários…). */
   sublabels?: Partial<Record<QuickTileKind, string>>;
-  /** Rótulo do tile de serviços (ex.: "Trabalhos" na tatuagem). */
   servicesLabel?: string;
+  /** Redes detectadas/informadas (TikTok, YouTube, Facebook…). */
+  socialLinks?: Array<{ platform: string; url: string; handle?: string }>;
+  /** Tile Pix (abre o QR Pix) e tile QR Code (destino dinâmico). */
+  hasPix?: boolean;
+  qrHref?: string;
+  qrLabel?: string;
+  /** Textos editados pelo operador (vencem o padrão automático). */
+  labels?: Record<string, string>;
+  hidden?: string[];
 }): QuickTile[] {
-  const candidates: Array<Omit<QuickTile, 'imageUrl' | 'sublabel'> | null> = [
+  const socialLabel: Record<string, string> = {
+    tiktok: 'TikTok', youtube: 'YouTube', facebook: 'Facebook',
+    linkedin: 'LinkedIn', threads: 'Threads', x: 'X',
+    pinterest: 'Pinterest', spotify: 'Spotify', kwai: 'Kwai',
+  };
+  const socialTiles = (params.socialLinks || [])
+    .filter((l) => l.platform !== 'instagram' && socialLabel[l.platform] && /^https?:\/\//i.test(l.url))
+    .map((l) => ({
+      kind: l.platform as QuickTileKind,
+      label: socialLabel[l.platform],
+      href: l.url,
+      external: true,
+      handle: l.handle || '',
+    }));
+  const candidates: Array<(Omit<QuickTile, 'imageUrl' | 'sublabel'> & { handle?: string }) | null> = [
     params.whatsappHref
       ? { kind: 'whatsapp', label: 'WhatsApp', href: params.whatsappHref, external: true }
       : null,
     params.instagramUrl
       ? { kind: 'instagram', label: 'Instagram', href: params.instagramUrl, external: true }
+      : null,
+    params.hasServices
+      ? { kind: 'services', label: params.servicesLabel?.trim() || 'Serviços', href: '#servicos', external: false }
+      : null,
+    params.hasVideos
+      ? { kind: 'videos', label: 'Vídeos', href: '#videos', external: false }
+      : null,
+    params.hasGallery
+      ? { kind: 'gallery', label: 'Fotos', href: '#galeria', external: false }
+      : null,
+    ...socialTiles,
+    params.hasPix
+      ? { kind: 'pix', label: 'Pix', href: '#pix', external: false }
+      : null,
+    params.qrHref
+      ? { kind: 'qrcode', label: params.qrLabel?.trim() || 'QR Code', href: params.qrHref, external: true }
       : null,
     params.directionsUrl
       ? { kind: 'directions', label: 'Como chegar', href: params.directionsUrl, external: true }
@@ -1121,25 +1213,18 @@ export function buildQuickTiles(params: {
     params.hasHours
       ? { kind: 'hours', label: 'Horários', href: '#horarios', external: false }
       : null,
-    params.hasServices
-      ? {
-          kind: 'services',
-          label: params.servicesLabel?.trim() || 'Serviços',
-          href: '#servicos',
-          external: false,
-        }
-      : null,
-    params.hasVideos
-      ? { kind: 'videos', label: 'Vídeos', href: '#videos', external: false }
-      : null,
-    params.hasGallery
-      ? { kind: 'gallery', label: 'Fotos', href: '#galeria', external: false }
-      : null,
   ];
-  const tiles = candidates.filter(Boolean) as Array<Omit<QuickTile, 'imageUrl' | 'sublabel'>>;
-  return tiles.slice(0, 6).map((tile, idx) => ({
-    ...tile,
-    sublabel: String(params.sublabels?.[tile.kind] || '').trim(),
+  const hidden = new Set(params.hidden || []);
+  const seen = new Set<string>();
+  const tiles = (candidates.filter(Boolean) as Array<Omit<QuickTile, 'imageUrl' | 'sublabel'> & { handle?: string }>)
+    .filter((t) => !hidden.has(t.kind) && !seen.has(t.kind) && seen.add(t.kind));
+  // Grade completa: até 9 tiles (3x3) sem esconder redes/Pix detectados.
+  return tiles.slice(0, 9).map((tile, idx) => ({
+    kind: tile.kind,
+    label: String(params.labels?.[tile.kind] || '').trim() || tile.label,
+    href: tile.href,
+    external: tile.external,
+    sublabel: String(params.sublabels?.[tile.kind] || tile.handle || '').trim(),
     imageUrl: params.images.length > 0 ? params.images[idx % params.images.length] : '',
   }));
 }

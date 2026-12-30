@@ -32,6 +32,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { StatusIndicator } from '../components/StatusIndicator';
 import { MinisiteRenderer, type RenderableMinisite } from '../components/MinisiteRenderer';
 import { ResilientImage } from '../components/ResilientImage';
+import { TilesPixSocialEditor } from './editor/TilesPixSocialEditor';
 import { clearImageCacheForPlace, preloadImageBatch } from '../lib/image-cache';
 import {
   FacebookLogo,
@@ -1812,6 +1813,15 @@ export function MinisiteEditorPreview({
                   ))}
                 </div>
               </div>
+
+              <TilesPixSocialEditor
+                theme={theme}
+                setTheme={setTheme}
+                markDirty={markDirty}
+                apiFetch={apiFetch}
+                minisiteId={minisiteId}
+                website={businessProfile.website}
+              />
 
               {/* Seletor de mídia do perfil */}
               {(editorVideoPool.length > 0 ||

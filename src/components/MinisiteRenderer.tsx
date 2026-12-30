@@ -35,6 +35,14 @@ import {
   UtensilsCrossed,
   Wifi,
   X,
+  Mail,
+  Image as ImageIcon,
+  Play,
+  Heart,
+  Gift,
+  Tag,
+  Menu,
+  Diamond,
 } from 'lucide-react';
 import {
   FONT_STYLE_OPTIONS,
@@ -60,7 +68,6 @@ import {
   buildMinisiteMediaPools,
   resolveButtonLabels,
   resolveMinisiteMedia,
-  shortBusinessName,
   resolveServicesSubtitle,
   resolveVideosSubtitle,
   resolveVideosTitle,
@@ -76,12 +83,21 @@ import { ResilientImage } from './ResilientImage';
 import {
   FacebookLogo,
   InstagramLogo,
+  KwaiLogo,
+  LinkedInLogo,
   normalizeSocialUrl,
+  PinterestLogo,
+  renderSocialBrandLogo,
+  SpotifyLogo,
+  ThreadsLogo,
   TikTokLogo,
   WhatsAppLogo,
+  XLogo,
   YouTubeLogo,
   type SocialNetworkKey,
 } from './SocialIcons';
+import { resolvePixPayload } from '../lib/pix-brcode';
+import QRCode from 'qrcode';
 
 export interface RenderableMinisite {
   id?: number;
@@ -323,6 +339,7 @@ export function MinisiteRenderer({
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDay, setScheduleDay] = useState(0);
   const [scheduleTime, setScheduleTime] = useState('');
+  const [pixQrImage, setPixQrImage] = useState('');
   const [scheduleName, setScheduleName] = useState('');
   const servicesRef = useRef<HTMLDivElement | null>(null);
   const videosRef = useRef<HTMLDivElement | null>(null);
@@ -577,9 +594,6 @@ export function MinisiteRenderer({
     `${minisite.business?.category || ''} ${minisite.templateId || ''}`,
     businessDisplayName
   );
-  const tileBrandName =
-    String(theme.shortName || '').trim() ||
-    shortBusinessName(businessDisplayName, minisite.business?.category || '');
   const whatsappDigitsLocal = rawWhatsappDigits.startsWith('55')
     ? rawWhatsappDigits.slice(2)
     : rawWhatsappDigits;
@@ -604,6 +618,16 @@ export function MinisiteRenderer({
     hasGallery: galleryImages.length > 0,
     images: imagePool,
     servicesLabel: servicesTileLabel(businessNiche),
+    socialLinks: theme.socialLinks || [],
+    hasPix: Boolean(resolvePixPayload(theme.pix) && theme.pix?.showTile !== false),
+    qrHref: theme.buttonQr?.showTile
+      ? theme.buttonQr.code
+        ? `/q/${theme.buttonQr.code}`
+        : theme.buttonQr.destinationUrl || ''
+      : '',
+    qrLabel: theme.buttonQr?.label,
+    labels: theme.tileCustomization?.labels,
+    hidden: theme.tileCustomization?.hidden,
     sublabels: {
       whatsapp: whatsappSublabel,
       instagram: instagramHandle,
@@ -722,92 +746,65 @@ export function MinisiteRenderer({
       </a>
     ) : null;
 
-  // Ícone dominante do tile (padrão dos exemplos de referência): grande,
-  // central, na cor de destaque da identidade; logos oficiais em WhatsApp e
-  // Instagram, símbolo do nicho em Serviços.
+  // Tile limpo: só ícone correspondente + palavra completa abaixo.
+  // Estilo e ícone são customizáveis no editor (banco de ícones); sem
+  // ajuste manual, o sistema escolhe por nicho/rede/paleta (IA primeiro).
+  const pixPayload = resolvePixPayload(theme.pix);
+  useEffect(() => {
+    let cancelled = false;
+    if (!pixPayload) { setPixQrImage(''); return; }
+    QRCode.toDataURL(pixPayload, { width: 320, margin: 1 })
+      .then((url) => { if (!cancelled) setPixQrImage(url); })
+      .catch(() => { if (!cancelled) setPixQrImage(''); });
+    return () => { cancelled = true; };
+  }, [pixPayload]);
+
   const tileIcon = (kind: QuickTileKind) => {
-    const key = tileIconKeyFor(kind, businessNiche);
+    const customIcon = theme.tileCustomization?.icons?.[kind];
+    const key = (customIcon || tileIconKeyFor(kind, businessNiche)) as ReturnType<typeof tileIconKeyFor>;
     const palette = tileIconPalette(key);
-    // Disco colorido vivo + ícone branco preenchido: mesmo nível de
-    // evidência das logos de WhatsApp/Instagram, em qualquer paleta.
-    const themed = (Icon: typeof Sparkles, filled = false) => (
-      <span
-        className="relative flex items-center justify-center w-[56%] max-w-[68px] aspect-square rounded-full text-white"
+    const style = theme.tileCustomization?.style || '3d';
+    const brand = renderSocialBrandLogo(key, 'w-[58%] h-[58%]');
+    const lucideMap: Record<string, typeof Sparkles> = {
+      pin: MapPin, stars: Star, clock: Clock, clapper: Clapperboard, camera: Camera,
+      paw: PawPrint, scissors: Scissors, tattoo: PenTool, car: Car, health: HeartPulse,
+      food: UtensilsCrossed, fitness: Dumbbell, education: GraduationCap, home: Hammer,
+      fashion: Shirt, kids: Baby, scale: Scale, sparkles: Sparkles, calendar: Calendar,
+      phone: Phone, mail: Mail, globe: Globe, image: ImageIcon, play: Play, heart: Heart,
+      gift: Gift, tag: Tag, shopping: ShoppingBag, menu: Menu, qrcode: QrCode, pix: Diamond,
+      generic: LayoutGrid,
+    };
+    const Icon = lucideMap[key] || LayoutGrid;
+    const glyph = brand || (
+      <Icon className="w-[58%] h-[58%]" strokeWidth={2.1}
+        fill={['pin','stars','paw','heart','play'].includes(key) ? 'currentColor' : 'none'}
+        style={{ filter: style === '3d' ? 'drop-shadow(0 3px 6px rgba(0,0,0,0.4))' : undefined }} />
+    );
+    if (style === 'minimalista') {
+      return <span className="flex items-center justify-center w-[62%] max-w-[72px] aspect-square text-white">{glyph}</span>;
+    }
+    if (style === 'vetorial') {
+      return (
+        <span className="flex items-center justify-center w-[56%] max-w-[68px] aspect-square rounded-full bg-white"
+          style={{ color: palette.to, boxShadow: '0 8px 20px rgba(0,0,0,0.25)' }}>
+          {glyph}
+        </span>
+      );
+    }
+    // 3d (padrão) e colorido: disco em gradiente vivo; 3D ganha profundidade.
+    return (
+      <span className="relative flex items-center justify-center w-[56%] max-w-[68px] aspect-square rounded-full text-white"
         style={{
-          background: `radial-gradient(circle at 32% 28%, ${palette.from}, ${palette.to} 74%)`,
-          boxShadow: `inset 0 0 0 1.5px rgba(255,255,255,0.45), inset 0 -8px 16px rgba(0,0,0,0.22), 0 10px 24px rgba(0,0,0,0.4), 0 0 28px ${palette.glow}`,
-        }}
-      >
-        <Icon
-          className="w-[58%] h-[58%]"
-          strokeWidth={2.1}
-          fill={filled ? '#FFFFFF' : 'none'}
-          style={{ filter: 'drop-shadow(0 3px 6px rgba(0,0,0,0.4))' }}
-        />
+          background: style === '3d'
+            ? `radial-gradient(circle at 32% 26%, ${palette.from}, ${palette.to} 74%)`
+            : `linear-gradient(145deg, ${palette.from}, ${palette.to})`,
+          boxShadow: style === '3d'
+            ? `inset 0 0 0 1.5px rgba(255,255,255,0.45), inset 0 -10px 18px rgba(0,0,0,0.28), inset 0 8px 14px rgba(255,255,255,0.25), 0 12px 26px rgba(0,0,0,0.42), 0 0 28px ${palette.glow}`
+            : `0 10px 24px rgba(0,0,0,0.35), 0 0 24px ${palette.glow}`,
+        }}>
+        {glyph}
       </span>
     );
-    switch (key) {
-      case 'whatsapp':
-        return (
-          <span
-            className="relative flex items-center justify-center w-[56%] max-w-[68px] aspect-square rounded-full text-white"
-            style={{
-              background: 'radial-gradient(circle at 35% 30%, #2FE07A, #128C4B 72%)',
-              boxShadow:
-                'inset 0 0 0 1px rgba(255,255,255,0.35), 0 10px 24px rgba(0,0,0,0.35), 0 0 26px rgba(37,211,102,0.45)',
-            }}
-          >
-            <WhatsAppLogo className="w-[58%] h-[58%]" />
-          </span>
-        );
-      case 'instagram':
-        return (
-          <span
-            className="relative flex items-center justify-center w-[56%] max-w-[68px] aspect-square"
-            style={{ filter: 'drop-shadow(0 10px 20px rgba(0,0,0,0.45))' }}
-          >
-            <InstagramLogo className="w-full h-full" />
-          </span>
-        );
-      case 'pin':
-        return themed(MapPin, true);
-      case 'stars':
-        return themed(Star, true);
-      case 'clock':
-        return themed(Clock);
-      case 'clapper':
-        return themed(Clapperboard);
-      case 'camera':
-        return themed(Camera);
-      case 'paw':
-        return themed(PawPrint, true);
-      case 'scissors':
-        return themed(Scissors);
-      case 'tattoo':
-        return themed(PenTool);
-      case 'car':
-        return themed(Car);
-      case 'health':
-        return themed(HeartPulse);
-      case 'food':
-        return themed(UtensilsCrossed);
-      case 'fitness':
-        return themed(Dumbbell);
-      case 'education':
-        return themed(GraduationCap);
-      case 'home':
-        return themed(Hammer);
-      case 'fashion':
-        return themed(Shirt);
-      case 'kids':
-        return themed(Baby);
-      case 'scale':
-        return themed(Scale);
-      case 'sparkles':
-        return themed(Sparkles);
-      default:
-        return themed(LayoutGrid);
-    }
   };
 
   const sectionClass = compact ? 'px-5 py-8' : 'px-6 py-12';
@@ -1036,28 +1033,22 @@ export function MinisiteRenderer({
                       background: `radial-gradient(ellipse 90% 55% at 50% 38%, ${secondaryColor}38 0%, transparent 70%), linear-gradient(180deg, rgba(0,0,0,0.22) 0%, transparent 30%, transparent 58%, rgba(0,0,0,0.55) 100%)`,
                     }}
                   />
-                  {/* Estrutura fixa do tile (padrão para qualquer negócio):
-                      nome da marca no topo, ícone dominante no centro,
-                      rótulo e subtexto embaixo — texto sempre visível,
-                      organizado e enquadrado, sem vazar nem sumir. */}
-                  <span className="relative grid h-full w-full min-w-0 grid-rows-[auto_1fr_auto_auto] items-center justify-items-center px-2 pt-2.5 pb-3 text-center">
-                    <span
-                      className="block max-w-full truncate text-[8px] font-bold uppercase tracking-[0.18em]"
-                      style={{ color: 'rgba(255,255,255,0.75)' }}
-                    >
-                      {tileBrandName || '\u00A0'}
-                    </span>
+                  {/* Tile limpo: apenas ícone + palavra completa abaixo.
+                      Sem nome do negócio; fonte proporcional ao tamanho da
+                      palavra para ela caber inteira, sem truncar. */}
+                  <span className="relative grid h-full w-full min-w-0 grid-rows-[1fr_auto_auto] items-center justify-items-center px-1.5 pt-3 pb-3 text-center">
                     <span className="flex min-h-0 w-full items-center justify-center py-1">
                       {tileIcon(tile.kind)}
                     </span>
                     <span
-                      className="block w-full max-w-full truncate px-0.5 font-extrabold leading-tight tracking-tight"
+                      className="block w-full max-w-full whitespace-nowrap font-extrabold leading-tight tracking-tight"
                       style={{
-                        // Rótulo sempre inteiro e visível dentro do tile:
-                        // cor branca explícita, fonte proporcional à tela
-                        // com teto e truncamento elegante como última defesa.
                         color: '#FFFFFF',
-                        fontSize: 'clamp(12px, 3.8vw, 15px)',
+                        fontSize: tile.label.length > 10
+                          ? 'clamp(10px, 3vw, 12px)'
+                          : tile.label.length > 8
+                            ? 'clamp(11px, 3.3vw, 13px)'
+                            : 'clamp(12px, 3.6vw, 14px)',
                         fontFamily: displayFont.cssStack,
                         textShadow: '0 2px 10px rgba(0,0,0,0.55)',
                       }}
@@ -1074,6 +1065,42 @@ export function MinisiteRenderer({
                 </a>
               ))}
             </div>
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Pix (QR + copia e cola) ---------- */}
+      {pixPayload && (
+        <section id="pix" className={`${sectionClass} pt-0`} aria-label="Pagamento via Pix">
+          <div className="rounded-[24px] p-5 text-center" style={cardStyle}>
+            <div className="flex items-center justify-center gap-2 font-extrabold" style={{ color: textColor, fontFamily: displayFont.cssStack }}>
+              <Diamond className="w-5 h-5" style={{ color: '#0F766E' }} /> Pagar com Pix
+            </div>
+            {theme.pix?.amount ? (
+              <p className="mt-1 text-sm" style={{ color: mutedTextColor }}>
+                Valor: {theme.pix.amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+              </p>
+            ) : null}
+            {pixQrImage && (
+              <img src={pixQrImage} alt="QR Code Pix" className="mx-auto mt-4 w-52 h-52 rounded-2xl bg-white p-2" />
+            )}
+            <p className="mt-3 text-xs" style={{ color: mutedTextColor }}>
+              Aponte a câmera do banco ou copie o código Pix abaixo.
+            </p>
+            {theme.pix?.key && (
+              <button type="button" onClick={() => handleCopy('pix-key', theme.pix?.key || '')}
+                className="mt-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-bold cursor-pointer"
+                style={{ backgroundColor: '#0F766E', color: '#FFFFFF' }}>
+                {copiedKey === 'pix-key' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                {copiedKey === 'pix-key' ? 'Chave copiada' : 'Copiar chave Pix'}
+              </button>
+            )}
+            <button type="button" onClick={() => handleCopy('pix-payload', pixPayload)}
+              className="mt-2 ml-2 inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-bold cursor-pointer border"
+              style={{ color: textColor, borderColor: 'rgba(0,0,0,0.15)' }}>
+              {copiedKey === 'pix-payload' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              {copiedKey === 'pix-payload' ? 'Código copiado' : 'Pix copia e cola'}
+            </button>
           </div>
         </section>
       )}

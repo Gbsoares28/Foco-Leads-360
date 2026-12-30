@@ -56,6 +56,18 @@ import {
   updateQrCode,
   upsertOperatorSettings,
 } from './src/db/crm-repositories.ts';
+import {
+  createOperation,
+  deleteOperation,
+  listOperations,
+  updateOperation,
+} from './src/db/operations-repositories.ts';
+import {
+  candidateUrlsForDetection,
+  extractSocialLinks,
+  mergeSocialLinks,
+  type DetectedSocialLink,
+} from './src/lib/social-links.ts';
 import { MINISITE_STATUSES, USER_ROLES } from './src/db/schema.ts';
 import {
   optionalAuthOrDemo,
@@ -1521,6 +1533,12 @@ app.post(
               permalink: vid.permalink || '',
             })),
           },
+          // Redes detectadas automaticamente da bio/link público (TikTok,
+          // YouTube, Facebook…) para o minisite nascer completo num clique.
+          socialLinks: extractSocialLinks(
+            [data.bio, data.websiteUrl, ...(data.links || []).map((l) => l.url)].filter(Boolean).join(' '),
+            'bio'
+          ),
           fixedWhatsappButton: Boolean(data.whatsappUrl),
           showOpenBadge: false,
           openBadgeText: '',
@@ -3597,6 +3615,163 @@ app.post(
 );
 
 // ---- OPERATOR SETTINGS (CONFIG) ----
+
+// ---- DETECÇÃO DE REDES SOCIAIS (site/bio públicos) ----
+// Analisa apenas páginas públicas que a própria empresa divulga (site
+// oficial e link da bio) e extrai links de TikTok/YouTube/Facebook/etc.
+// Sem scraping de perfil de terceiro e sem dados não públicos.
+function isPrivateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return (
+    h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') ||
+    /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === '::1' || h.startsWith('169.254.')
+  );
+}
+
+async function fetchPublicPage(url: string): Promise<string> {
+  const parsed = new URL(url);
+  if (!['http:', 'https:'].includes(parsed.protocol) || isPrivateHost(parsed.hostname)) return '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(parsed.toString(), {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: { 'user-agent': 'FocoLeads360/1.0 (+analise de links publicos do negocio)' },
+    });
+    if (!res.ok) return '';
+    const text = await res.text();
+    return text.slice(0, 400000);
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.post(
+  '/api/minisites/:id/detect-networks',
+  requireAuth,
+  requirePermission('minisite:edit'),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'ID inválido.' });
+      const detail = await getMinisiteDetail({ id, incrementViews: false });
+      if (!detail) return res.status(404).json({ error: 'Minisite não encontrado.' });
+      const business = (detail.business || {}) as Record<string, unknown>;
+      const theme = (detail.theme || {}) as Record<string, unknown>;
+      const extraText = [req.body?.extraText, business.instagram, business.website]
+        .filter(Boolean).join(' ');
+      const urls = candidateUrlsForDetection({
+        website: String(req.body?.website || business.website || ''),
+        bioLink: String(req.body?.bioLink || ''),
+        extraText,
+      });
+      const detected: DetectedSocialLink[] = [...extractSocialLinks(extraText, 'texto-publico')];
+      const analyzed: string[] = [];
+      for (const url of urls) {
+        const html = await fetchPublicPage(url);
+        if (!html) continue;
+        analyzed.push(url);
+        detected.push(...extractSocialLinks(html, url.includes('linktr') || url.includes('bio') ? 'link-da-bio' : 'site-oficial'));
+      }
+      const existing = Array.isArray(theme.socialLinks) ? (theme.socialLinks as DetectedSocialLink[]) : [];
+      const socialLinks = mergeSocialLinks(existing, detected);
+      const refreshed = await updateMinisiteFull({
+        minisiteId: id,
+        title: detail.title,
+        templateId: detail.templateId,
+        theme: { ...theme, socialLinks },
+        seo: (detail.seo || {}) as Record<string, unknown>,
+        blocks: (detail.blocks || []).map((b) => ({
+          blockType: b.blockType, visible: b.visible,
+          content: (b.content || {}) as Record<string, unknown>,
+        })),
+        actorId: req.profile!.id,
+      });
+      res.json({
+        minisite: refreshed,
+        socialLinks,
+        summary: {
+          analyzedUrls: analyzed,
+          found: socialLinks.map((l) => l.platform),
+          limitation: analyzed.length === 0
+            ? 'Nenhuma página pública pôde ser lida (site/link da bio ausente ou inacessível). Informe o site ou o link da bio, ou adicione as redes manualmente.'
+            : 'Detecção a partir de links públicos do site/link da bio. Redes não divulgadas publicamente não aparecem — adicione manualmente se necessário.',
+        },
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Erro ao detectar redes sociais.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
+
+// ---- OPERAÇÕES (Propostas, Agenda/Fluxos, Clientes, Projetos, Cobranças) ----
+const OPERATION_ENTITIES = ['propostas', 'tarefas', 'clientes', 'projetos', 'cobrancas'];
+
+app.get('/api/operacoes', optionalAuthOrDemo, async (req: AuthRequest, res) => {
+  try {
+    const isDemo = req.isDemoSession ? true : req.query.demo === 'true';
+    res.json(await listOperations(isDemo));
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao carregar operações.' });
+  }
+});
+
+app.post('/api/operacoes/:entity', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const entity = String(req.params.entity);
+    if (!OPERATION_ENTITIES.includes(entity)) return res.status(404).json({ error: 'Módulo não encontrado.' });
+    const isDemo = Boolean(req.body?.isDemo);
+    const item = await createOperation(entity, req.body || {}, isDemo);
+    res.status(201).json({ item });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao criar registro.' });
+  }
+});
+
+app.patch('/api/operacoes/:entity/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const entity = String(req.params.entity);
+    if (!OPERATION_ENTITIES.includes(entity)) return res.status(404).json({ error: 'Módulo não encontrado.' });
+    const item = await updateOperation(entity, Number(req.params.id), req.body || {});
+    if (!item) return res.status(404).json({ error: 'Registro não encontrado.' });
+    res.json({ item });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao atualizar registro.' });
+  }
+});
+
+app.delete('/api/operacoes/:entity/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const entity = String(req.params.entity);
+    if (!OPERATION_ENTITIES.includes(entity)) return res.status(404).json({ error: 'Módulo não encontrado.' });
+    const deleted = await deleteOperation(entity, Number(req.params.id));
+    if (!deleted) return res.status(404).json({ error: 'Registro não encontrado.' });
+    res.json({ deleted: true });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao excluir registro.' });
+  }
+});
+
+// Estado real das integrações (sem expor segredos: só presença/ausência).
+app.get('/api/integracoes/status', optionalAuthOrDemo, async (_req: AuthRequest, res) => {
+  const has = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()));
+  res.json({
+    integrations: [
+      { id: 'google-places', name: 'Google Places', connected: has('GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY'), detail: 'Busca de empresas, fichas e diagnósticos do Google.' },
+      { id: 'gemini', name: 'Gemini (IA)', connected: has('GEMINI_API_KEY'), detail: 'Criação de minisites, identidade visual e textos.' },
+      { id: 'meta-instagram', name: 'Meta / Instagram', connected: has('META_INSTAGRAM_ACCESS_TOKEN', 'META_INSTAGRAM_BUSINESS_ACCOUNT_ID'), detail: 'Importação de perfis comerciais e acervo de mídia.' },
+      { id: 'firebase', name: 'Firebase Auth', connected: has('AUTH_TOKEN_SECRET', 'SESSION_SECRET'), detail: 'Login da equipe no painel.' },
+      { id: 'banco', name: 'Banco de dados', connected: has('SQL_HOST', 'SQL_DB_NAME'), detail: 'Empresas, minisites, CRM e operações.' },
+      { id: 'whatsapp', name: 'WhatsApp', connected: false, detail: 'Envio individual por link wa.me a partir do CRM/minisites; API oficial ainda não conectada.' },
+    ],
+  });
+});
+
 app.get('/api/settings', optionalAuthOrDemo, async (req: AuthRequest, res) => {
   try {
     const settings = await getOperatorSettings(req.profile?.id ?? null);
