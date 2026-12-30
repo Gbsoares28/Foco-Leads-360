@@ -139,7 +139,7 @@ export function MinisitePublicPreview({
         className="min-h-screen w-full flex justify-center sm:py-6 sm:px-4"
         style={{ backgroundColor: minisite.theme?.backgroundColor || '#FAF5ED' }}
       >
-        <div className="w-full max-w-[460px] min-h-screen sm:min-h-0 sm:rounded-3xl overflow-hidden flex flex-col">
+        <div className="w-full max-w-[480px] min-h-screen sm:min-h-0 sm:rounded-3xl overflow-hidden flex flex-col">
           <MinisiteRenderer minisite={minisite} />
         </div>
       </div>
@@ -211,7 +211,7 @@ export function MinisitePublicPreview({
           className={`overflow-hidden flex flex-col transition-all ${
             viewport === 'mobile'
               ? 'w-full max-w-[390px] rounded-[32px] shadow-sm border-4 border-[#10253D]'
-              : 'w-full max-w-[460px]'
+              : 'w-full max-w-[480px]'
           }`}
         >
           <MinisiteRenderer minisite={minisite} compact={viewport === 'mobile'} />

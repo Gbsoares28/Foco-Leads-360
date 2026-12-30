@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, Link2, Loader2, Sparkles, TriangleAlert } from 'lucide-react';
+import { Check, Clapperboard, ImagePlus, Link2, Loader2, Sparkles, TriangleAlert } from 'lucide-react';
 import { InstagramLogo } from '../components/SocialIcons';
 import {
   assessSocialData,
@@ -125,11 +125,13 @@ export function SocialMinisiteCreator({
     profileImageUrl: '',
   });
   const [manualFeed, setManualFeed] = useState<Array<{ url: string; caption: string }>>([]);
+  const [manualVideos, setManualVideos] = useState<Array<{ url: string; caption: string }>>([]);
   const [uploading, setUploading] = useState<string | null>(null);
 
   // Editable review state
   const [review, setReview] = useState<ReviewedSocialData | null>(null);
   const [selectedFeed, setSelectedFeed] = useState<boolean[]>([]);
+  const [selectedVideos, setSelectedVideos] = useState<boolean[]>([]);
   const [palette, setPalette] = useState<SocialPalette>({ ...DEFAULT_SOCIAL_PALETTE });
   const [paletteSource, setPaletteSource] = useState<'image' | 'operator' | 'default'>('default');
   const [paletteNote, setPaletteNote] = useState<string | null>(null);
@@ -147,8 +149,9 @@ export function SocialMinisiteCreator({
     return {
       ...review,
       feedImages: review.feedImages.filter((_, idx) => selectedFeed[idx] !== false),
+      feedVideos: (review.feedVideos || []).filter((_, idx) => selectedVideos[idx] !== false),
     };
-  }, [review, selectedFeed]);
+  }, [review, selectedFeed, selectedVideos]);
 
   const assessment = useMemo(
     () => (currentReviewed ? assessSocialData(currentReviewed) : null),
@@ -159,6 +162,7 @@ export function SocialMinisiteCreator({
     async (data: ReviewedSocialData) => {
       setReview(data);
       setSelectedFeed(data.feedImages.map(() => true));
+      setSelectedVideos((data.feedVideos || []).map(() => true));
       setPaletteNote('Analisando as cores da foto de perfil e do feed…');
       const weighted: WeightedColor[] = [];
       if (data.profileImageUrl) {
@@ -303,8 +307,12 @@ export function SocialMinisiteCreator({
   };
 
   const uploadImage = async (file: File, onSuccess: (url: string) => void, target: string) => {
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Use imagens JPG, PNG ou WebP.');
+    if (!['image/jpeg', 'image/png', 'image/webp', 'video/mp4'].includes(file.type)) {
+      setError('Use imagens JPG, PNG ou WebP, ou vídeo MP4.');
+      return;
+    }
+    if (file.type === 'video/mp4' && file.size > 30 * 1024 * 1024) {
+      setError('Vídeo excede o limite de 30 MB.');
       return;
     }
     setUploading(target);
@@ -321,7 +329,7 @@ export function SocialMinisiteCreator({
       });
       onSuccess(uploaded.url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro no upload de imagem.');
+      setError(err instanceof Error ? err.message : 'Erro no upload do arquivo.');
     } finally {
       setUploading(null);
     }
@@ -354,6 +362,7 @@ export function SocialMinisiteCreator({
       bio: manual.bio.trim(),
       profileImageUrl: manual.profileImageUrl,
       feedImages: manualFeed.map((img) => ({ url: img.url, caption: img.caption })),
+      feedVideos: manualVideos.map((vid) => ({ url: vid.url, caption: vid.caption })),
       whatsappUrl: whatsapp?.url || '',
       whatsappPhone: whatsapp?.phone || '',
       websiteUrl: manual.website.trim(),
@@ -668,7 +677,42 @@ export function SocialMinisiteCreator({
                 }}
               />
             </label>
+            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#10253D] cursor-pointer">
+              <Clapperboard className="w-3.5 h-3.5" />
+              {uploading === 'manual-videos' ? 'Enviando…' : 'Vídeos do perfil (MP4)'}
+              <input
+                type="file"
+                accept="video/mp4"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = [...(e.target.files || [])].slice(0, 5 - manualVideos.length);
+                  files.forEach((file) => {
+                    void uploadImage(
+                      file,
+                      (url) => setManualVideos((prev) => [...prev, { url, caption: '' }].slice(0, 5)),
+                      'manual-videos'
+                    );
+                  });
+                }}
+              />
+            </label>
           </div>
+          {manualVideos.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {manualVideos.map((vid, idx) => (
+                <video
+                  key={idx}
+                  src={vid.url}
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                  className="w-16 h-24 rounded-lg object-cover border border-slate-200 shrink-0 bg-black"
+                />
+              ))}
+            </div>
+          )}
           {manualFeed.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1">
               {manualFeed.map((img, idx) => (
@@ -852,6 +896,43 @@ export function SocialMinisiteCreator({
               </div>
             )}
           </div>
+
+          {(review.feedVideos || []).length > 0 && (
+            <div className="space-y-1.5">
+              <span className={labelClass}>
+                Vídeos públicos do perfil (selecione os que entram no minisite)
+              </span>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {(review.feedVideos || []).map((vid, idx) => (
+                  <label key={idx} className="shrink-0 w-24 cursor-pointer space-y-1">
+                    <video
+                      src={vid.url}
+                      poster={vid.posterUrl || undefined}
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                      className={`w-24 h-32 rounded-lg object-cover border-2 bg-black ${
+                        selectedVideos[idx] !== false ? 'border-[#1677F2]' : 'border-slate-200 opacity-50'
+                      }`}
+                    />
+                    <span className="flex items-start gap-1 text-[10px] text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={selectedVideos[idx] !== false}
+                        onChange={(e) =>
+                          setSelectedVideos((prev) =>
+                            prev.map((v, i) => (i === idx ? e.target.checked : v))
+                          )
+                        }
+                      />
+                      <span className="line-clamp-2">{vid.caption || 'Vídeo do perfil'}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           {review.links.length > 0 && (
             <div className="text-[11px] text-slate-600">

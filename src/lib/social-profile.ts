@@ -39,6 +39,9 @@ export interface SocialPost {
   permalink: string;
   timestamp?: string;
   mediaType?: string;
+  /** Public MP4 URL when the post is a video/reel. */
+  videoUrl?: string;
+  thumbnailUrl?: string;
 }
 
 export interface SocialProfileData {
@@ -69,6 +72,14 @@ export interface ReviewedFeedImage {
   platform?: SocialPlatform;
 }
 
+export interface ReviewedFeedVideo {
+  url: string;
+  posterUrl?: string;
+  caption?: string;
+  permalink?: string;
+  platform?: SocialPlatform;
+}
+
 export interface ReviewedSocialProfileRef {
   platform: SocialPlatform;
   username: string;
@@ -83,6 +94,7 @@ export interface ReviewedSocialData {
   bio: string;
   profileImageUrl: string;
   feedImages: ReviewedFeedImage[];
+  feedVideos: ReviewedFeedVideo[];
   whatsappUrl: string;
   whatsappPhone: string;
   websiteUrl: string;
@@ -433,6 +445,22 @@ export function isSafeMinisiteImageUrl(raw: string): boolean {
   return isAllowedSocialImageUrl(input);
 }
 
+/**
+ * Videos that may enter a social minisite: MP4 uploads or allowlisted
+ * Instagram CDN URLs (https). Anything else is rejected server-side.
+ */
+export function isSafeMinisiteVideoUrl(raw: string): boolean {
+  const input = String(raw || '').trim();
+  if (!input) return false;
+  if (input.startsWith('/uploads/')) return /^\/uploads\/[A-Za-z0-9._-]+\.mp4$/i.test(input);
+  try {
+    const parsed = new URL(input);
+    return parsed.protocol === 'https:' && isAllowedSocialImageHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 // ---- Palette suggestion from dominant colors ----
 
 export interface WeightedColor {
@@ -687,10 +715,25 @@ export function mergeSocialProfiles(
   );
 
   const feedImages: ReviewedFeedImage[] = [];
+  const feedVideos: ReviewedFeedVideo[] = [];
   const seenImages = new Set<string>();
+  const seenVideos = new Set<string>();
   for (const profile of list) {
     for (const post of profile.posts || []) {
-      if (!post.imageUrl || seenImages.has(post.imageUrl)) continue;
+      const isVideo =
+        Boolean(post.videoUrl) || /video|reel/i.test(post.mediaType || '');
+      if (isVideo && post.videoUrl && !seenVideos.has(post.videoUrl) && feedVideos.length < 5) {
+        seenVideos.add(post.videoUrl);
+        feedVideos.push({
+          url: post.videoUrl,
+          posterUrl: post.thumbnailUrl || post.imageUrl || '',
+          caption: summarizeBio(post.caption || '', 140),
+          permalink: post.permalink || '',
+          platform: profile.platform,
+        });
+        continue;
+      }
+      if (!post.imageUrl || seenImages.has(post.imageUrl) || feedImages.length >= 6) continue;
       seenImages.add(post.imageUrl);
       feedImages.push({
         url: post.imageUrl,
@@ -698,14 +741,18 @@ export function mergeSocialProfiles(
         permalink: post.permalink || '',
         platform: profile.platform,
       });
-      if (feedImages.length >= 6) break;
     }
-    if (feedImages.length >= 6) break;
   }
   if (feedImages.length > 0) {
     provenance.feedImages = {
       source: list[0].platform,
       detail: `${feedImages.length} imagem(ns) de publicações recentes`,
+    };
+  }
+  if (feedVideos.length > 0) {
+    provenance.feedVideos = {
+      source: list[0].platform,
+      detail: `${feedVideos.length} vídeo(s) público(s) do perfil`,
     };
   }
 
@@ -750,6 +797,7 @@ export function mergeSocialProfiles(
       bio,
       profileImageUrl,
       feedImages,
+      feedVideos,
       whatsappUrl: whatsapp?.url || '',
       whatsappPhone: whatsapp?.phone || '',
       websiteUrl,
@@ -789,6 +837,7 @@ const FIELD_LABELS: Record<string, string> = {
   bio: 'Bio / descrição',
   profileImageUrl: 'Foto de perfil',
   feedImages: 'Imagens do feed',
+  feedVideos: 'Vídeos do perfil',
   whatsapp: 'WhatsApp',
   websiteUrl: 'Site / link comercial',
   profiles: 'Perfil de origem',
@@ -821,6 +870,14 @@ export function assessSocialData(data: ReviewedSocialData): SocialDataAssessment
     'Sem foto de perfil; envie uma imagem ou o logotipo.'
   );
   mark('feedImages', data.feedImages.length > 0, 'Nenhuma imagem do feed importada.');
+  if ((data.feedVideos || []).length > 0) {
+    importedFields.push({
+      field: 'feedVideos',
+      label: FIELD_LABELS.feedVideos,
+      source: prov.feedVideos?.source,
+      detail: prov.feedVideos?.detail,
+    });
+  }
   mark('whatsapp', Boolean(data.whatsappUrl), 'Nenhum WhatsApp validado encontrado.');
   mark('websiteUrl', Boolean(data.websiteUrl), 'Nenhum site/link comercial além do perfil.');
   if (!data.category.trim()) {

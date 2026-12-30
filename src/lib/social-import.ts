@@ -2,6 +2,7 @@ import {
   classifyLink,
   extractLinksFromText,
   isSafeMinisiteImageUrl,
+  isSafeMinisiteVideoUrl,
   isWhatsappUrl,
   linkLabelFor,
   parseSocialProfileInput,
@@ -53,7 +54,7 @@ export type SocialImportResult =
   | { ok: true; profile: SocialProfileData; steps: ImportStep[] }
   | { ok: false; limitation: SocialLimitation; steps: ImportStep[] };
 
-const MAX_POSTS = 6;
+const MAX_POSTS = 12;
 
 function graphVersion(env: SocialEnv): string {
   const raw = String(env.META_GRAPH_API_VERSION || 'v25.0').trim();
@@ -131,7 +132,7 @@ async function fetchJson(
 }
 
 const IG_MEDIA_FIELDS =
-  'media.limit(6){caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count}';
+  'media.limit(12){caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count}';
 const IG_FULL_FIELDS = `business_discovery.username(USERNAME){username,name,biography,website,profile_picture_url,followers_count,media_count,${IG_MEDIA_FIELDS}}`;
 const IG_PUBLIC_FIELDS = `business_discovery.username(USERNAME){username,biography,website,followers_count,media_count,${IG_MEDIA_FIELDS}}`;
 
@@ -141,17 +142,20 @@ function mapInstagramMedia(raw: unknown): SocialPost[] {
   return data.slice(0, MAX_POSTS).map((item) => {
     const post = item as Record<string, unknown>;
     const mediaType = cleanText(post.media_type, 40);
-    const imageUrl =
-      mediaType === 'VIDEO'
-        ? cleanText(post.thumbnail_url, 1000)
-        : cleanText(post.media_url, 1000) || cleanText(post.thumbnail_url, 1000);
+    const productType = cleanText(post.media_product_type, 40);
+    const isVideo = mediaType === 'VIDEO' || productType === 'REELS';
+    const mediaUrl = cleanText(post.media_url, 1500);
+    const thumbnailUrl = cleanText(post.thumbnail_url, 1000);
+    const imageUrl = isVideo ? thumbnailUrl : mediaUrl || thumbnailUrl;
     return {
       id: cleanText(post.id, 80) || undefined,
       caption: cleanText(post.caption, 1000),
       imageUrl,
       permalink: validateCommercialLink(cleanText(post.permalink, 500)) || '',
       timestamp: cleanText(post.timestamp, 60) || undefined,
-      mediaType: mediaType || undefined,
+      mediaType: productType === 'REELS' ? 'REELS' : mediaType || undefined,
+      videoUrl: isVideo && mediaUrl ? mediaUrl : undefined,
+      thumbnailUrl: thumbnailUrl || undefined,
     };
   });
 }
@@ -298,6 +302,7 @@ export async function importInstagramByHandle(params: {
           bio: { source: 'instagram', detail: `Bio de @${username}` },
           profileImageUrl: { source: 'instagram', detail: `Foto de perfil de @${username}` },
           feedImages: { source: 'instagram', detail: 'Publicações recentes do perfil' },
+          feedVideos: { source: 'instagram', detail: 'Vídeos públicos recentes do perfil' },
         },
         limitations,
       }),
@@ -410,7 +415,7 @@ export async function fetchInstagramOwnerProfile(params: {
   if (me.json.error) throw new Error('Não foi possível ler o perfil conectado do Instagram.');
   const media = await fetchJson(
     fetchFn,
-    'https://graph.instagram.com/me/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp&limit=6',
+    'https://graph.instagram.com/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp&limit=12',
     { headers }
   ).catch(() => ({ status: 0, json: {} as Record<string, unknown> }));
 
@@ -432,6 +437,7 @@ export async function fetchInstagramOwnerProfile(params: {
       bio: { source: 'instagram', detail: `Bio de @${username}` },
       profileImageUrl: { source: 'instagram', detail: `Foto de perfil de @${username}` },
       feedImages: { source: 'instagram', detail: 'Publicações recentes do titular' },
+      feedVideos: { source: 'instagram', detail: 'Vídeos públicos recentes do titular' },
     },
     limitations: [],
   });
@@ -482,6 +488,52 @@ export async function downloadSocialImage(
   throw new Error('Redirecionamentos demais ao baixar imagem social.');
 }
 
+export interface DownloadedVideo {
+  buf: Buffer;
+  contentType: string;
+}
+
+const MAX_SOCIAL_VIDEO_BYTES = 30 * 1024 * 1024;
+
+/**
+ * Downloads a public Instagram MP4 with the same SSRF allowlist as images.
+ * Redirects must stay on allowlisted CDN hosts; size capped at 30 MB.
+ */
+export async function downloadSocialVideo(
+  rawUrl: string,
+  fetchFn: FetchFn = fetch
+): Promise<DownloadedVideo> {
+  let current = String(rawUrl || '').trim();
+  for (let hop = 0; hop <= 3; hop += 1) {
+    if (!isSafeMinisiteVideoUrl(current) || current.startsWith('/')) {
+      throw new Error('Host de vídeo social não permitido.');
+    }
+    const resp = await fetchFn(current, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(30000),
+      headers: { Accept: 'video/mp4' },
+    });
+    if ([301, 302, 303, 307, 308].includes(resp.status)) {
+      const location = resp.headers.get('location') || '';
+      current = new URL(location, current).toString();
+      continue;
+    }
+    if (!resp.ok) throw new Error(`Falha ao baixar vídeo social (${resp.status}).`);
+    const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (contentType && contentType !== 'video/mp4' && contentType !== 'application/octet-stream') {
+      throw new Error('Tipo de vídeo social não suportado.');
+    }
+    const declared = Number(resp.headers.get('content-length') || 0);
+    if (declared > MAX_SOCIAL_VIDEO_BYTES) throw new Error('Vídeo social excede 30 MB.');
+    const buf = Buffer.from(await resp.arrayBuffer());
+    if (buf.length === 0 || buf.length > MAX_SOCIAL_VIDEO_BYTES) {
+      throw new Error('Vídeo social vazio ou acima de 30 MB.');
+    }
+    return { buf, contentType: 'video/mp4' };
+  }
+  throw new Error('Redirecionamentos demais ao baixar vídeo social.');
+}
+
 // ---- Server-side revalidation of operator-reviewed data ----
 
 export function sanitizeReviewedSocialData(raw: unknown): {
@@ -518,6 +570,27 @@ export function sanitizeReviewedSocialData(raw: unknown): {
     .filter(Boolean) as ReviewedSocialData['feedImages'];
   if (rawFeed.length > feedImages.length) {
     warnings.push('Algumas imagens do feed foram removidas por origem não permitida.');
+  }
+
+  const rawVideos = Array.isArray(input.feedVideos) ? input.feedVideos : [];
+  const feedVideos = rawVideos
+    .slice(0, 5)
+    .map((item) => {
+      const vid = (item || {}) as Record<string, unknown>;
+      const url = cleanText(vid.url, 1500);
+      if (!url || !isSafeMinisiteVideoUrl(url)) return null;
+      const posterUrl = cleanText(vid.posterUrl, 1000);
+      return {
+        url,
+        posterUrl: posterUrl && isSafeMinisiteImageUrl(posterUrl) ? posterUrl : '',
+        caption: cleanText(vid.caption, 300),
+        permalink: validateCommercialLink(cleanText(vid.permalink, 500)) || '',
+        platform: vid.platform === 'instagram' ? 'instagram' : undefined,
+      };
+    })
+    .filter(Boolean) as ReviewedSocialData['feedVideos'];
+  if (rawVideos.length > feedVideos.length) {
+    warnings.push('Alguns vídeos foram removidos por origem não permitida.');
   }
 
   const whatsappInput = cleanText(input.whatsappUrl, 500) || cleanText(input.whatsappPhone, 40);
@@ -588,6 +661,7 @@ export function sanitizeReviewedSocialData(raw: unknown): {
       bio,
       profileImageUrl,
       feedImages,
+      feedVideos,
       whatsappUrl: whatsapp?.url || '',
       whatsappPhone: whatsapp?.phone || '',
       websiteUrl,

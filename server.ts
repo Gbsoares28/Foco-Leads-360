@@ -119,6 +119,7 @@ import {
 import {
   buildOwnerAuthorizeUrl,
   downloadSocialImage,
+  downloadSocialVideo,
   fetchInstagramOwnerProfile,
   importSocialProfileByInput,
   sanitizeReviewedSocialData,
@@ -1194,6 +1195,35 @@ app.get(
   }
 );
 
+/** Downloads a remote social MP4 into media_assets; failure keeps the remote URL. */
+async function persistSocialVideo(
+  url: string,
+  warnings: string[]
+): Promise<string> {
+  if (!url || url.startsWith('/uploads/')) return url;
+  try {
+    const { buf, contentType } = await downloadSocialVideo(url);
+    const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.mp4`;
+    await saveMediaAsset({
+      filename: fileName,
+      mimeType: contentType,
+      dataBase64: buf.toString('base64'),
+      sizeBytes: buf.length,
+    });
+    try {
+      fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buf);
+    } catch {
+      // DB already persisted durably
+    }
+    return `/uploads/${fileName}`;
+  } catch {
+    warnings.push(
+      'Um vídeo do perfil não pôde ser baixado (limite de 30 MB ou origem indisponível); mantida a URL original, que pode expirar. Substitua no editor se necessário.'
+    );
+    return url;
+  }
+}
+
 /** Downloads a remote social image into media_assets; failure keeps the remote URL. */
 async function persistSocialImage(
   url: string,
@@ -1281,15 +1311,25 @@ app.post(
           return res.status(400).json({ error: 'Confirme o nome da marca antes de gerar o rascunho.' });
         }
 
-        const [persistedProfileImage, persistedFeedImages] = await Promise.all([
-          persistSocialImage(data.profileImageUrl, warnings),
-          Promise.all(
-            data.feedImages.map(async (img) => ({
-              ...img,
-              url: await persistSocialImage(img.url, warnings),
-            }))
-          ),
-        ]);
+        const [persistedProfileImage, persistedFeedImages, persistedFeedVideos] =
+          await Promise.all([
+            persistSocialImage(data.profileImageUrl, warnings),
+            Promise.all(
+              data.feedImages.map(async (img) => ({
+                ...img,
+                url: await persistSocialImage(img.url, warnings),
+              }))
+            ),
+            Promise.all(
+              (data.feedVideos || []).map(async (vid) => ({
+                ...vid,
+                url: await persistSocialVideo(vid.url, warnings),
+                posterUrl: vid.posterUrl
+                  ? await persistSocialImage(vid.posterUrl, warnings)
+                  : '',
+              }))
+            ),
+          ]);
 
         let aiStructured: Awaited<ReturnType<typeof structureMinisiteWithGemini>> | null = null;
         let aiErrorNote: string | null = null;
@@ -1330,7 +1370,10 @@ app.post(
                   profileUrl: profile.profileUrl,
                 })),
                 bio: data.bio,
-                captions: data.feedImages.map((img) => img.caption || '').filter(Boolean),
+                captions: [
+                  ...data.feedImages.map((img) => img.caption || ''),
+                  ...(data.feedVideos || []).map((vid) => vid.caption || ''),
+                ].filter(Boolean),
                 links: [
                   data.whatsappUrl,
                   data.websiteUrl,
@@ -1402,7 +1445,7 @@ app.post(
             aiStructured?.theme?.brandAnalysisSummary ||
             'Paleta sugerida a partir das cores da foto de perfil e das imagens do feed; editável no editor.',
           coverImage: persistedProfileImage,
-          coverVideo: '',
+          coverVideo: persistedFeedVideos[0]?.url || '',
           logoImage: persistedProfileImage,
           coverImageFit: 'contain',
           socialOrigin: true,
@@ -1417,6 +1460,7 @@ app.post(
           data,
           profileImageUrl: persistedProfileImage,
           feedImages: persistedFeedImages,
+          feedVideos: persistedFeedVideos,
           aiStructured: aiStructured
             ? {
                 heroTitle: aiStructured.hero.title,

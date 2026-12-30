@@ -14,6 +14,7 @@ export type MinisiteBlockType =
   | 'texto'
   | 'avaliacoes'
   | 'galeria'
+  | 'videos'
   | 'horarios'
   | 'endereco_mapa'
   | 'endereco'
@@ -78,6 +79,13 @@ export interface GoogleReviewItem {
   rating: number;
   relativeTime: string;
   text: string;
+}
+
+export interface VideoItem {
+  url: string;
+  posterUrl?: string;
+  caption?: string;
+  permalink?: string;
 }
 
 export interface GalleryPhotoItem {
@@ -306,6 +314,8 @@ export const FONT_STYLE_OPTIONS = [
   { id: 'Georgia', label: 'Elegante', cssValue: "Georgia, 'Times New Roman', serif" },
   { id: 'Nunito', label: 'Arredondada', cssValue: "'Nunito', 'Plus Jakarta Sans', system-ui, sans-serif" },
   { id: 'Space Grotesk', label: 'Técnica', cssValue: "'Space Grotesk', 'JetBrains Mono', monospace" },
+  { id: 'Playfair Display', label: 'Serifada elegante', cssValue: "'Playfair Display', Georgia, serif" },
+  { id: 'Oswald', label: 'Condensada', cssValue: "'Oswald', 'Plus Jakarta Sans', sans-serif" },
 ];
 
 export const TEMPLATE_OPTIONS = [
@@ -474,6 +484,16 @@ export const BLOCK_CATALOG: Array<{
     },
   },
   {
+    type: 'videos',
+    label: 'Vídeos',
+    description: 'Vídeos do perfil (MP4) em carrossel, rodando mudos em loop.',
+    defaultContent: {
+      title: 'O trabalho em movimento',
+      subtitle: 'Vídeos reais do perfil, rodando sozinhos, sem som, em loop.',
+      videos: [],
+    },
+  },
+  {
     type: 'horarios',
     label: 'Horário de funcionamento',
     description: 'Dias e horários de atendimento da empresa.',
@@ -589,6 +609,10 @@ export function getBlockSummary(block: MinisiteBlockData): string {
     case 'galeria': {
       const imgs = Array.isArray(c.images) ? c.images : [];
       return `${String(c.title || 'Galeria')} (${imgs.length} fotos)`;
+    }
+    case 'videos': {
+      const vids = Array.isArray(c.videos) ? c.videos : [];
+      return `${String(c.title || 'Vídeos')} (${vids.length} vídeo(s))`;
     }
     case 'horarios':
       return String(c.title || 'Horário de funcionamento');
