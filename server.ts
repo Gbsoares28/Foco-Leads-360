@@ -81,6 +81,8 @@ import {
   verifyAdminCredentialsServer,
 } from './src/lib/admin-session.ts';
 import { safeResolveGoogleMapsLink } from './src/lib/google-link-parser.ts';
+import { pickGooglePlaceMatch } from './src/lib/google-place-match.ts';
+import { googleReviewKey } from './src/lib/minisite-layout.ts';
 import {
   getPlaceDetailsById,
   getPlacePhotoMediaUri,
@@ -3616,6 +3618,252 @@ app.post(
 
 // ---- OPERATOR SETTINGS (CONFIG) ----
 
+// ---- INTEGRAÇÃO GOOGLE (ficha + avaliações) ----
+// Resolve link compartilhado (share.google/Maps) ou busca a ficha na
+// Places API oficial e incorpora avaliações/nota/horários ao minisite,
+// preservando título, seleção de avaliações e o controle da média.
+
+type MinisiteBlockInput = {
+  blockType: string;
+  visible: boolean;
+  content: Record<string, unknown>;
+};
+
+function applyGooglePlaceToBlocks(
+  blocks: MinisiteBlockInput[],
+  place: GooglePlaceCandidate,
+  sourceLink = ''
+): { blocks: MinisiteBlockInput[]; reviewsImported: number; reviewBlockContent: Record<string, unknown> } {
+  const next = blocks.map((b) => ({ ...b, content: { ...(b.content || {}) } }));
+  const reviews = Array.isArray(place.reviews) ? place.reviews : [];
+  const reviewsUri = place.reviewsUri || place.googleMapsUri || '';
+  let reviewBlock = next.find((b) => b.blockType === 'avaliacoes');
+  if (!reviewBlock) {
+    reviewBlock = {
+      blockType: 'avaliacoes',
+      visible: true,
+      content: { title: 'Quem conhece recomenda', showRatingAverage: true },
+    };
+    next.push(reviewBlock);
+  }
+  const validKeys = new Set(reviews.map((r) => googleReviewKey(r)));
+  const previousSelection = Array.isArray(reviewBlock.content.selectedReviewKeys)
+    ? (reviewBlock.content.selectedReviewKeys as string[]).filter((k) => validKeys.has(k))
+    : undefined;
+  reviewBlock.content = {
+    ...reviewBlock.content,
+    title: String(reviewBlock.content.title || 'Quem conhece recomenda'),
+    rating: place.rating,
+    userRatingCount: place.userRatingCount,
+    reviewsUri: reviewsUri || String(reviewBlock.content.reviewsUri || ''),
+    writeReviewUri: place.writeReviewUri || '',
+    reviews,
+    placeId: place.placeId,
+    googleName: place.name,
+    importedFromLink: sourceLink || String(reviewBlock.content.importedFromLink || ''),
+    ...(previousSelection && previousSelection.length > 0
+      ? { selectedReviewKeys: previousSelection }
+      : { selectedReviewKeys: undefined }),
+  };
+  const googleButton = next.find((b) => b.blockType === 'avaliacoes_google');
+  if (googleButton) {
+    googleButton.content = {
+      ...googleButton.content,
+      rating: place.rating,
+      userRatingCount: place.userRatingCount,
+      reviewsUri: reviewsUri || String(googleButton.content.reviewsUri || ''),
+      writeReviewUri: place.writeReviewUri || String(googleButton.content.writeReviewUri || ''),
+      reviews,
+      placeId: place.placeId,
+    };
+  }
+  const hours = next.find((b) => b.blockType === 'horarios');
+  if (
+    hours &&
+    (!Array.isArray(hours.content.weekdayDescriptions) ||
+      (hours.content.weekdayDescriptions as unknown[]).length === 0) &&
+    place.weekdayDescriptions.length > 0
+  ) {
+    hours.content = { ...hours.content, weekdayDescriptions: place.weekdayDescriptions };
+  }
+  const address = next.find((b) => b.blockType === 'endereco_mapa' || b.blockType === 'endereco');
+  if (address) {
+    address.content = {
+      ...address.content,
+      address: String(address.content.address || place.formattedAddress || ''),
+      mapsUrl: String(address.content.mapsUrl || place.googleMapsUri || ''),
+      directionsUri: String(address.content.directionsUri || place.directionsUri || ''),
+      phone: String(address.content.phone || place.phone || ''),
+      website: String(address.content.website || place.website || ''),
+    };
+  }
+  return { blocks: next, reviewsImported: reviews.length, reviewBlockContent: reviewBlock.content };
+}
+
+async function integrateGooglePlaceIntoMinisite(params: {
+  detail: Awaited<ReturnType<typeof getMinisiteDetail>>;
+  place: GooglePlaceCandidate;
+  sourceLink?: string;
+  socialLinks?: DetectedSocialLink[];
+  actorId: number;
+}) {
+  const detail = params.detail!;
+  const theme = (detail.theme || {}) as Record<string, unknown>;
+  const applied = applyGooglePlaceToBlocks(
+    (detail.blocks || []).map((b) => ({
+      blockType: b.blockType,
+      visible: b.visible,
+      content: (b.content || {}) as Record<string, unknown>,
+    })),
+    params.place,
+    params.sourceLink || ''
+  );
+  cachePlacePhotos(params.place.placeId, params.place.photos);
+  const refreshed = await updateMinisiteFull({
+    minisiteId: detail.id,
+    title: detail.title,
+    templateId: detail.templateId,
+    theme: {
+      ...theme,
+      ...(params.socialLinks ? { socialLinks: params.socialLinks } : {}),
+      googlePlace: {
+        placeId: params.place.placeId,
+        name: params.place.name,
+        rating: params.place.rating,
+        userRatingCount: params.place.userRatingCount,
+        reviewsUri: params.place.reviewsUri || params.place.googleMapsUri,
+        source: params.sourceLink ? 'link' : 'detect-networks',
+      },
+    },
+    seo: (detail.seo || {}) as Record<string, unknown>,
+    blocks: applied.blocks,
+    actorId: params.actorId,
+  });
+  return { refreshed, ...applied };
+}
+
+// Importa a ficha do Google a partir do link colado no bloco de
+// avaliações (share.google/Maps), de um Place ID confirmado ou de busca
+// pelo nome — e já incorpora as avaliações ao minisite.
+app.post(
+  '/api/minisites/:id/google-reviews/import',
+  requireAuth,
+  requirePermission('minisite:edit'),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'ID inválido.' });
+      const detail = await getMinisiteDetail({ id, incrementViews: false });
+      if (!detail) return res.status(404).json({ error: 'Minisite não encontrado.' });
+      const business = (detail.business || {}) as Record<string, unknown>;
+      const link = String(req.body?.link || '').trim();
+      const placeIdInput = String(req.body?.placeId || '').trim();
+      const queryInput = String(req.body?.query || '').trim();
+
+      let place: GooglePlaceCandidate | null = null;
+      let candidates: GooglePlaceCandidate[] = [];
+
+      if (placeIdInput) {
+        place = await getPlaceDetailsById(placeIdInput);
+      } else {
+        let searchText = queryInput;
+        let coordinates: { lat: number; lng: number } | null = null;
+        if (link) {
+          const parsed = await safeResolveGoogleMapsLink(link);
+          if (parsed.isUrl && !parsed.validDomain) {
+            return res.status(400).json({
+              error:
+                'Link não reconhecido. Cole o link oficial da ficha no Google (share.google, maps.app.goo.gl ou google.com/maps).',
+            });
+          }
+          if (parsed.placeIdHint) {
+            place = await getPlaceDetailsById(parsed.placeIdHint).catch(() => null);
+          }
+          coordinates = parsed.coordinates;
+          searchText =
+            parsed.extractedQuery ||
+            parsed.extractedName ||
+            searchText ||
+            [business.name, business.address].filter(Boolean).join(' ');
+        }
+        if (!place) {
+          if (!searchText) {
+            searchText = [business.name, business.address].filter(Boolean).join(' ');
+          }
+          if (!searchText) {
+            return res.status(400).json({
+              error: 'Informe o link da ficha no Google ou o nome da empresa para buscar.',
+            });
+          }
+          const found = await searchPlacesByText({ textQuery: searchText, coordinates, pageSize: 5 });
+          const match = pickGooglePlaceMatch(found, {
+            name: String(business.name || searchText),
+            website: String(business.website || ''),
+            phone: String(business.phone || ''),
+            whatsapp: String(business.whatsapp || ''),
+            instagram: String(business.instagram || ''),
+            address: String(business.address || ''),
+          });
+          if (match.confident) {
+            place = await getPlaceDetailsById(match.confident.placeId).catch(() => match.confident);
+          } else if (found.length === 1) {
+            place = await getPlaceDetailsById(found[0].placeId).catch(() => found[0]);
+          } else {
+            candidates = match.candidates.length > 0 ? match.candidates : found.slice(0, 3);
+          }
+        }
+      }
+
+      if (!place) {
+        return res.status(409).json({
+          error:
+            candidates.length > 0
+              ? 'Encontramos possíveis fichas no Google. Confirme qual é a da empresa para importar as avaliações.'
+              : 'Nenhuma ficha encontrada no Google para esse link/nome. Confira o link ou busque pelo nome + cidade.',
+          candidates: candidates.map((c) => ({
+            placeId: c.placeId,
+            name: c.name,
+            address: c.formattedAddress,
+            rating: c.rating,
+            userRatingCount: c.userRatingCount,
+          })),
+        });
+      }
+
+      const integrated = await integrateGooglePlaceIntoMinisite({
+        detail,
+        place,
+        sourceLink: link,
+        actorId: req.profile!.id,
+      });
+      res.json({
+        minisite: integrated.refreshed,
+        place: {
+          placeId: place.placeId,
+          name: place.name,
+          rating: place.rating,
+          userRatingCount: place.userRatingCount,
+          reviewsUri: place.reviewsUri || place.googleMapsUri,
+          address: place.formattedAddress,
+        },
+        reviewsImported: integrated.reviewsImported,
+        reviewBlockContent: integrated.reviewBlockContent,
+        limitation:
+          'A Places API do Google devolve até 5 avaliações recentes da ficha; a seleção e a média são controladas no bloco de Avaliações.',
+      });
+    } catch (error: unknown) {
+      if (error instanceof GoogleMapsQuotaError) {
+        return res.status(429).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof GooglePlacesApiError) {
+        return res.status(error.status).json({ error: error.message, code: error.code });
+      }
+      const message = error instanceof Error ? error.message : 'Erro ao importar avaliações do Google.';
+      res.status(500).json({ error: message });
+    }
+  }
+);
+
 // ---- DETECÇÃO DE REDES SOCIAIS (site/bio públicos) ----
 // Analisa apenas páginas públicas que a própria empresa divulga (site
 // oficial e link da bio) e extrai links de TikTok/YouTube/Facebook/etc.
@@ -3677,29 +3925,98 @@ app.post(
         analyzed.push(url);
         detected.push(...extractSocialLinks(html, url.includes('linktr') || url.includes('bio') ? 'link-da-bio' : 'site-oficial'));
       }
+      // Varredura no Google (Places API oficial): a empresa já tem ficha?
+      // Com confiança, integra avaliações/nota/horários automaticamente e
+      // ainda lê o site oficial da ficha atrás de outras redes. Sem
+      // confiança, devolve candidatas para confirmação do operador.
+      let googlePlace: GooglePlaceCandidate | null = null;
+      let googleCandidates: GooglePlaceCandidate[] = [];
+      let googleWarning = '';
+      const googleQuery = [business.name, business.address].filter(Boolean).join(' ').trim() ||
+        String(business.instagram || '').replace(/^@/, '');
+      if (googleQuery) {
+        try {
+          const found = await searchPlacesByText({ textQuery: googleQuery, pageSize: 5 });
+          const match = pickGooglePlaceMatch(found, {
+            name: String(business.name || ''),
+            website: String(req.body?.website || business.website || ''),
+            phone: String(business.phone || ''),
+            whatsapp: String(business.whatsapp || ''),
+            instagram: String(business.instagram || ''),
+            address: String(business.address || ''),
+          });
+          if (match.confident) {
+            googlePlace =
+              (await getPlaceDetailsById(match.confident.placeId).catch(() => null)) ||
+              match.confident;
+            if (googlePlace.website && !urls.includes(googlePlace.website)) {
+              const html = await fetchPublicPage(googlePlace.website);
+              if (html) {
+                analyzed.push(googlePlace.website);
+                detected.push(...extractSocialLinks(html, 'site-na-ficha-google'));
+              }
+            }
+          } else {
+            googleCandidates = match.candidates;
+          }
+        } catch (err) {
+          googleWarning =
+            err instanceof GoogleMapsQuotaError
+              ? ' Varredura no Google pausada: cota da Places API atingida no momento.'
+              : ' Não foi possível varrer o Google agora (Places API); as redes do site/bio foram mantidas.';
+        }
+      }
+
       const existing = Array.isArray(theme.socialLinks) ? (theme.socialLinks as DetectedSocialLink[]) : [];
       const socialLinks = mergeSocialLinks(existing, detected);
-      const refreshed = await updateMinisiteFull({
-        minisiteId: id,
-        title: detail.title,
-        templateId: detail.templateId,
-        theme: { ...theme, socialLinks },
-        seo: (detail.seo || {}) as Record<string, unknown>,
-        blocks: (detail.blocks || []).map((b) => ({
-          blockType: b.blockType, visible: b.visible,
-          content: (b.content || {}) as Record<string, unknown>,
-        })),
-        actorId: req.profile!.id,
-      });
+      let refreshed;
+      let reviewsImported = 0;
+      if (googlePlace) {
+        const integrated = await integrateGooglePlaceIntoMinisite({
+          detail,
+          place: googlePlace,
+          socialLinks,
+          actorId: req.profile!.id,
+        });
+        refreshed = integrated.refreshed;
+        reviewsImported = integrated.reviewsImported;
+      } else {
+        refreshed = await updateMinisiteFull({
+          minisiteId: id,
+          title: detail.title,
+          templateId: detail.templateId,
+          theme: { ...theme, socialLinks },
+          seo: (detail.seo || {}) as Record<string, unknown>,
+          blocks: (detail.blocks || []).map((b) => ({
+            blockType: b.blockType, visible: b.visible,
+            content: (b.content || {}) as Record<string, unknown>,
+          })),
+          actorId: req.profile!.id,
+        });
+      }
       res.json({
         minisite: refreshed,
         socialLinks,
         summary: {
           analyzedUrls: analyzed,
           found: socialLinks.map((l) => l.platform),
-          limitation: analyzed.length === 0
-            ? 'Nenhuma página pública pôde ser lida (site/link da bio ausente ou inacessível). Informe o site ou o link da bio, ou adicione as redes manualmente.'
-            : 'Detecção a partir de links públicos do site/link da bio. Redes não divulgadas publicamente não aparecem — adicione manualmente se necessário.',
+          google: {
+            found: Boolean(googlePlace),
+            name: googlePlace?.name,
+            rating: googlePlace?.rating ?? null,
+            reviewsImported,
+            candidates: googleCandidates.map((c) => ({
+              placeId: c.placeId,
+              name: c.name,
+              address: c.formattedAddress,
+              rating: c.rating,
+            })),
+          },
+          limitation:
+            (analyzed.length === 0
+              ? 'Nenhuma página pública pôde ser lida (site/link da bio ausente ou inacessível). Informe o site ou o link da bio, ou adicione as redes manualmente.'
+              : 'Detecção a partir de links públicos do site/link da bio e varredura da ficha no Google (Places API). Redes não divulgadas publicamente não aparecem — adicione manualmente se necessário.') +
+            googleWarning,
         },
       });
     } catch (error: unknown) {

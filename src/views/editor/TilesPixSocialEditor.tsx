@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw, Trash2 } from 'lucide-react';
-import type { MinisiteTheme } from '../../lib/minisite-types';
+import { FONT_STYLE_OPTIONS, type MinisiteTheme } from '../../lib/minisite-types';
 import { TILE_ICON_BANK, TILE_ICON_STYLES, type TileIconStyle } from '../../lib/tile-icons';
 import { SOCIAL_PLATFORM_LABELS, type SocialPlatform } from '../../lib/social-links';
 import { buildPixPayload, isLikelyPixPayload } from '../../lib/pix-brcode';
@@ -48,6 +48,10 @@ export function TilesPixSocialEditor({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [bioLink, setBioLink] = useState('');
   const [qrItems, setQrItems] = useState<QrItem[]>([]);
+  const [googleCandidates, setGoogleCandidates] = useState<
+    Array<{ placeId: string; name: string; address?: string; rating?: number | null }>
+  >([]);
+  const [importingPlace, setImportingPlace] = useState('');
   const [newPlatform, setNewPlatform] = useState<SocialPlatform>('tiktok');
   const [newUrl, setNewUrl] = useState('');
 
@@ -71,22 +75,62 @@ export function TilesPixSocialEditor({
     try {
       const res = await apiFetch<{
         socialLinks: MinisiteTheme['socialLinks'];
-        summary: { found: string[]; limitation: string };
+        summary: {
+          found: string[];
+          limitation: string;
+          google?: {
+            found: boolean;
+            name?: string;
+            rating?: number | null;
+            reviewsImported?: number;
+            candidates?: Array<{ placeId: string; name: string; address?: string; rating?: number | null }>;
+          };
+        };
       }>(`/api/minisites/${minisiteId}/detect-networks`, {
         method: 'POST',
         body: JSON.stringify({ website, bioLink }),
       });
       patch({ socialLinks: res.socialLinks });
+      setGoogleCandidates(res.summary.google?.candidates || []);
+      const googleMsg = res.summary.google?.found
+        ? ` Ficha do Google integrada: ${res.summary.google.name || 'empresa'}${
+            res.summary.google.reviewsImported
+              ? ` com ${res.summary.google.reviewsImported} avaliação(ões) importada(s)`
+              : ''
+          }. Recarregue o editor para ver as avaliações no bloco.`
+        : res.summary.google?.candidates?.length
+          ? ' Possíveis fichas do Google encontradas abaixo — confirme qual é a da empresa para integrar as avaliações.'
+          : '';
       setFeedback({
         type: 'success',
-        message: res.summary.found.length
-          ? `Redes encontradas: ${res.summary.found.join(', ')}. ${res.summary.limitation}`
-          : res.summary.limitation,
+        message:
+          (res.summary.found.length
+            ? `Redes encontradas: ${res.summary.found.join(', ')}. ${res.summary.limitation}`
+            : res.summary.limitation) + googleMsg,
       });
     } catch (err) {
       setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Erro ao detectar redes.' });
     } finally {
       setDetecting(false);
+    }
+  };
+
+  const importGooglePlace = async (placeId: string) => {
+    setImportingPlace(placeId);
+    try {
+      const res = await apiFetch<{ place: { name: string }; reviewsImported: number }>(
+        `/api/minisites/${minisiteId}/google-reviews/import`,
+        { method: 'POST', body: JSON.stringify({ placeId }) }
+      );
+      setGoogleCandidates([]);
+      setFeedback({
+        type: 'success',
+        message: `Ficha do Google integrada: ${res.place.name} com ${res.reviewsImported} avaliação(ões). Recarregue o editor para ver e selecionar as avaliações no bloco.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Erro ao importar a ficha do Google.' });
+    } finally {
+      setImportingPlace('');
     }
   };
 
@@ -127,11 +171,60 @@ export function TilesPixSocialEditor({
             ))}
           </div>
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls}>Cor da fonte do subtexto (abaixo do nome)</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                value={/^#[0-9a-fA-F]{6}$/.test(customization.sublabelColor || '') ? customization.sublabelColor : '#ffffff'}
+                onChange={(e) => patchCustom({ sublabelColor: e.target.value })}
+                className="h-9 w-12 rounded-lg border border-slate-300 bg-white cursor-pointer"
+                aria-label="Cor do subtexto"
+              />
+              <input
+                type="text"
+                value={customization.sublabelColor || ''}
+                placeholder="Automática (branco)"
+                onChange={(e) => patchCustom({ sublabelColor: e.target.value })}
+                className={inputCls}
+              />
+              {customization.sublabelColor && (
+                <button type="button" onClick={() => patchCustom({ sublabelColor: '' })}
+                  className="shrink-0 text-[11px] font-bold text-[#1677F2] hover:underline cursor-pointer">
+                  Automática
+                </button>
+              )}
+            </div>
+          </div>
+          <div>
+            <label className={labelCls}>Fonte do subtexto</label>
+            <select
+              value={customization.sublabelFont || ''}
+              onChange={(e) => patchCustom({ sublabelFont: e.target.value })}
+              className={inputCls}
+            >
+              <option value="">Automática (tema)</option>
+              {FONT_STYLE_OPTIONS.map((f) => (
+                <option key={f.id} value={f.id}>{f.label} — {f.id}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Subtexto é a linha abaixo do nome do tile (número do WhatsApp, @ do Instagram,
+          "3 opções", "3 vídeos", "5 fotos"…). Edite, apague tudo para deixar sem subtexto,
+          ou volte ao automático — controle total dessa área.
+        </p>
         <div className="space-y-2">
           {TILE_KINDS.map(({ kind, label }) => {
             const hidden = (customization.hidden || []).includes(kind);
+            const hasSublabelOverride =
+              customization.sublabels != null &&
+              Object.prototype.hasOwnProperty.call(customization.sublabels, kind);
             return (
-              <div key={kind} className="grid grid-cols-[92px_1fr_1fr_auto] items-end gap-2">
+              <div key={kind} className="space-y-1.5 rounded-xl border border-slate-100 p-2">
+              <div className="grid grid-cols-[92px_1fr_1fr_auto] items-end gap-2">
                 <span className="text-xs font-bold text-[#10253D] pb-2">{label}</span>
                 <div>
                   <label className={labelCls}>Texto</label>
@@ -160,6 +253,40 @@ export function TilesPixSocialEditor({
                   Mostrar
                 </label>
               </div>
+              <div className="grid grid-cols-[92px_1fr_auto] items-end gap-2">
+                <span className="text-[11px] font-semibold text-slate-500 pb-2">Subtexto</span>
+                <input
+                  type="text"
+                  value={hasSublabelOverride ? customization.sublabels?.[kind] ?? '' : ''}
+                  placeholder="Automático (número, @, contagem…)"
+                  onChange={(e) =>
+                    patchCustom({
+                      sublabels: { ...(customization.sublabels || {}), [kind]: e.target.value },
+                    })
+                  }
+                  className={inputCls}
+                  aria-label={`Subtexto do tile ${label}`}
+                />
+                {hasSublabelOverride ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = { ...(customization.sublabels || {}) };
+                      delete next[kind];
+                      patchCustom({ sublabels: next });
+                    }}
+                    className="pb-2 text-[11px] font-bold text-[#1677F2] hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Voltar ao automático
+                  </button>
+                ) : (
+                  <span className="pb-2 text-[11px] text-slate-400 whitespace-nowrap">automático</span>
+                )}
+              </div>
+              {hasSublabelOverride && !(customization.sublabels?.[kind] || '').trim() && (
+                <p className="pl-[100px] text-[11px] text-slate-500">Sem subtexto neste tile.</p>
+              )}
+              </div>
             );
           })}
         </div>
@@ -170,9 +297,11 @@ export function TilesPixSocialEditor({
         <div>
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Outras redes do negócio</h2>
           <p className="text-[11px] text-slate-500 mt-1">
-            Um clique analisa o site oficial e o link da bio públicos e monta os tiles de TikTok,
-            YouTube, Facebook e outras redes encontradas. Redes não divulgadas publicamente podem
-            ser adicionadas manualmente abaixo.
+            Um clique analisa o site oficial e o link da bio públicos, varre o Google
+            (Places) procurando a ficha da empresa e monta os tiles de TikTok, YouTube,
+            Facebook e outras redes encontradas. Se a ficha do Google for localizada com
+            confiança, avaliações, nota e horários são integrados automaticamente ao
+            minisite. Redes não divulgadas publicamente podem ser adicionadas manualmente.
           </p>
         </div>
         <div className="flex gap-2">
@@ -188,6 +317,27 @@ export function TilesPixSocialEditor({
           <p className={`text-[11px] font-medium ${feedback.type === 'success' ? 'text-emerald-700' : 'text-rose-700'}`}>
             {feedback.message}
           </p>
+        )}
+        {googleCandidates.length > 0 && (
+          <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <p className="text-[11px] font-bold text-amber-800">
+              Ficha do Google: confirme qual é a empresa para integrar as avaliações
+            </p>
+            {googleCandidates.map((cand) => (
+              <div key={cand.placeId} className="flex items-center gap-2 text-xs">
+                <span className="flex-1 min-w-0">
+                  <strong className="text-[#10253D]">{cand.name}</strong>
+                  {cand.rating != null && <span className="text-slate-600"> · {String(cand.rating).replace('.', ',')}★</span>}
+                  {cand.address && <span className="block truncate text-slate-500">{cand.address}</span>}
+                </span>
+                <button type="button" disabled={importingPlace === cand.placeId}
+                  onClick={() => importGooglePlace(cand.placeId)}
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-[#10253D] text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                  {importingPlace === cand.placeId ? 'Integrando…' : 'Usar esta ficha'}
+                </button>
+              </div>
+            ))}
+          </div>
         )}
         <div className="space-y-1.5">
           {(theme.socialLinks || []).map((link) => (

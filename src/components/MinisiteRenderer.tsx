@@ -71,6 +71,8 @@ import {
   resolveServicesSubtitle,
   resolveVideosSubtitle,
   resolveVideosTitle,
+  selectGoogleReviews,
+  showRatingAverage,
   tileIconPalette,
   servicesTileLabel,
   splitBrandTitle,
@@ -139,6 +141,89 @@ function getResolvedFontStack(fontFamily?: string) {
       f.label.toLowerCase() === fontFamily.toLowerCase()
   );
   return found ? found.cssValue : `'${fontFamily}', sans-serif`;
+}
+
+/**
+ * Bloco "QR codes dinâmicos": QR criado na aba QR Codes anexado ao
+ * minisite. O código aponta para /q/:code (redirect com contagem de
+ * leituras); o destino pode mudar sem trocar o código impresso/exibido.
+ */
+function DynamicQrBlock({
+  code,
+  title,
+  description,
+  label,
+  cardStyle,
+  textColor,
+  mutedTextColor,
+  primaryColor,
+  buttonTextColor,
+}: {
+  code: string;
+  title: string;
+  description: string;
+  label: string;
+  cardStyle: React.CSSProperties;
+  textColor: string;
+  mutedTextColor: string;
+  primaryColor: string;
+  buttonTextColor: string;
+}) {
+  const [qrImage, setQrImage] = useState('');
+  const href = code ? `/q/${code}` : '';
+  useEffect(() => {
+    let cancelled = false;
+    if (!code) {
+      setQrImage('');
+      return;
+    }
+    const absolute =
+      typeof window !== 'undefined' ? `${window.location.origin}/q/${code}` : `/q/${code}`;
+    QRCode.toDataURL(absolute, { width: 360, margin: 1 })
+      .then((url) => {
+        if (!cancelled) setQrImage(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrImage('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [code]);
+  if (!code) return null;
+  return (
+    <div className="rounded-[24px] p-5 text-center" style={cardStyle}>
+      <div
+        className="flex items-center justify-center gap-2 text-base font-extrabold"
+        style={{ color: textColor }}
+      >
+        <QrCode className="w-5 h-5" style={{ color: primaryColor }} />
+        {title || 'Aponte a câmera'}
+      </div>
+      {description && (
+        <p className="mt-1 text-sm" style={{ color: mutedTextColor }}>
+          {description}
+        </p>
+      )}
+      {qrImage && (
+        <img
+          src={qrImage}
+          alt={label ? `QR Code dinâmico ${label}` : 'QR Code dinâmico'}
+          className="mx-auto mt-4 w-52 h-52 rounded-2xl bg-white p-2"
+        />
+      )}
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-4 inline-flex items-center gap-2 px-5 py-3 rounded-full text-sm font-extrabold"
+        style={{ backgroundColor: primaryColor, color: buttonTextColor }}
+      >
+        <QrCode className="w-4 h-4" />
+        {label || 'Abrir pelo QR Code'}
+      </a>
+    </div>
+  );
 }
 
 function renderLinkIcon(iconName?: string) {
@@ -484,9 +569,23 @@ export function MinisiteRenderer({
       minisite.business?.googleMapsUrl ||
       ''
   );
-  const reviewItems: GoogleReviewItem[] = Array.isArray(reviewsBlock?.content?.reviews)
+  const allReviewItems: GoogleReviewItem[] = Array.isArray(reviewsBlock?.content?.reviews)
     ? (reviewsBlock!.content.reviews as GoogleReviewItem[])
-    : [];
+    : Array.isArray(googleReviewsBlock?.content?.reviews)
+      ? (googleReviewsBlock!.content.reviews as GoogleReviewItem[])
+      : [];
+  // Controle total do operador: quais avaliações mostrar e se a média
+  // geral aparece (desligada = só as avaliações, sem "4,6" em lugar nenhum).
+  const reviewsControlContent =
+    reviewsBlock?.content?.showRatingAverage !== undefined ||
+    Array.isArray(reviewsBlock?.content?.selectedReviewKeys)
+      ? reviewsBlock?.content
+      : googleReviewsBlock?.content;
+  const showAverage = showRatingAverage(reviewsControlContent);
+  const selectedReviewKeys = Array.isArray(reviewsControlContent?.selectedReviewKeys)
+    ? (reviewsControlContent!.selectedReviewKeys as string[])
+    : undefined;
+  const reviewItems = selectGoogleReviews(allReviewItems, selectedReviewKeys);
 
   const hoursBlock = visible.find((b) => b.blockType === 'horarios');
   const weekdayDescriptions: string[] = Array.isArray(hoursBlock?.content?.weekdayDescriptions)
@@ -611,7 +710,7 @@ export function MinisiteRenderer({
     instagramUrl,
     directionsUrl,
     reviewsUrl: reviewsUri,
-    hasRating: rating !== null,
+    hasRating: rating !== null || reviewItems.length > 0,
     hasHours: weekdayDescriptions.length > 0,
     hasServices: services.length > 0,
     hasVideos: profileVideos.length > 0,
@@ -628,14 +727,19 @@ export function MinisiteRenderer({
     qrLabel: theme.buttonQr?.label,
     labels: theme.tileCustomization?.labels,
     hidden: theme.tileCustomization?.hidden,
+    sublabelOverrides: theme.tileCustomization?.sublabels,
     sublabels: {
       whatsapp: whatsappSublabel,
       instagram: instagramHandle,
       directions: address.split(',').slice(0, 2).join(',').trim(),
       reviews:
-        rating !== null
+        showAverage && rating !== null
           ? `${rating.toFixed(1).replace('.', ',')} no Google`
-          : '',
+          : userRatingCount
+            ? `${userRatingCount} avaliações`
+            : reviewItems.length > 0
+              ? 'Avaliações de clientes'
+              : '',
       hours: openStatus.label || weekdayDescriptions[0]?.split(':').slice(1).join(':').trim() || '',
       services: services.length > 0 ? `${services.length} opções` : '',
       videos: profileVideos.length > 0 ? `${profileVideos.length} vídeos` : '',
@@ -690,7 +794,7 @@ export function MinisiteRenderer({
   };
 
   const heroBadges: string[] = [];
-  if (rating !== null) {
+  if (showAverage && rating !== null) {
     heroBadges.push(
       `${rating.toFixed(1).replace('.', ',')} no Google${userRatingCount ? ` · ${userRatingCount} avaliações` : ''}`
     );
@@ -1057,7 +1161,13 @@ export function MinisiteRenderer({
                     </span>
                     <span
                       className="mt-0.5 block max-w-full truncate text-[9.5px] font-semibold"
-                      style={{ color: 'rgba(255,255,255,0.85)' }}
+                      style={{
+                        color:
+                          theme.tileCustomization?.sublabelColor || 'rgba(255,255,255,0.85)',
+                        fontFamily:
+                          getResolvedFontStack(theme.tileCustomization?.sublabelFont) ||
+                          undefined,
+                      }}
                     >
                       {tile.sublabel || '\u00A0'}
                     </span>
@@ -1106,8 +1216,10 @@ export function MinisiteRenderer({
       )}
 
       {/* ---------- Avaliações no Google ---------- */}
-      {rating !== null && (
+      {/* Média desligada pelo operador: mostra só as avaliações escolhidas. */}
+      {(rating !== null || reviewItems.length > 0) && (
         <section id="avaliacoes" className={`${sectionClass} pt-0`} aria-label="Avaliações no Google">
+          {showAverage && rating !== null && (
           <div className="rounded-[24px] p-5" style={cardStyle}>
             <div className="flex items-center gap-4">
               <div
@@ -1149,6 +1261,7 @@ export function MinisiteRenderer({
               </a>
             )}
           </div>
+          )}
 
           {reviewItems.length > 0 && (
             <>
@@ -1172,7 +1285,7 @@ export function MinisiteRenderer({
                 ref={reviewsRef}
                 className="mt-5 flex gap-3 overflow-x-auto snap-x pb-2 -mx-6 px-6 [scrollbar-width:none]"
               >
-                {reviewItems.slice(0, 6).map((rev, idx) => (
+                {reviewItems.slice(0, 10).map((rev, idx) => (
                   <article
                     key={idx}
                     className="w-[78%] shrink-0 snap-start rounded-[24px] p-5 flex flex-col gap-3"
@@ -1782,6 +1895,23 @@ export function MinisiteRenderer({
                     ))}
                   </div>
                 </div>
+              );
+            }
+
+            if (block.blockType === 'qr_dinamico') {
+              return (
+                <DynamicQrBlock
+                  key={key}
+                  code={String(c.code || '').trim()}
+                  title={String(c.title || 'Aponte a câmera')}
+                  description={String(c.description || '')}
+                  label={String(c.label || '')}
+                  cardStyle={cardStyle}
+                  textColor={textColor}
+                  mutedTextColor={mutedTextColor}
+                  primaryColor={primaryColor}
+                  buttonTextColor={buttonTextColor}
+                />
               );
             }
 

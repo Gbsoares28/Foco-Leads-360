@@ -1166,6 +1166,11 @@ export function buildQuickTiles(params: {
   /** Textos editados pelo operador (vencem o padrão automático). */
   labels?: Record<string, string>;
   hidden?: string[];
+  /**
+   * Subtexto editado pelo operador por tile: chave presente vence o
+   * automático — inclusive '' (tile sem subtexto, controle total).
+   */
+  sublabelOverrides?: Record<string, string>;
 }): QuickTile[] {
   const socialLabel: Record<string, string> = {
     tiktok: 'TikTok', youtube: 'YouTube', facebook: 'Facebook',
@@ -1224,7 +1229,11 @@ export function buildQuickTiles(params: {
     label: String(params.labels?.[tile.kind] || '').trim() || tile.label,
     href: tile.href,
     external: tile.external,
-    sublabel: String(params.sublabels?.[tile.kind] || tile.handle || '').trim(),
+    sublabel:
+      params.sublabelOverrides &&
+      Object.prototype.hasOwnProperty.call(params.sublabelOverrides, tile.kind)
+        ? String(params.sublabelOverrides[tile.kind] ?? '')
+        : String(params.sublabels?.[tile.kind] || tile.handle || '').trim(),
     imageUrl: params.images.length > 0 ? params.images[idx % params.images.length] : '',
   }));
 }
@@ -1242,3 +1251,43 @@ export const STANDARD_SECTION_ORDER = [
   'extras',
   'rodape',
 ] as const;
+
+// ---- Avaliações do Google: seleção e controle da média ----
+// O operador escolhe quais avaliações aparecem e se a média geral (ex.:
+// "4,6") é exibida. Seleção ausente = todas; presente = só as marcadas.
+
+export interface ReviewLike {
+  authorName?: string;
+  reviewUri?: string;
+  relativeTime?: string;
+  text?: string;
+  rating?: number;
+}
+
+/** Chave estável de uma avaliação importada (para seleção individual). */
+export function googleReviewKey(review: ReviewLike): string {
+  if (review.reviewUri) return review.reviewUri;
+  return [review.authorName || '', review.relativeTime || '', String(review.text || '').slice(0, 80)]
+    .join('|')
+    .trim();
+}
+
+/**
+ * Avaliações exibidas: sem seleção salva, todas; com seleção (mesmo vazia),
+ * só as marcadas, na ordem importada. Chaves antigas que não existem mais
+ * são ignoradas.
+ */
+export function selectGoogleReviews<T extends ReviewLike>(
+  reviews: T[] | undefined | null,
+  selectedKeys: string[] | undefined | null
+): T[] {
+  const list = Array.isArray(reviews) ? reviews : [];
+  if (!Array.isArray(selectedKeys)) return list;
+  const wanted = new Set(selectedKeys);
+  return list.filter((rev) => wanted.has(googleReviewKey(rev)));
+}
+
+/** A média geral aparece salvo se o operador desligar explicitamente. */
+export function showRatingAverage(content: Record<string, unknown> | undefined | null): boolean {
+  return content?.showRatingAverage !== false;
+}
