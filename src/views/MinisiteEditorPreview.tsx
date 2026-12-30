@@ -68,6 +68,7 @@ import {
 } from '../lib/slug-utils';
 import {
   buildMinisiteMediaPools,
+  googleReviewKey,
   resolveButtonLabels,
   resolveMinisiteMedia,
   shortBusinessName,
@@ -477,6 +478,98 @@ export function MinisiteEditorPreview({
       )
     );
     markDirty();
+  };
+
+  // Avaliações do Google: importar pelo link (automático ao colar/sair do
+  // campo) e QR codes dinâmicos disponíveis para o bloco qr_dinamico.
+  const [importingReviews, setImportingReviews] = useState(false);
+  const [reviewsImportFeedback, setReviewsImportFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    candidates?: Array<{ placeId: string; name: string; address?: string; rating?: number | null }>;
+    blockIndex?: number;
+  } | null>(null);
+  const [dynamicQrItems, setDynamicQrItems] = useState<
+    Array<{ id: number; label: string; code?: string; destinationUrl: string; active?: boolean }>
+  >([]);
+  useEffect(() => {
+    apiFetch<{ items: typeof dynamicQrItems }>('/api/qr-codes')
+      .then((r) => setDynamicQrItems(r.items || []))
+      .catch(() => setDynamicQrItems([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiFetch]);
+
+  const importGoogleReviews = async (
+    blockIndex: number,
+    payload: { link?: string; placeId?: string }
+  ) => {
+    if (!minisite || importingReviews) return;
+    setImportingReviews(true);
+    setReviewsImportFeedback(null);
+    try {
+      const res = await apiFetch<{
+        place: { name: string; rating: number | null };
+        reviewsImported: number;
+        reviewBlockContent: Record<string, unknown>;
+        limitation?: string;
+      }>(`/api/minisites/${minisite.id}/google-reviews/import`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      // Incorpora na tela na hora (prévia ao vivo), preservando título e
+      // controles já definidos neste bloco.
+      setBlocks((prev) =>
+        prev.map((b, i) => {
+          if (b.blockType === 'avaliacoes') {
+            return {
+              ...b,
+              content: {
+                ...res.reviewBlockContent,
+                title: b.content.title || res.reviewBlockContent.title,
+                showRatingAverage:
+                  b.content.showRatingAverage !== undefined
+                    ? b.content.showRatingAverage
+                    : res.reviewBlockContent.showRatingAverage,
+                selectedReviewKeys:
+                  b.content.selectedReviewKeys !== undefined
+                    ? b.content.selectedReviewKeys
+                    : res.reviewBlockContent.selectedReviewKeys,
+              },
+            };
+          }
+          if (i === blockIndex && b.blockType === 'avaliacoes_google') {
+            return {
+              ...b,
+              content: {
+                ...b.content,
+                rating: res.reviewBlockContent.rating,
+                userRatingCount: res.reviewBlockContent.userRatingCount,
+                reviews: res.reviewBlockContent.reviews,
+                reviewsUri: res.reviewBlockContent.reviewsUri,
+                placeId: res.reviewBlockContent.placeId,
+              },
+            };
+          }
+          return b;
+        })
+      );
+      markDirty();
+      setReviewsImportFeedback({
+        type: 'success',
+        message: `Avaliações incorporadas de ${res.place.name}: ${res.reviewsImported} avaliação(ões) na tela. Escolha quais mostrar e se a média geral aparece. ${res.limitation || ''}`,
+        blockIndex,
+      });
+    } catch (err) {
+      const anyErr = err as { message?: string; candidates?: Array<{ placeId: string; name: string; address?: string; rating?: number | null }> };
+      setReviewsImportFeedback({
+        type: 'error',
+        message: anyErr?.message || 'Erro ao importar avaliações do Google.',
+        candidates: anyErr?.candidates,
+        blockIndex,
+      });
+    } finally {
+      setImportingReviews(false);
+    }
   };
 
   const moveBlock = (index: number, delta: -1 | 1) => {
@@ -2241,19 +2334,100 @@ export function MinisiteEditorPreview({
                                 </div>
                                 <div>
                                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                    Link de avaliações Google
+                                    Link da ficha no Google (cole e o sistema incorpora as avaliações)
                                   </label>
                                   <input
                                     type="text"
                                     value={String(c.writeReviewUri || c.reviewsUri || '')}
+                                    placeholder="https://share.google/…"
                                     onChange={(e) =>
                                       updateBlockContent(index, {
                                         reviewsUri: e.target.value,
                                         writeReviewUri: e.target.value,
                                       })
                                     }
+                                    onBlur={(e) => {
+                                      const link = e.target.value.trim();
+                                      if (link && link !== String(c.importedFromLink || '')) {
+                                        void importGoogleReviews(index, { link });
+                                      }
+                                    }}
                                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                                   />
+                                </div>
+                              </div>
+                            )}
+
+                            {block.blockType === 'qr_dinamico' && (
+                              <div className="space-y-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                    QR Code dinâmico (criado na aba QR Codes)
+                                  </label>
+                                  <select
+                                    value={c.qrCodeId ? String(c.qrCodeId) : ''}
+                                    onChange={(e) => {
+                                      const item = dynamicQrItems.find(
+                                        (q) => q.id === Number(e.target.value)
+                                      );
+                                      updateBlockContent(index, {
+                                        qrCodeId: item ? item.id : null,
+                                        code: item?.code || '',
+                                        label: item?.label || '',
+                                        destinationUrl: item?.destinationUrl || '',
+                                      });
+                                    }}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  >
+                                    <option value="">Escolha um QR dinâmico…</option>
+                                    {dynamicQrItems.map((q) => (
+                                      <option key={q.id} value={q.id}>
+                                        {q.label}{q.active === false ? ' (pausado)' : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {dynamicQrItems.length === 0 && (
+                                    <p className="text-[11px] text-slate-500 mt-1">
+                                      Nenhum QR criado ainda — crie na aba QR Codes e ele aparece aqui
+                                      para anexar neste bloco.
+                                    </p>
+                                  )}
+                                  {Boolean(c.code) && (
+                                    <p className="text-[11px] text-emerald-700 mt-1">
+                                      QR anexado: o código aparece no minisite apontando para
+                                      /q/{String(c.code)} com contagem de leituras. O destino pode ser
+                                      trocado na aba QR Codes sem trocar o código.
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                      Título do bloco
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={String(c.title || '')}
+                                      placeholder="Aponte a câmera"
+                                      onChange={(e) =>
+                                        updateBlockContent(index, { title: e.target.value })
+                                      }
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                      Texto abaixo do QR (opcional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={String(c.description || '')}
+                                      onChange={(e) =>
+                                        updateBlockContent(index, { description: e.target.value })
+                                      }
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  </div>
                                 </div>
                               </div>
                             )}
@@ -2476,34 +2650,139 @@ export function MinisiteEditorPreview({
                                   </div>
                                   <div>
                                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                      Link das avaliações no Google
+                                      Link da ficha no Google (cole e o sistema incorpora as avaliações)
                                     </label>
                                     <input
                                       type="text"
                                       value={String(c.reviewsUri || '')}
+                                      placeholder="https://share.google/…"
                                       onChange={(e) =>
                                         updateBlockContent(index, { reviewsUri: e.target.value })
                                       }
+                                      onBlur={(e) => {
+                                        const link = e.target.value.trim();
+                                        if (link && link !== String(c.importedFromLink || '')) {
+                                          void importGoogleReviews(index, { link });
+                                        }
+                                      }}
                                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                                     />
                                   </div>
                                 </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={importingReviews}
+                                    onClick={() =>
+                                      void importGoogleReviews(index, {
+                                        link: String(c.reviewsUri || '').trim() || undefined,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10253D] text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <RefreshCw className={`w-3.5 h-3.5 ${importingReviews ? 'animate-spin' : ''}`} />
+                                    {importingReviews ? 'Importando…' : 'Importar avaliações do Google'}
+                                  </button>
+                                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={c.showRatingAverage !== false}
+                                      onChange={(e) =>
+                                        updateBlockContent(index, { showRatingAverage: e.target.checked })
+                                      }
+                                    />
+                                    Mostrar média geral (nota)
+                                  </label>
+                                  {c.showRatingAverage === false && (
+                                    <span className="text-[11px] text-slate-500">
+                                      Média oculta: o site mostra só as avaliações escolhidas.
+                                    </span>
+                                  )}
+                                </div>
+                                {reviewsImportFeedback && reviewsImportFeedback.blockIndex === index && (
+                                  <div className="space-y-1.5">
+                                    <p className={`text-[11px] font-medium ${reviewsImportFeedback.type === 'success' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                      {reviewsImportFeedback.message}
+                                    </p>
+                                    {(reviewsImportFeedback.candidates || []).map((cand) => (
+                                      <div key={cand.placeId} className="flex items-center gap-2 text-xs rounded-lg border border-amber-200 bg-amber-50 p-2">
+                                        <span className="flex-1 min-w-0">
+                                          <strong className="text-[#10253D]">{cand.name}</strong>
+                                          {cand.rating != null && <span className="text-slate-600"> · {String(cand.rating).replace('.', ',')}★</span>}
+                                          {cand.address && <span className="block truncate text-slate-500">{cand.address}</span>}
+                                        </span>
+                                        <button type="button" disabled={importingReviews}
+                                          onClick={() => void importGoogleReviews(index, { placeId: cand.placeId })}
+                                          className="shrink-0 px-3 py-1.5 rounded-lg bg-[#10253D] text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                                          Usar esta ficha
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                                 {typeof c.rating === 'number' && (
                                   <div className="text-[11px] text-slate-600">
                                     Nota geral: <strong>{c.rating.toFixed(1)}★</strong> (
                                     {typeof c.userRatingCount === 'number' ? c.userRatingCount : 0}{' '}
                                     avaliações no Google)
+                                    {c.googleName ? <> · Ficha: <strong>{String(c.googleName)}</strong></> : null}
                                   </div>
                                 )}
                                 <div className="space-y-1.5">
-                                  <div className="text-[11px] font-medium text-slate-600">
-                                    Avaliações importadas ({((c.reviews as GoogleReviewItem[]) || []).length})
+                                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-600">
+                                    <span>
+                                      Avaliações importadas ({((c.reviews as GoogleReviewItem[]) || []).length})
+                                      {Array.isArray(c.selectedReviewKeys)
+                                        ? ` · ${(c.selectedReviewKeys as string[]).length} selecionada(s) para mostrar`
+                                        : ' · mostrando todas'}
+                                    </span>
+                                    {((c.reviews as GoogleReviewItem[]) || []).length > 0 && (
+                                      <>
+                                        <button type="button"
+                                          onClick={() => updateBlockContent(index, { selectedReviewKeys: undefined })}
+                                          className="font-bold text-[#1677F2] hover:underline cursor-pointer">
+                                          Mostrar todas
+                                        </button>
+                                        <button type="button"
+                                          onClick={() => updateBlockContent(index, { selectedReviewKeys: [] })}
+                                          className="font-bold text-[#1677F2] hover:underline cursor-pointer">
+                                          Não mostrar nenhuma
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
+                                  {((c.reviews as GoogleReviewItem[]) || []).length === 0 && (
+                                    <p className="text-[11px] text-slate-500">
+                                      Nenhuma avaliação incorporada ainda. Cole o link da ficha no Google
+                                      acima (share.google/Maps) e o sistema importa e mostra as avaliações
+                                      automaticamente na prévia e no site.
+                                    </p>
+                                  )}
                                   {((c.reviews as GoogleReviewItem[]) || []).map((rev, rIdx, arr) => (
                                     <div
                                       key={rIdx}
                                       className="p-2 rounded-lg border border-slate-200 bg-white flex items-start justify-between gap-2 text-xs"
                                     >
+                                      <label className="flex items-start gap-2 min-w-0 cursor-pointer" title="Mostrar esta avaliação no site">
+                                        <input
+                                          type="checkbox"
+                                          className="mt-0.5 shrink-0"
+                                          checked={
+                                            !Array.isArray(c.selectedReviewKeys) ||
+                                            (c.selectedReviewKeys as string[]).includes(googleReviewKey(rev))
+                                          }
+                                          onChange={(e) => {
+                                            const all = arr.map((r) => googleReviewKey(r));
+                                            const current = Array.isArray(c.selectedReviewKeys)
+                                              ? (c.selectedReviewKeys as string[])
+                                              : all;
+                                            const key = googleReviewKey(rev);
+                                            const next = e.target.checked
+                                              ? [...new Set([...current, key])]
+                                              : current.filter((k) => k !== key);
+                                            updateBlockContent(index, { selectedReviewKeys: next });
+                                          }}
+                                        />
                                       <div className="min-w-0">
                                         <span className="font-semibold text-[#10253D]">
                                           {rev.authorName} ({rev.rating}★)
@@ -2515,11 +2794,18 @@ export function MinisiteEditorPreview({
                                         )}
                                         <p className="text-slate-600 line-clamp-2">{rev.text}</p>
                                       </div>
+                                      </label>
                                       <button
                                         type="button"
+                                        title="Excluir avaliação importada"
                                         onClick={() =>
                                           updateBlockContent(index, {
                                             reviews: arr.filter((_, i) => i !== rIdx),
+                                            selectedReviewKeys: Array.isArray(c.selectedReviewKeys)
+                                              ? (c.selectedReviewKeys as string[]).filter(
+                                                  (k) => k !== googleReviewKey(rev)
+                                                )
+                                              : undefined,
                                           })
                                         }
                                         className="text-red-500 p-1 cursor-pointer shrink-0"

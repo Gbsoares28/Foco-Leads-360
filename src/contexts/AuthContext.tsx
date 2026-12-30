@@ -440,7 +440,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? json.error
             : gatewayMsg ||
               'Não foi possível concluir a operação agora. Tente novamente em alguns instantes.';
-        throw new Error(msg);
+        const error = new Error(msg) as Error & { candidates?: unknown; status?: number };
+        // Payload estruturado (ex.: candidatas de ficha do Google) para a
+        // tela oferecer a confirmação sem nova requisição.
+        if (Array.isArray(json.candidates)) error.candidates = json.candidates;
+        error.status = response.status;
+        throw error;
       }
       if (parseFailed || !rawText.trim()) {
         throw new Error('Resposta inválida do servidor ao processar a solicitação.');

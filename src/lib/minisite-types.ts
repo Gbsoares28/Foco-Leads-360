@@ -19,6 +19,7 @@ export type MinisiteBlockType =
   | 'endereco_mapa'
   | 'endereco'
   | 'redes_sociais'
+  | 'qr_dinamico'
   | 'pix'
   | 'wifi'
   | 'formulario';
@@ -79,6 +80,25 @@ export interface MinisiteTheme {
     icons?: Record<string, string>;
     style?: '3d' | 'colorido' | 'vetorial' | 'minimalista';
     hidden?: string[];
+    /**
+     * Subtexto de cada tile (linha abaixo do rótulo: número, @, contagem…).
+     * Chave ausente = automático; chave presente (mesmo '') = controle total
+     * do operador — '' deixa o tile sem subtexto.
+     */
+    sublabels?: Record<string, string>;
+    /** Cor da fonte do subtexto (vazio = branco translúcido padrão). */
+    sublabelColor?: string;
+    /** Fonte do subtexto (id de FONT_STYLE_OPTIONS; vazio = padrão do tema). */
+    sublabelFont?: string;
+  };
+  /** Ficha do Google integrada (detectada/importada automaticamente). */
+  googlePlace?: {
+    placeId?: string;
+    name?: string;
+    rating?: number | null;
+    userRatingCount?: number | null;
+    reviewsUri?: string;
+    source?: string;
   };
   /** Redes detectadas (site/bio) ou informadas manualmente. */
   socialLinks?: Array<{ platform: string; url: string; handle?: string; source?: string }>;
@@ -516,13 +536,15 @@ export const BLOCK_CATALOG: Array<{
   {
     type: 'avaliacoes',
     label: 'Avaliações',
-    description: 'Nota no Google e depoimentos importados da ficha do estabelecimento.',
+    description:
+      'Avaliações reais importadas da ficha do Google: cole o link da empresa e o sistema incorpora automaticamente. Você escolhe quais mostrar e se a média geral aparece.',
     defaultContent: {
       title: 'Quem conhece recomenda',
       rating: null,
       userRatingCount: null,
       reviewsUri: '',
       reviews: [],
+      showRatingAverage: true,
     },
   },
   {
@@ -580,6 +602,20 @@ export const BLOCK_CATALOG: Array<{
       youtube: '',
       tiktok: '',
       website: '',
+    },
+  },
+  {
+    type: 'qr_dinamico',
+    label: 'QR codes dinâmicos',
+    description:
+      'Anexa um QR Code dinâmico já criado na aba QR Codes: o código aparece no minisite e as leituras são contadas (destino editável sem trocar o código).',
+    defaultContent: {
+      title: 'Aponte a câmera',
+      description: '',
+      qrCodeId: null,
+      code: '',
+      label: '',
+      destinationUrl: '',
     },
   },
   {
@@ -673,6 +709,10 @@ export function getBlockSummary(block: MinisiteBlockData): string {
       return String(c.address || c.title || 'Endereço e mapa').slice(0, 72);
     case 'redes_sociais':
       return String(c.title || 'Linha de ícones das suas redes');
+    case 'qr_dinamico':
+      return c.label || c.code
+        ? `QR dinâmico · ${String(c.label || c.code)}`
+        : 'QR codes dinâmicos (escolha um QR da aba QR Codes)';
     case 'pix':
       return String(c.pixKey || c.title || 'Chave Pix');
     case 'wifi':
