@@ -10,6 +10,7 @@ import { MinisiteEditorPreview } from './views/MinisiteEditorPreview';
 import { TeamView } from './views/TeamView';
 import { LogsView } from './views/LogsView';
 import { RoadmapModuleView } from './views/RoadmapModuleView';
+import { OperationsView, type OperationModule } from './views/OperationsView';
 import { ProspeccaoView } from './views/ProspeccaoView';
 import { DiagnosticosView } from './views/DiagnosticosView';
 import { CrmPipelineView } from './views/CrmPipelineView';
@@ -271,6 +272,21 @@ function AppRouter() {
     }
     if (currentPath === '/logs') {
       return <LogsView />;
+    }
+
+    const operationModules: Record<string, OperationModule> = {
+      '/propostas': 'propostas',
+      '/whatsapp': 'whatsapp',
+      '/fluxos': 'fluxos',
+      '/agenda': 'agenda',
+      '/projetos': 'projetos',
+      '/clientes': 'clientes',
+      '/cobrancas': 'cobrancas',
+      '/relatorios': 'relatorios',
+      '/integracoes': 'integracoes',
+    };
+    if (operationModules[currentPath]) {
+      return <OperationsView module={operationModules[currentPath]} onNavigate={navigate} />;
     }
 
     const roadmap = ROADMAP_MODULES[currentPath];

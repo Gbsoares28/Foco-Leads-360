@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type SocialNetworkKey = 'instagram' | 'tiktok' | 'youtube' | 'facebook' | 'whatsapp';
+export type SocialNetworkKey = 'instagram' | 'tiktok' | 'youtube' | 'facebook' | 'whatsapp' | 'linkedin' | 'threads' | 'x' | 'pinterest' | 'spotify' | 'kwai';
 
 /** Logo do Instagram com o gradiente oficial (SVG inline, sem imagem externa). */
 export function InstagramLogo({ className = 'w-4 h-4 shrink-0' }: { className?: string }) {
@@ -71,6 +71,23 @@ export function FacebookLogo({ className = 'w-4 h-4 shrink-0' }: { className?: s
   );
 }
 
+
+function simpleLogo(path: string) {
+  return function Logo({ className = 'w-4 h-4 shrink-0' }: { className?: string }) {
+    return (
+      <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+        <path d={path} />
+      </svg>
+    );
+  };
+}
+export const LinkedInLogo = simpleLogo('M20.45 20.45h-3.55v-5.57c0-1.33-.03-3.04-1.85-3.04-1.86 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.47-.9 1.63-1.85 3.36-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12zM7.12 20.45H3.56V9h3.56v11.45zM22.22 0H1.77C.79 0 0 .77 0 1.72v20.55C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.72C24 .77 23.2 0 22.22 0z');
+export const XLogo = simpleLogo('M18.9 2.1h3.68l-8.04 9.19L24 23.9h-7.41l-5.8-7.58-6.64 7.58H.47l8.6-9.83L0 2.1h7.59l5.24 6.93L18.9 2.1zm-1.29 19.6h2.04L6.49 4.16H4.3l13.31 17.54z');
+export const ThreadsLogo = simpleLogo('M12.19 2.1c3.14 0 5.9 1.15 7.92 3.28l-1.7 1.64c-1.62-1.73-3.73-2.62-6.2-2.62-4.6 0-7.72 3.24-7.72 7.6s3.12 7.6 7.72 7.6c2.15 0 4.03-.68 5.44-1.97l1.7 1.64c-1.84 1.68-4.33 2.63-7.14 2.63C6.02 21.9 2 17.85 2 12S6.02 2.1 12.19 2.1zm4.4 7.02c-.62-1.34-1.9-2.13-3.5-2.13-2.06 0-3.58 1.4-3.58 3.33 0 1.99 1.44 3.36 3.42 3.36 1.42 0 2.54-.72 3.04-1.92h-3.02V9.6h5.38c.05.35.08.72.08 1.1 0 3.9-2.42 6.5-5.94 6.5-3.66 0-6.36-2.6-6.36-6.18 0-3.65 2.8-6.28 6.62-6.28 2.58 0 4.6 1.28 5.55 3.5l-1.69.88z');
+export const PinterestLogo = simpleLogo('M12 2C6.48 2 2 6.48 2 12c0 4.08 2.46 7.58 5.96 9.1-.08-.78-.16-1.97.03-2.82l1.2-5.06s-.3-.61-.3-1.51c0-1.42.82-2.47 1.84-2.47.87 0 1.29.65 1.29 1.43 0 .87-.56 2.18-.84 3.39-.24 1.01.5 1.83 1.5 1.83 1.8 0 3.19-1.9 3.19-4.64 0-2.43-1.74-4.12-4.24-4.12a4.4 4.4 0 0 0-4.58 4.41c0 .87.34 1.81.76 2.32.08.1.09.19.07.29l-.28 1.16c-.05.19-.15.23-.35.14-1.31-.61-2.13-2.53-2.13-4.07 0-3.31 2.41-6.36 6.94-6.36 3.64 0 6.47 2.6 6.47 6.07 0 3.62-2.28 6.54-5.45 6.54-1.06 0-2.07-.55-2.41-1.21l-.66 2.5c-.24.92-.88 2.07-1.31 2.77.98.3 2.03.47 3.11.47 5.52 0 10-4.48 10-10S17.52 2 12 2z');
+export const SpotifyLogo = simpleLogo('M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5.12 15.86a.87.87 0 0 1-1.2.29c-3.28-2-7.4-2.46-12.26-1.35a.87.87 0 1 1-.4-1.7c5.32-1.22 9.86-.7 13.57 1.56.4.25.53.79.29 1.2zm1.6-3.56a1.09 1.09 0 0 1-1.5.36c-3.75-2.3-9.47-2.97-13.9-1.63a1.09 1.09 0 0 1-.63-2.08c5.07-1.54 11.36-.79 15.67 1.85.51.31.67 1 .36 1.5zm.13-3.7C14.4 6.95 7.06 6.65 2.83 7.94a1.31 1.31 0 1 1-.77-2.5c4.83-1.47 12.86-1.14 17.93 1.87a1.31 1.31 0 0 1-1.14 2.29z');
+export const KwaiLogo = simpleLogo('M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2.2 5.2v9.6l8-4.8-8-4.8z');
+
 export function renderSocialBrandLogo(
   network: SocialNetworkKey | string,
   className = 'w-4 h-4 shrink-0'
@@ -91,6 +108,18 @@ export function renderSocialBrandLogo(
     case 'facebook':
     case 'botao_facebook':
       return <FacebookLogo className={className} />;
+    case 'linkedin':
+      return <LinkedInLogo className={className} />;
+    case 'threads':
+      return <ThreadsLogo className={className} />;
+    case 'x':
+      return <XLogo className={className} />;
+    case 'pinterest':
+      return <PinterestLogo className={className} />;
+    case 'spotify':
+      return <SpotifyLogo className={className} />;
+    case 'kwai':
+      return <KwaiLogo className={className} />;
     default:
       return null;
   }
@@ -118,5 +147,17 @@ export function normalizeSocialUrl(network: SocialNetworkKey, rawValue: string):
         : `https://youtube.com/@${handle}`;
     case 'facebook':
       return `https://facebook.com/${handle}`;
+    case 'linkedin':
+      return `https://linkedin.com/in/${handle}`;
+    case 'threads':
+      return `https://threads.net/@${handle}`;
+    case 'x':
+      return `https://x.com/${handle}`;
+    case 'pinterest':
+      return `https://pinterest.com/${handle}`;
+    case 'spotify':
+      return `https://open.spotify.com/artist/${handle}`;
+    case 'kwai':
+      return `https://kwai.com/@${handle}`;
   }
 }

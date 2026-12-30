@@ -8,7 +8,7 @@ import { downloadSocialVideo } from '../src/lib/social-import.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('tiles exibem rótulo, marca e subtexto visíveis e enquadrados', () => {
+test('tiles limpos exibem só ícone, rótulo completo e subtexto, sem nome do negócio', () => {
   const html = renderToStaticMarkup(
     React.createElement(MinisiteRenderer, {
       minisite: {
@@ -62,7 +62,7 @@ test('tiles exibem rótulo, marca e subtexto visíveis e enquadrados', () => {
   for (const label of ['WhatsApp', 'Instagram', 'Serviços', 'Vídeos', 'Fotos']) {
     assert.match(html, new RegExp(`>${label}<`), `rótulo ${label} visível no tile`);
   }
-  assert.match(html, /grid-rows-\[auto_1fr_auto_auto\]/);
+  assert.match(html, /grid-rows-\[1fr_auto_auto\]/);
   assert.match(html, /color:#FFFFFF/);
   assert.match(html, /@gabrieltreinadordeanimais/);
   assert.match(html, /\(21\) 96510-7060/);

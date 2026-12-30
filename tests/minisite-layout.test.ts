@@ -115,7 +115,7 @@ test('título em duas linhas, CTA e fonte display por segmento', () => {
   assert.equal(displayFontForSegment('Loja').family, 'Plus Jakarta Sans');
 });
 
-test('tiles: só com destino/dado, grade se adapta, máximo 6', () => {
+test('tiles: só com destino/dado, grade se adapta, máximo 9', () => {
   const full = buildQuickTiles({
     whatsappHref: 'https://wa.me/5511999999999',
     instagramUrl: 'https://www.instagram.com/loja/',
@@ -128,12 +128,12 @@ test('tiles: só com destino/dado, grade se adapta, máximo 6', () => {
     hasGallery: true,
     images: ['/uploads/a.jpg', '/uploads/b.jpg'],
   });
-  assert.equal(full.length, 6);
+  assert.equal(full.length, 8);
   assert.deepEqual(
     full.map((t) => t.kind),
-    ['whatsapp', 'instagram', 'directions', 'reviews', 'hours', 'services']
+    ['whatsapp', 'instagram', 'services', 'videos', 'gallery', 'directions', 'reviews', 'hours']
   );
-  assert.equal(full[3].href, '#avaliacoes');
+  assert.equal(full[6].href, '#avaliacoes');
   assert.equal(full[0].imageUrl, '/uploads/a.jpg');
 
   const minimal = buildQuickTiles({

@@ -73,6 +73,33 @@ export interface MinisiteTheme {
     gallery?: string[];
     services?: string[];
   };
+  /** Personalização dos tiles "Tudo num toque" (vazio = IA/padrão automático). */
+  tileCustomization?: {
+    labels?: Record<string, string>;
+    icons?: Record<string, string>;
+    style?: '3d' | 'colorido' | 'vetorial' | 'minimalista';
+    hidden?: string[];
+  };
+  /** Redes detectadas (site/bio) ou informadas manualmente. */
+  socialLinks?: Array<{ platform: string; url: string; handle?: string; source?: string }>;
+  /** Pix do negócio: só a chave, ou payload QR colado (dinâmico/estático). */
+  pix?: {
+    key?: string;
+    receiverName?: string;
+    city?: string;
+    amount?: number | null;
+    description?: string;
+    qrPayload?: string;
+    showTile?: boolean;
+  };
+  /** QR Code (dinâmico da aba QR Codes ou destino) exibido como botão/tile. */
+  buttonQr?: {
+    qrCodeId?: number | null;
+    code?: string;
+    destinationUrl?: string;
+    label?: string;
+    showTile?: boolean;
+  };
   showOpenBadge?: boolean;
   openBadgeText?: string;
   brandAnalysisSummary?: string;
