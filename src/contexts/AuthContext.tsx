@@ -431,10 +431,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (!response.ok) {
+        const gatewayMsg =
+          response.status === 502 || response.status === 503 || response.status === 504
+            ? 'O servidor demorou demais para responder e a operação não foi concluída. Aguarde alguns segundos e tente novamente — nenhum dado foi perdido.'
+            : '';
         const msg =
-          typeof json.error === 'string'
+          typeof json.error === 'string' && json.error
             ? json.error
-            : `Erro na requisição (${response.status}).`;
+            : gatewayMsg ||
+              'Não foi possível concluir a operação agora. Tente novamente em alguns instantes.';
         throw new Error(msg);
       }
       if (parseFailed || !rawText.trim()) {
@@ -457,7 +462,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (activeToken) headers.set('Authorization', `Bearer ${activeToken}`);
       const response = await fetch(url, { headers });
       if (!response.ok) {
-        throw new Error(`Erro na requisição (${response.status}).`);
+        throw new Error(
+          response.status === 502 || response.status === 503 || response.status === 504
+            ? 'O servidor demorou demais para responder. Aguarde alguns segundos e tente novamente.'
+            : 'Não foi possível concluir a operação agora. Tente novamente em alguns instantes.'
+        );
       }
       return response.blob();
     },

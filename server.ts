@@ -1212,14 +1212,36 @@ app.get(
   }
 );
 
+interface PersistBudget {
+  /** Epoch ms: não iniciar download novo depois disso (evita timeout do proxy). */
+  deadline?: number;
+  /** Chamado quando a mídia fica pendente para a próxima rodada. */
+  onPending?: () => void;
+}
+
+function budgetRemainingMs(budget?: PersistBudget): number | null {
+  if (!budget?.deadline) return null;
+  return budget.deadline - Date.now();
+}
+
 /** Downloads a remote social MP4 into media_assets; failure keeps the remote URL. */
 async function persistSocialVideo(
   url: string,
-  warnings: string[]
+  warnings: string[],
+  budget?: PersistBudget
 ): Promise<string> {
   if (!url || url.startsWith('/uploads/')) return url;
+  const remaining = budgetRemainingMs(budget);
+  if (remaining !== null && remaining < 2500) {
+    budget?.onPending?.();
+    return url;
+  }
   try {
-    const { buf, contentType } = await downloadSocialVideo(url);
+    const { buf, contentType } = await downloadSocialVideo(
+      url,
+      fetch,
+      remaining === null ? 30000 : Math.min(15000, remaining)
+    );
     const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.mp4`;
     await saveMediaAsset({
       filename: fileName,
@@ -1244,13 +1266,23 @@ async function persistSocialVideo(
 /** Downloads a remote social image into media_assets; failure keeps the remote URL. */
 async function persistSocialImage(
   url: string,
-  warnings: string[]
+  warnings: string[],
+  budget?: PersistBudget
 ): Promise<string> {
   if (!url || url.startsWith('/uploads/') || url.startsWith('/src/assets/') || url.startsWith('/assets/')) {
     return url;
   }
+  const remaining = budgetRemainingMs(budget);
+  if (remaining !== null && remaining < 1500) {
+    budget?.onPending?.();
+    return url;
+  }
   try {
-    const { buf, contentType } = await downloadSocialImage(url);
+    const { buf, contentType } = await downloadSocialImage(
+      url,
+      fetch,
+      remaining === null ? 10000 : Math.min(8000, remaining)
+    );
     const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
     const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
     await saveMediaAsset({
@@ -2187,25 +2219,44 @@ app.post(
           .map((vid) => [String(vid.permalink), vid])
       );
       const warnings: string[] = [];
+      // Orçamento de tempo por chamada: baixar até 50 posts (vídeos de até
+      // 30 MB) numa requisição só estourava o timeout do proxy da Vercel/
+      // AI Studio e a tela recebia 502. Agora cada chamada baixa o que cabe
+      // em ~18s, salva o acervo (restante com URL original) e informa
+      // quantas mídias ficaram pendentes; o editor repete a chamada até
+      // completar, reaproveitando o que já foi persistido.
+      let pendingDownloads = 0;
+      const budget: PersistBudget = {
+        deadline: Date.now() + 18000,
+        onPending: () => {
+          pendingDownloads += 1;
+        },
+      };
+      const persistedUrl = (url: string) => (url.startsWith('/uploads/') ? url : '');
       const [persistedImages, persistedVideos] = await Promise.all([
-        mapWithConcurrency(feedImages, 4, async (img) => ({
+        mapWithConcurrency(feedImages, 3, async (img) => ({
           url:
-            (img.permalink && existingImageByPermalink.get(img.permalink)) ||
-            (await persistSocialImage(img.url, warnings)),
+            (img.permalink &&
+              persistedUrl(existingImageByPermalink.get(img.permalink) || '')) ||
+            (await persistSocialImage(img.url, warnings, budget)),
           caption: img.caption || '',
           originUri: img.permalink || '',
         })),
-        mapWithConcurrency(feedVideos, 3, async (vid) => {
+        mapWithConcurrency(feedVideos, 2, async (vid) => {
           const existing = vid.permalink
             ? existingVideoByPermalink.get(vid.permalink)
             : undefined;
+          const existingUrl = existing ? persistedUrl(String(existing.url || '')) : '';
+          const existingPoster = existing
+            ? persistedUrl(String(existing.posterUrl || ''))
+            : '';
           return {
-            url: existing ? String(existing.url || '') : await persistSocialVideo(vid.url, warnings),
-            posterUrl: existing
-              ? String(existing.posterUrl || '')
-              : vid.posterUrl
-                ? await persistSocialImage(vid.posterUrl, warnings)
-                : '',
+            url: existingUrl || (await persistSocialVideo(vid.url, warnings, budget)),
+            posterUrl:
+              existingPoster ||
+              (vid.posterUrl
+                ? await persistSocialImage(vid.posterUrl, warnings, budget)
+                : ''),
             caption: vid.caption || '',
             permalink: vid.permalink || '',
           };
@@ -2265,6 +2316,8 @@ app.post(
           postsImported: distinctPosts,
           videos: mediaPool.videos.length,
           images: mediaPool.images.length,
+          pendingDownloads,
+          complete: pendingDownloads === 0,
           warnings,
         },
       });
