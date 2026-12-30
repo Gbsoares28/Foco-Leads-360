@@ -2,25 +2,37 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Baby,
   Calendar,
   Camera,
-  Clapperboard,
+  Car,
   Check,
+  Clapperboard,
   Clock,
   Copy,
+  Dumbbell,
   ExternalLink,
   Globe,
+  GraduationCap,
+  Hammer,
+  HeartPulse,
   LayoutGrid,
   Link2,
   MapPin,
   Navigation,
+  PawPrint,
+  PenTool,
   Phone,
   QrCode,
+  Scale,
+  Scissors,
   Send,
+  Shirt,
   ShoppingBag,
   Sparkles,
   Star,
   Utensils,
+  UtensilsCrossed,
   Wifi,
   X,
 } from 'lucide-react';
@@ -44,11 +56,14 @@ import {
   displayFontForSegment,
   GALLERY_SECTION_SUBTITLE,
   GALLERY_SECTION_TITLE,
+  nicheForBusiness,
   primaryCtaLabelFor,
   prioritizeRealProfileMedia,
   resolveServicesSubtitle,
   resolveVideosSubtitle,
+  servicesTileLabel,
   splitBrandTitle,
+  tileIconKeyFor,
   withWhatsappMessage,
   type QuickTileKind,
 } from '../lib/minisite-layout';
@@ -542,6 +557,23 @@ export function MinisiteRenderer({
           ? { label: 'Como chegar', href: directionsUrl }
           : null;
 
+  const businessNiche = nicheForBusiness(
+    `${minisite.business?.category || ''} ${minisite.templateId || ''}`,
+    businessDisplayName
+  );
+  const tileBrandName = businessDisplayName.split(/\s*[/|]\s*/)[0].trim();
+  const whatsappDigitsLocal = rawWhatsappDigits.startsWith('55')
+    ? rawWhatsappDigits.slice(2)
+    : rawWhatsappDigits;
+  const whatsappSublabel =
+    whatsappDigitsLocal.length >= 10
+      ? `(${whatsappDigitsLocal.slice(0, 2)}) ${whatsappDigitsLocal.slice(2, -4)}-${whatsappDigitsLocal.slice(-4)}`
+      : '';
+  const instagramHandle = instagramRaw.includes('@')
+    ? instagramRaw.slice(instagramRaw.indexOf('@')).split(/[\s/?#]/)[0]
+    : instagramUrl
+      ? `@${instagramUrl.replace(/\/+$/, '').split('/').pop() || ''}`
+      : '';
   const tiles = buildQuickTiles({
     whatsappHref,
     instagramUrl,
@@ -553,6 +585,20 @@ export function MinisiteRenderer({
     hasVideos: videoItems.length > 0,
     hasGallery: galleryImages.length > 0,
     images: imagePool,
+    servicesLabel: servicesTileLabel(businessNiche),
+    sublabels: {
+      whatsapp: whatsappSublabel,
+      instagram: instagramHandle,
+      directions: address.split(',').slice(0, 2).join(',').trim(),
+      reviews:
+        rating !== null
+          ? `${rating.toFixed(1).replace('.', ',')} no Google`
+          : '',
+      hours: openStatus.label || weekdayDescriptions[0]?.split(':').slice(1).join(':').trim() || '',
+      services: services.length > 0 ? `${services.length} opções` : '',
+      videos: videoItems.length > 0 ? `${videoItems.length} vídeos` : '',
+      gallery: galleryImages.length > 0 ? `${galleryImages.length} fotos` : '',
+    },
   });
 
   const consumed = new Set<MinisiteBlockData>(
@@ -658,26 +704,92 @@ export function MinisiteRenderer({
       </a>
     ) : null;
 
+  // Ícone dominante do tile (padrão dos exemplos de referência): grande,
+  // central, na cor de destaque da identidade; logos oficiais em WhatsApp e
+  // Instagram, símbolo do nicho em Serviços.
+  const tileIconAccent = mixHexColors(secondaryColor, '#FFFFFF', 0.25);
   const tileIcon = (kind: QuickTileKind) => {
-    switch (kind) {
+    const key = tileIconKeyFor(kind, businessNiche);
+    const big = 'w-14 h-14';
+    const themed = (Icon: typeof Sparkles, filled = false) => (
+      <span
+        className="relative flex items-center justify-center w-[68px] h-[68px] rounded-full"
+        style={{
+          background:
+            'radial-gradient(circle at 35% 30%, rgba(255,255,255,0.22), rgba(255,255,255,0.06) 65%)',
+          boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.22), 0 10px 24px rgba(0,0,0,0.35), 0 0 26px ${secondaryColor}55`,
+          color: tileIconAccent,
+        }}
+      >
+        <Icon
+          className={big}
+          strokeWidth={1.5}
+          fill={filled ? tileIconAccent : 'none'}
+          style={{ filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.45))' }}
+        />
+      </span>
+    );
+    switch (key) {
       case 'whatsapp':
-        return <WhatsAppLogo className="w-4 h-4" />;
+        return (
+          <span
+            className="relative flex items-center justify-center w-[68px] h-[68px] rounded-full text-white"
+            style={{
+              background: 'radial-gradient(circle at 35% 30%, #2FE07A, #128C4B 72%)',
+              boxShadow:
+                'inset 0 0 0 1px rgba(255,255,255,0.35), 0 10px 24px rgba(0,0,0,0.35), 0 0 26px rgba(37,211,102,0.45)',
+            }}
+          >
+            <WhatsAppLogo className="w-10 h-10" />
+          </span>
+        );
       case 'instagram':
-        return <InstagramLogo className="w-4 h-4" />;
-      case 'directions':
-        return <Navigation className="w-4 h-4" />;
-      case 'reviews':
-        return <Star className="w-4 h-4" />;
-      case 'hours':
-        return <Clock className="w-4 h-4" />;
-      case 'videos':
-        return <Clapperboard className="w-4 h-4" />;
-      case 'gallery':
-        return <Camera className="w-4 h-4" />;
-      case 'services':
-        return <Sparkles className="w-4 h-4" />;
+        return (
+          <span
+            className="relative flex items-center justify-center w-[68px] h-[68px]"
+            style={{ filter: 'drop-shadow(0 10px 20px rgba(0,0,0,0.45))' }}
+          >
+            <InstagramLogo className="w-16 h-16" />
+          </span>
+        );
+      case 'pin':
+        return themed(MapPin, true);
+      case 'stars':
+        return themed(Star, true);
+      case 'clock':
+        return themed(Clock);
+      case 'clapper':
+        return themed(Clapperboard);
+      case 'camera':
+        return themed(Camera);
+      case 'paw':
+        return themed(PawPrint, true);
+      case 'scissors':
+        return themed(Scissors);
+      case 'tattoo':
+        return themed(PenTool);
+      case 'car':
+        return themed(Car);
+      case 'health':
+        return themed(HeartPulse);
+      case 'food':
+        return themed(UtensilsCrossed);
+      case 'fitness':
+        return themed(Dumbbell);
+      case 'education':
+        return themed(GraduationCap);
+      case 'home':
+        return themed(Hammer);
+      case 'fashion':
+        return themed(Shirt);
+      case 'kids':
+        return themed(Baby);
+      case 'scale':
+        return themed(Scale);
+      case 'sparkles':
+        return themed(Sparkles);
       default:
-        return <LayoutGrid className="w-4 h-4" />;
+        return themed(LayoutGrid);
     }
   };
 
@@ -873,7 +985,7 @@ export function MinisiteRenderer({
             ) : null}
 
             <div className="mt-2.5 grid grid-cols-3 gap-2.5">
-              {tiles.map((tile) => (
+              {tiles.map((tile, tileIdx) => (
                 <a
                   key={tile.kind}
                   href={tile.href}
@@ -882,7 +994,12 @@ export function MinisiteRenderer({
                   aria-label={tile.label}
                   className="relative block aspect-[3/4] rounded-[18px] overflow-hidden"
                   style={{
-                    background: `linear-gradient(160deg, ${primaryColor}, ${mixHexColors(primaryColor, secondaryColor, 0.45)})`,
+                    // Fundo na identidade do negócio: gradiente da paleta do
+                    // tema (alternando o ângulo entre tiles), foto do perfil
+                    // só como textura esmaecida — o ícone domina.
+                    background: `linear-gradient(${tileIdx % 2 === 0 ? 165 : 195}deg, ${mixHexColors(primaryColor, '#000000', 0.42)} 0%, ${mixHexColors(primaryColor, '#000000', 0.12)} 52%, ${mixHexColors(primaryColor, secondaryColor, 0.38)} 100%)`,
+                    boxShadow:
+                      'inset 0 0 0 1px rgba(255,255,255,0.16), 0 8px 20px rgba(0,0,0,0.18)',
                   }}
                 >
                   {tile.imageUrl && (
@@ -892,22 +1009,39 @@ export function MinisiteRenderer({
                       variant="thumb"
                       loading="lazy"
                       referrerPolicy="no-referrer"
-                      className="absolute inset-0 w-full h-full object-cover"
+                      className="absolute inset-0 w-full h-full object-cover opacity-[0.16] saturate-[0.7]"
                       fallback={<span className="absolute inset-0" />}
                     />
                   )}
                   <span
                     className="absolute inset-0 pointer-events-none"
                     style={{
-                      background:
-                        'linear-gradient(180deg, rgba(0,0,0,0.05) 40%, rgba(0,0,0,0.72) 100%)',
+                      background: `radial-gradient(ellipse 90% 55% at 50% 38%, ${secondaryColor}38 0%, transparent 70%), linear-gradient(180deg, rgba(0,0,0,0.22) 0%, transparent 30%, transparent 58%, rgba(0,0,0,0.55) 100%)`,
                     }}
                   />
-                  <span className="absolute top-2 left-2 w-7 h-7 rounded-full bg-white/25 backdrop-blur-md border border-white/30 text-white flex items-center justify-center">
-                    {tileIcon(tile.kind)}
-                  </span>
-                  <span className="absolute left-2.5 right-2 bottom-2.5 text-white text-[13px] font-extrabold leading-tight">
-                    {tile.label}
+                  <span className="relative flex h-full flex-col items-center px-2 pt-2.5 pb-3 text-center">
+                    {tileBrandName && (
+                      <span className="block max-w-full truncate text-[8px] font-bold uppercase tracking-[0.18em] text-white/70">
+                        {tileBrandName}
+                      </span>
+                    )}
+                    <span className="flex flex-1 items-center justify-center py-1">
+                      {tileIcon(tile.kind)}
+                    </span>
+                    <span
+                      className="block text-white text-[15px] font-extrabold leading-tight"
+                      style={{
+                        fontFamily: displayFont.cssStack,
+                        textShadow: '0 2px 10px rgba(0,0,0,0.5)',
+                      }}
+                    >
+                      {tile.label}
+                    </span>
+                    {tile.sublabel && (
+                      <span className="mt-0.5 block max-w-full truncate text-[9.5px] font-semibold text-white/80">
+                        {tile.sublabel}
+                      </span>
+                    )}
                   </span>
                 </a>
               ))}
