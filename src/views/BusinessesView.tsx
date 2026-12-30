@@ -49,6 +49,26 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [creatingForId, setCreatingForId] = useState<number | null>(null);
+  const [googlePlaceId, setGooglePlaceId] = useState('');
+  const [lookupQuery, setLookupQuery] = useState('');
+  const [lookupResults, setLookupResults] = useState<Array<{ source: string; label: string; form: Record<string, string> }>>([]);
+  const [lookupNotes, setLookupNotes] = useState<string[]>([]);
+  const [lookingUp, setLookingUp] = useState(false);
+  const searchBusinessOnline = async () => {
+    setLookingUp(true); setFormError(null);
+    try {
+      const res = await apiFetch<{ results: typeof lookupResults; notes: string[] }>('/api/businesses/search', { method: 'POST', body: JSON.stringify({ query: lookupQuery }) });
+      setLookupResults(res.results || []); setLookupNotes(res.notes || []);
+    } catch (err) { setFormError(err instanceof Error ? err.message : 'Erro ao buscar empresa.'); }
+    finally { setLookingUp(false); }
+  };
+  const applyLookup = (form: Record<string, string>) => {
+    setName(form.name || ''); setCategory(form.category || ''); setCity(form.city || ''); setNeighborhood(form.neighborhood || '');
+    setStateUf((form.state || '').slice(0, 2).toUpperCase()); setAddress(form.address || ''); setPhone(form.phone || '');
+    setWhatsapp(form.whatsapp || ''); setWebsite(form.website || ''); setInstagram(form.instagram || '');
+    setGoogleMapsUrl(form.googleMapsUrl || ''); setGooglePlaceId(form.googlePlaceId || '');
+    setLookupNotes(['Campos preenchidos automaticamente — confira os dados antes de salvar.']);
+  };
   const canEdit = Boolean(profile && !isDemoSession && profile.role !== 'operacional');
   const canDelete = Boolean(profile && !isDemoSession && profile.role === 'administrador');
 
@@ -111,6 +131,7 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
           website,
           instagram,
           googleMapsUrl,
+          googlePlaceId: googlePlaceId || undefined,
           isDemo: editingBusiness?.isDemo ?? effectiveDemo,
         }),
       });
@@ -203,6 +224,20 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
           onSubmit={handleSaveBusiness}
           className="bg-white border border-slate-200 rounded-3xl p-6 space-y-4 shadow-[0_18px_45px_-34px_rgba(15,23,42,0.32)]"
         >
+          <div className="sm:col-span-2 rounded-2xl border border-blue-200 bg-blue-50 p-3 space-y-2">
+            <label className="block text-xs font-extrabold text-[#10253D]">Buscar empresa no Google ou Instagram</label>
+            <div className="flex gap-2">
+              <input type="text" value={lookupQuery} onChange={(e) => setLookupQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); searchBusinessOnline(); } }} placeholder="Nome da empresa + cidade, ou @doinstagram" className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm" />
+              <button type="button" disabled={lookingUp || lookupQuery.trim().length < 2} onClick={searchBusinessOnline} className="px-4 py-2 rounded-lg bg-[#1677F2] text-white text-sm font-bold disabled:opacity-50 cursor-pointer">{lookingUp ? 'Buscando…' : 'Buscar e preencher'}</button>
+            </div>
+            {lookupResults.map((r, i) => (
+              <button key={i} type="button" onClick={() => applyLookup(r.form)} className="block w-full text-left px-3 py-2 rounded-lg bg-white border border-slate-200 text-sm hover:border-[#1677F2] cursor-pointer">
+                <b>{r.label}</b> <span className="text-xs text-slate-500">· {r.source === 'google' ? 'Google' : 'Instagram'} — clique para preencher o formulário</span>
+                <span className="block text-xs text-slate-500">{[r.form.category, r.form.address, r.form.instagram, r.form.website].filter(Boolean).join(' · ')}</span>
+              </button>
+            ))}
+            {lookupNotes.map((n) => <p key={n} className="text-[11px] text-slate-600">{n}</p>)}
+          </div>
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-[#10253D]">
               {editingBusiness ? `Editar: ${editingBusiness.name}` : 'Novo cadastro manual de empresa'}

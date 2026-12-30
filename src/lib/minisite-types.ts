@@ -22,7 +22,11 @@ export type MinisiteBlockType =
   | 'qr_dinamico'
   | 'pix'
   | 'wifi'
-  | 'formulario';
+  | 'formulario'
+  | 'faq'
+  | 'catalogo'
+  | 'whatsapp_botoes'
+  | 'agendamento';
 
 export interface MinisiteTheme {
   primaryColor?: string;
@@ -120,6 +124,14 @@ export interface MinisiteTheme {
     label?: string;
     showTile?: boolean;
   };
+  /** Plano comercial atribuído ao minisite/cliente. */
+  planId?: 'essencial' | 'negocio' | 'pro';
+  /** Controle tipográfico por papel (fonte, tamanho, cor, peso). */
+  typography?: Record<string, { fontFamily?: string; sizeScale?: number; color?: string; weight?: number }>;
+  /** Crédito/propaganda no rodapé; ocultável em plano sem propaganda. */
+  credit?: { hidden?: boolean; text?: string; url?: string };
+  announcement?: { text?: string; actionLabel?: string; actionUrl?: string };
+  fixedAction?: { type?: 'whatsapp'|'route'|'catalog'|'schedule'; label?: string; url?: string };
   showOpenBadge?: boolean;
   openBadgeText?: string;
   brandAnalysisSummary?: string;
@@ -130,6 +142,7 @@ export interface MinisiteTheme {
 export interface MinisiteSeo {
   title?: string;
   description?: string;
+  image?: string;
   noIndex?: boolean;
 }
 
@@ -652,6 +665,10 @@ export const BLOCK_CATALOG: Array<{
       destinationWhatsapp: '',
     },
   },
+  { type:'whatsapp_botoes', label:'Botões de WhatsApp (plano)', description:'Botões com mensagens prontas; Negócio até 3, Pro até 5 com números por setor.', defaultContent:{title:'Fale com a gente',buttons:[{label:'Pedir orçamento',phone:'',message:'Olá! Quero um orçamento.'}]} },
+  { type:'catalogo', label:'Catálogo com pedido no WhatsApp', description:'Itens com selo de destaque e botão de pedido pelo WhatsApp.', defaultContent:{title:'Catálogo',items:[{name:'Item',description:'',price:'',badge:'Novidade',image:''}]} },
+  { type:'faq', label:'Perguntas frequentes', description:'Negócio até 5 perguntas; Pro até 15.', defaultContent:{title:'Perguntas frequentes',items:[{question:'Como funciona?',answer:''}]} },
+  { type:'agendamento', label:'Agendamento por link', description:'Negócio 1 botão; Pro até 3 por serviço/profissional.', defaultContent:{title:'Agende seu horário',buttons:[{label:'Agendar',url:'https://'}]} },
 ];
 
 export function getBlockLabel(blockType: string): string {
@@ -719,6 +736,10 @@ export function getBlockSummary(block: MinisiteBlockData): string {
       return String(c.networkName || c.title || 'Wi-Fi');
     case 'formulario':
       return String(c.title || 'Formulário de contato');
+    case 'faq': return String(c.title || 'Perguntas frequentes');
+    case 'catalogo': return String(c.title || 'Catálogo');
+    case 'whatsapp_botoes': return String(c.title || 'Botões de WhatsApp');
+    case 'agendamento': return String(c.title || 'Agendamento');
     default:
       return String(c.title || c.label || 'Bloco');
   }

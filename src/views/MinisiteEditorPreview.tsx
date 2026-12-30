@@ -33,6 +33,7 @@ import { StatusIndicator } from '../components/StatusIndicator';
 import { MinisiteRenderer, type RenderableMinisite } from '../components/MinisiteRenderer';
 import { ResilientImage } from '../components/ResilientImage';
 import { TilesPixSocialEditor } from './editor/TilesPixSocialEditor';
+import { PlansTypographyEditor } from './editor/PlansTypographyEditor';
 import { clearImageCacheForPlace, preloadImageBatch } from '../lib/image-cache';
 import {
   FacebookLogo,
@@ -1907,6 +1908,8 @@ export function MinisiteEditorPreview({
                 </div>
               </div>
 
+              <PlansTypographyEditor theme={theme} setTheme={setTheme} markDirty={markDirty} seo={seo} setSeo={setSeo} minisiteId={minisiteId} slug={slug || minisite.slug} apiFetch={apiFetch} />
+
               <TilesPixSocialEditor
                 theme={theme}
                 setTheme={setTheme}
@@ -3246,6 +3249,38 @@ export function MinisiteEditorPreview({
                                 </div>
                               </div>
                             )}
+
+
+                            {['whatsapp_botoes','agendamento','faq','catalogo'].includes(block.blockType) && (() => {
+                              const listKey = block.blockType === 'faq' || block.blockType === 'catalogo' ? 'items' : 'buttons';
+                              const list = Array.isArray(c[listKey]) ? c[listKey] as Array<Record<string, unknown>> : [];
+                              const fields: Record<string, Array<[string,string]>> = {
+                                whatsapp_botoes: [['label','Texto do botão'],['sector','Setor (Pro)'],['phone','Número do setor (Pro)'],['message','Mensagem pronta']],
+                                agendamento: [['label','Texto do botão'],['url','Link da agenda']],
+                                faq: [['question','Pergunta'],['answer','Resposta']],
+                                catalogo: [['name','Nome do item'],['description','Descrição'],['price','Preço'],['badge','Selo (Novidade/Oferta/Mais pedido ou personalizado no Pro)'],['badgeColor','Cor do selo (Pro, #RRGGBB)'],['image','Imagem (URL)']],
+                              };
+                              const updateList = (next: Array<Record<string, unknown>>) => updateBlockContent(index, { [listKey]: next });
+                              return (
+                                <div className="space-y-2.5">
+                                  <div><label className="block text-[11px] font-medium text-slate-600 mb-1">Título da seção</label>
+                                    <input type="text" value={String(c.title || '')} onChange={(e) => updateBlockContent(index, { title: e.target.value })} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" /></div>
+                                  {list.map((item, itemIdx) => (
+                                    <div key={itemIdx} className="rounded-xl border border-slate-200 p-2.5 space-y-2">
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                        {fields[block.blockType].map(([field, label]) => (
+                                          <div key={field}><label className="block text-[11px] font-medium text-slate-600 mb-1">{label}</label>
+                                            <input type="text" value={String(item[field] || '')} onChange={(e) => updateList(list.map((it, i) => i === itemIdx ? { ...it, [field]: e.target.value } : it))} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" /></div>
+                                        ))}
+                                      </div>
+                                      <button type="button" onClick={() => updateList(list.filter((_, i) => i !== itemIdx))} className="text-[11px] font-bold text-red-600 cursor-pointer">Remover item</button>
+                                    </div>
+                                  ))}
+                                  <button type="button" onClick={() => updateList([...list, {}])} className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer">+ Adicionar item</button>
+                                  <p className="text-[11px] text-slate-500">Limites do plano são aplicados automaticamente no site publicado.</p>
+                                </div>
+                              );
+                            })()}
 
                             {block.blockType === 'formulario' && (
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

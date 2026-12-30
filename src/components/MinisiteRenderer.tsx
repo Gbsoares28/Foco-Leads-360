@@ -100,6 +100,7 @@ import {
 } from './SocialIcons';
 import { resolvePixPayload } from '../lib/pix-brcode';
 import QRCode from 'qrcode';
+import { buildContactWhatsappMessage, clampToPlan, planFeatures, resolveBadge, safeTypographyStyle, TYPOGRAPHY_ROLES } from '../lib/plans';
 
 export interface RenderableMinisite {
   id?: number;
@@ -112,6 +113,7 @@ export interface RenderableMinisite {
     title?: string;
     description?: string;
     noIndex?: boolean;
+    image?: string;
   };
   business: {
     name?: string;
@@ -305,7 +307,7 @@ function SectionHeader({
           {eyebrow}
         </div>
         <h2
-          className="mt-1 text-[28px] leading-[1.05] font-extrabold tracking-tight"
+          data-typo="sectionTitle" className="mt-1 text-[28px] leading-[1.05] font-extrabold tracking-tight"
           style={{ color: textColor, fontFamily: displayFontStack }}
         >
           {title}
@@ -317,7 +319,7 @@ function SectionHeader({
           ) : null}
         </h2>
         {subtitle ? (
-          <p className="mt-1.5 text-sm leading-relaxed" style={{ color: mutedTextColor }}>
+          <p data-typo="sectionSubtitle" className="mt-1.5 text-sm leading-relaxed" style={{ color: mutedTextColor }}>
             {subtitle}
           </p>
         ) : null}
@@ -416,10 +418,9 @@ export function MinisiteRenderer({
   compact?: boolean;
   publicPage?: boolean;
 }) {
-  void publicPage;
   const reducedMotion = usePrefersReducedMotion();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [formState, setFormState] = useState({ name: '', message: '' });
+  const [formState, setFormState] = useState({ name: '', phone: '', service: '', message: '' });
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDay, setScheduleDay] = useState(0);
@@ -487,6 +488,33 @@ export function MinisiteRenderer({
     `${minisite.business?.category || ''} ${minisite.templateId || ''}`
   );
   const bodyFontStack = getResolvedFontStack(theme.fontFamily) || "'Plus Jakarta Sans', system-ui, sans-serif";
+  const features = planFeatures(theme.planId);
+  const typoCss = TYPOGRAPHY_ROLES.map(([role]) => {
+    const raw = theme.typography?.[role]; if (!raw) return '';
+    const t = safeTypographyStyle(raw); const sel = `.ms-root [data-typo="${role}"]`;
+    const rules: string[] = [];
+    if (t.fontFamily) rules.push(`font-family:${getResolvedFontStack(t.fontFamily)} !important`);
+    if (t.color) rules.push(`color:${t.color} !important`);
+    if (t.weight) rules.push(`font-weight:${t.weight} !important`);
+    if (t.sizeScale !== 1) rules.push(`font-size:calc(1em * ${t.sizeScale}) !important`);
+    return rules.length ? `${sel}{${rules.join(';')}}` : '';
+  }).join('\n');
+  const trackMetric = (target: string, label: string, eventType = 'click') => {
+    if (!publicPage || !minisite.slug) return;
+    const payload = JSON.stringify({ eventType, target, label });
+    try {
+      if (navigator.sendBeacon) navigator.sendBeacon(`/api/public/site/${encodeURIComponent(minisite.slug)}/events`, new Blob([payload], { type: 'application/json' }));
+      else void fetch(`/api/public/site/${encodeURIComponent(minisite.slug)}/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true });
+    } catch { /* métrica nunca quebra o site */ }
+  };
+  const onRootClick = (event: React.MouseEvent) => {
+    const el = (event.target as HTMLElement).closest('a,button') as HTMLElement | null;
+    if (!el || el.dataset.metricSkip) return;
+    const label = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+    const href = el.getAttribute('href') || '';
+    const target = el.dataset.metricTarget || (href.includes('wa.me') ? 'whatsapp' : href.includes('instagram') ? 'instagram' : href.startsWith('#') ? href.slice(1) : el.tagName.toLowerCase());
+    trackMetric(target, label || target);
+  };
 
   const blocks = useMemo(
     () => [...(minisite.blocks || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
@@ -627,14 +655,14 @@ export function MinisiteRenderer({
       description: String(b.content?.description || ''),
       price: String(b.content?.price || ''),
       duration: String(b.content?.duration || ''),
-      image: String(b.content?.image || ''),
+      image: String(b.content?.image || ''), badge: String(b.content?.badge || ''), badgeColor: String(b.content?.badgeColor || ''),
     })),
     ...servicesFromList.map((item) => ({
       name: String(item.name || 'Serviço'),
       description: String(item.description || ''),
       price: String(item.price || ''),
       duration: String(item.duration || ''),
-      image: String(item.image || ''),
+      image: String(item.image || ''), badge: String(item.badge || ''), badgeColor: String(item.badgeColor || ''),
     })),
   ].filter((svc) => svc.name.trim());
   const sectionTitleBlock = visible.find((b) => b.blockType === 'titulo_secao');
@@ -912,13 +940,22 @@ export function MinisiteRenderer({
   };
 
   const sectionClass = compact ? 'px-5 py-8' : 'px-6 py-12';
-  const hasFixedBar = Boolean(whatsappHref || fallbackPrimary);
+  const hasFixedBar = Boolean((whatsappHref || fallbackPrimary) && (!theme.planId || features.fixedAction !== 'none'));
 
   return (
     <div
-      className="relative flex flex-col min-h-full w-full max-w-[480px] mx-auto"
+      className="ms-root relative flex flex-col min-h-full w-full max-w-[480px] mx-auto" onClick={onRootClick}
       style={{ backgroundColor, color: textColor, fontFamily: bodyFontStack }}
     >
+      {typoCss && <style>{typoCss}</style>}
+      {features.announcementBar && theme.announcement?.text && (
+        <div className="relative z-40 flex items-center justify-center gap-3 px-4 py-2.5 text-center text-[13px] font-bold" style={{ backgroundColor: secondaryColor, color: pickReadableTextColor(secondaryColor) }}>
+          <span>{theme.announcement.text}</span>
+          {features.announcementAction && theme.announcement.actionLabel && theme.announcement.actionUrl && (
+            <a href={theme.announcement.actionUrl} target="_blank" rel="noopener noreferrer" data-metric-target="announcement" className="shrink-0 rounded-full bg-black/15 px-3 py-1 underline">{theme.announcement.actionLabel}</a>
+          )}
+        </div>
+      )}
       {/* ---------- Hero ---------- */}
       <header
         className={`relative overflow-hidden flex flex-col ${
@@ -997,7 +1034,7 @@ export function MinisiteRenderer({
               fallback={<span className="hidden" />}
             />
           )}
-          <h1
+          <h1 data-typo="heroTitle"
             className="text-[44px] leading-[0.98] font-extrabold text-white"
             style={{
               fontFamily: displayFont.cssStack,
@@ -1015,7 +1052,7 @@ export function MinisiteRenderer({
             )}
           </h1>
           {heroSubtitle && (
-            <p className="mt-3 text-[15px] leading-relaxed text-white/92 max-w-[340px]">
+            <p data-typo="heroSubtitle" className="mt-3 text-[15px] leading-relaxed text-white/92 max-w-[340px]">
               {heroSubtitle}
             </p>
           )}
@@ -1145,7 +1182,7 @@ export function MinisiteRenderer({
                       {tileIcon(tile.kind)}
                     </span>
                     <span
-                      className="block w-full max-w-full whitespace-nowrap font-extrabold leading-tight tracking-tight"
+                      data-typo="tileLabel" className="block w-full max-w-full whitespace-nowrap font-extrabold leading-tight tracking-tight"
                       style={{
                         color: '#FFFFFF',
                         fontSize: tile.label.length > 10
@@ -1160,7 +1197,7 @@ export function MinisiteRenderer({
                       {tile.label}
                     </span>
                     <span
-                      className="mt-0.5 block max-w-full truncate text-[9.5px] font-semibold"
+                      data-typo="tileSublabel" className="mt-0.5 block max-w-full truncate text-[9.5px] font-semibold"
                       style={{
                         color:
                           theme.tileCustomization?.sublabelColor || 'rgba(255,255,255,0.85)',
@@ -1429,7 +1466,8 @@ export function MinisiteRenderer({
                     }}
                   />
                   <span className="absolute left-0 right-0 bottom-0 p-5">
-                    <span className="block text-white text-xl font-extrabold leading-tight">
+                    {(() => { const badge = resolveBadge(theme.planId, svc.badge, svc.badgeColor); return badge ? <span className="mb-2 inline-block rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white" style={{ backgroundColor: badge.color || primaryColor }}>{badge.text}</span> : null; })()}
+                    <span data-typo="cardTitle" className="block text-white text-xl font-extrabold leading-tight">
                       {svc.name}
                     </span>
                     {svc.description && (
@@ -1996,7 +2034,7 @@ export function MinisiteRenderer({
 
             if (block.blockType === 'formulario') {
               const targetPhone = String(c.destinationWhatsapp || rawWhatsappDigits).replace(/\D/g, '');
-              const waMsg = `Olá! Meu nome é ${formState.name || 'Cliente'}. ${formState.message}`;
+              const waMsg = buildContactWhatsappMessage({ businessName: heroTitle, service: formState.service || String(c.service || ''), name: formState.name, phone: formState.phone, message: formState.message });
               const waUrl = targetPhone
                 ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(waMsg)}`
                 : whatsappHref || '#';
@@ -2019,6 +2057,8 @@ export function MinisiteRenderer({
                     className="w-full px-4 py-3 rounded-2xl border text-sm bg-transparent"
                     style={{ borderColor, color: textColor }}
                   />
+                  <input type="tel" value={formState.phone} onChange={(e) => setFormState((s) => ({ ...s, phone: e.target.value }))} placeholder="Telefone / WhatsApp para retorno" aria-label="Telefone para retorno" className="w-full px-4 py-3 rounded-2xl border text-sm bg-transparent" style={{ borderColor, color: textColor }} />
+                  <input type="text" value={formState.service} onChange={(e) => setFormState((s) => ({ ...s, service: e.target.value }))} placeholder={String(c.servicePlaceholder || 'Serviço que você procura')} aria-label="Serviço procurado" className="w-full px-4 py-3 rounded-2xl border text-sm bg-transparent" style={{ borderColor, color: textColor }} />
                   <textarea
                     rows={2}
                     value={formState.message}
@@ -2032,7 +2072,7 @@ export function MinisiteRenderer({
                     href={waUrl}
                     target={waUrl !== '#' ? '_blank' : undefined}
                     rel="noopener noreferrer"
-                    className={pillClass}
+                    className={pillClass} data-metric-target="formulario" onClick={() => trackMetric('formulario', String(c.title || 'Formulário'), 'form_submit')}
                     style={{ backgroundColor: WHATSAPP_GREEN, color: '#FFFFFF' }}
                   >
                     <Send className="w-4 h-4" />
@@ -2040,6 +2080,49 @@ export function MinisiteRenderer({
                   </a>
                 </div>
               );
+            }
+
+
+            if (block.blockType === 'whatsapp_botoes') {
+              const buttons = clampToPlan(Array.isArray(c.buttons) ? c.buttons as Array<Record<string, unknown>> : [], features.whatsappButtons);
+              if (!buttons.length) return null;
+              return (<div key={key} className="rounded-[20px] p-5 space-y-2.5" style={cardStyle}>
+                <div data-typo="cardTitle" className="text-base font-extrabold" style={{ color: textColor }}>{String(c.title || 'Fale com a gente')}</div>
+                {buttons.map((b, i) => { const phone = String((features.whatsappSectorNumbers ? b.phone : '') || rawWhatsappDigits).replace(/\D/g, ''); const href = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(String(b.message || whatsappDefaultMessage))}` : '#';
+                  return <a key={i} href={href} target="_blank" rel="noopener noreferrer" data-metric-target={`whatsapp-botao-${i+1}`} className={pillClass} style={{ backgroundColor: WHATSAPP_GREEN, color: '#fff' }}><WhatsAppLogo className="w-4 h-4" /><span>{String(b.label || 'WhatsApp')}{features.whatsappSectorNumbers && b.sector ? ` · ${String(b.sector)}` : ''}</span></a>; })}
+              </div>);
+            }
+            if (block.blockType === 'agendamento') {
+              const buttons = clampToPlan(Array.isArray(c.buttons) ? c.buttons as Array<Record<string, unknown>> : [], features.schedulingButtons);
+              if (!buttons.length) return null;
+              return (<div key={key} className="rounded-[20px] p-5 space-y-2.5" style={cardStyle}>
+                <div data-typo="cardTitle" className="text-base font-extrabold" style={{ color: textColor }}>{String(c.title || 'Agende seu horário')}</div>
+                {buttons.map((b, i) => <a key={i} href={validateCommercialLink(String(b.url || '')) || '#'} target="_blank" rel="noopener noreferrer" data-metric-target={`agendamento-${i+1}`} className={pillClass} style={softStyle}><Calendar className="w-4 h-4" /><span>{String(b.label || 'Agendar')}</span></a>)}
+              </div>);
+            }
+            if (block.blockType === 'faq') {
+              const items = clampToPlan(Array.isArray(c.items) ? c.items as Array<Record<string, unknown>> : [], features.faqLimit);
+              if (!items.length) return null;
+              return (<div key={key} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
+                <div data-typo="cardTitle" className="text-base font-extrabold" style={{ color: textColor }}>{String(c.title || 'Perguntas frequentes')}</div>
+                {items.map((item, i) => <details key={i} className="rounded-2xl border px-4 py-3" style={{ borderColor }}><summary className="cursor-pointer text-sm font-bold" style={{ color: textColor }}>{String(item.question || '')}</summary><p data-typo="body" className="mt-2 text-sm leading-relaxed" style={{ color: mutedTextColor }}>{String(item.answer || '')}</p></details>)}
+              </div>);
+            }
+            if (block.blockType === 'catalogo') {
+              const items = Array.isArray(c.items) ? c.items as Array<Record<string, unknown>> : [];
+              if (!items.length) return null;
+              return (<div key={key} id="catalogo" className="space-y-3">
+                <div data-typo="cardTitle" className="text-lg font-extrabold px-1" style={{ color: textColor }}>{String(c.title || 'Catálogo')}</div>
+                {items.map((item, i) => { const badge = resolveBadge(theme.planId, item.badge, item.badgeColor); const msg = buildContactWhatsappMessage({ businessName: heroTitle, service: `Pedido pelo catálogo: ${String(item.name || '')}${item.price ? ` (${String(item.price)})` : ''}` }); const href = rawWhatsappDigits ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(msg)}` : '#';
+                  return (<div key={i} className="rounded-[20px] p-4" style={cardStyle}>
+                    {Boolean(item.image) && <ResilientImage src={String(item.image)} alt={String(item.name || '')} variant="gallery" className="mb-3 h-40 w-full rounded-2xl object-cover" fallback={<span className="hidden" />} />}
+                    {badge && <span className="mb-2 inline-block rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white" style={{ backgroundColor: badge.color || primaryColor }}>{badge.text}</span>}
+                    <div data-typo="cardTitle" className="font-extrabold" style={{ color: textColor }}>{String(item.name || '')}</div>
+                    {Boolean(item.description) && <p data-typo="body" className="mt-1 text-sm" style={{ color: mutedTextColor }}>{String(item.description)}</p>}
+                    {Boolean(item.price) && <p className="mt-1 font-extrabold" style={{ color: primaryColor }}>{String(item.price)}</p>}
+                    {features.catalogWhatsappOrder && <a href={href} target="_blank" rel="noopener noreferrer" data-metric-target="catalogo-pedido" onClick={() => trackMetric('catalogo-pedido', String(item.name || 'Catálogo'), 'catalog_order')} className={`${pillClass} mt-3`} style={{ backgroundColor: WHATSAPP_GREEN, color: '#fff' }}><WhatsAppLogo className="w-4 h-4" /> Pedir pelo WhatsApp</a>}
+                  </div>); })}
+              </div>);
             }
 
             if (block.blockType === 'texto') {
@@ -2069,7 +2152,7 @@ export function MinisiteRenderer({
         className="px-6 pt-2 text-center"
         style={{ paddingBottom: hasFixedBar ? 112 : 32 }}
       >
-        <p className="text-sm font-extrabold" style={{ color: textColor, fontFamily: displayFont.cssStack }}>
+        <p data-typo="footer" className="text-sm font-extrabold" style={{ color: textColor, fontFamily: displayFont.cssStack }}>
           {heroTitle}
         </p>
         {heroSubtitle && (
@@ -2077,15 +2160,18 @@ export function MinisiteRenderer({
             {heroSubtitle}
           </p>
         )}
-        <a
-          href="https://www.instagram.com/feedemfoco360/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-3 inline-block text-[11px] font-medium hover:underline"
-          style={{ color: mutedTextColor }}
-        >
-          @feedemfoco360 - Desenvolvido e criado
-        </a>
+        {!(features.removeCredit && theme.credit?.hidden) && (
+          <a
+            href={theme.credit?.url || 'https://www.instagram.com/feedemfoco360/'}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-typo="credit"
+            className="mt-3 inline-block text-[11px] font-medium hover:underline"
+            style={{ color: mutedTextColor }}
+          >
+            {theme.credit?.text || '@feedemfoco360 - Desenvolvido e criado'}
+          </a>
+        )}
       </footer>
 
       {/* ---------- Barra fixa inferior ---------- */}
@@ -2100,7 +2186,14 @@ export function MinisiteRenderer({
               boxShadow: '0 16px 40px rgba(15,23,42,0.22)',
             }}
           >
-            {primaryButton(
+            {features.fixedAction === 'choice' && theme.fixedAction?.type && theme.fixedAction.type !== 'whatsapp' ? (
+              <a data-metric-target="fixed-action" href={theme.fixedAction.url || (theme.fixedAction.type === 'route' ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || heroTitle)}` : theme.fixedAction.type === 'catalog' ? '#catalogo' : whatsappHref || '#')}
+                target={theme.fixedAction.type === 'catalog' ? undefined : '_blank'} rel="noopener noreferrer"
+                className="flex-1 min-w-0 h-12 inline-flex items-center justify-center gap-2 px-4 rounded-full text-sm font-extrabold overflow-hidden"
+                style={{ backgroundColor: primaryColor, color: pickReadableTextColor(primaryColor) }}>
+                <span className="truncate">{theme.fixedAction.label || ({ route: 'Como chegar', catalog: 'Ver catálogo', schedule: 'Agendar' } as Record<string, string>)[theme.fixedAction.type]}</span>
+              </a>
+            ) : primaryButton(
               'flex-1 min-w-0 h-12 inline-flex items-center justify-center gap-2 px-4 rounded-full text-sm font-extrabold cursor-pointer overflow-hidden',
               buttonLabels.fixedPrimary
             )}
