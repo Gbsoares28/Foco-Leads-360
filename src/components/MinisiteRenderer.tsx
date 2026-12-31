@@ -414,10 +414,18 @@ export function MinisiteRenderer({
   minisite,
   compact = false,
   publicPage = false,
+  onEditTarget,
 }: {
   minisite: RenderableMinisite;
   compact?: boolean;
   publicPage?: boolean;
+  /**
+   * Modo editor (pré-visualização de construção/publicação): clicar num
+   * elemento chama onEditTarget com o alvo (ex.: 'cover', 'logo',
+   * 'block:produto_servico:0:name', 'tiles:whatsapp', 'credit') em vez de
+   * seguir links/botões. Ausente no minisite público — visual intacto.
+   */
+  onEditTarget?: (target: string) => void;
 }) {
   const reducedMotion = usePrefersReducedMotion();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -507,6 +515,15 @@ export function MinisiteRenderer({
       if (navigator.sendBeacon) navigator.sendBeacon(`/api/public/site/${encodeURIComponent(minisite.slug)}/events`, new Blob([payload], { type: 'application/json' }));
       else void fetch(`/api/public/site/${encodeURIComponent(minisite.slug)}/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true });
     } catch { /* métrica nunca quebra o site */ }
+  };
+  const editMode = Boolean(onEditTarget);
+  const onRootClickCapture = (event: React.MouseEvent) => {
+    if (!onEditTarget) return;
+    const el = (event.target as HTMLElement).closest('[data-edit-target]') as HTMLElement | null;
+    if (!el?.dataset.editTarget) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onEditTarget(el.dataset.editTarget);
   };
   const onRootClick = (event: React.MouseEvent) => {
     const el = (event.target as HTMLElement).closest('a,button') as HTMLElement | null;
@@ -945,10 +962,13 @@ export function MinisiteRenderer({
 
   return (
     <div
-      className="ms-root relative flex flex-col min-h-full w-full max-w-[480px] mx-auto" onClick={onRootClick}
+      className="ms-root relative flex flex-col min-h-full w-full max-w-[480px] mx-auto" onClick={onRootClick} onClickCapture={editMode ? onRootClickCapture : undefined}
       style={{ backgroundColor, color: textColor, fontFamily: bodyFontStack }}
     >
-      {typoCss && <style>{typoCss}</style>}
+{typoCss && <style>{typoCss}</style>}
+      {editMode && (
+        <style>{`.ms-root [data-edit-target]{cursor:pointer}.ms-root [data-edit-target]:hover{outline:2px dashed rgba(22,119,242,.85);outline-offset:-2px}`}</style>
+      )}
       {features.announcementBar && theme.announcement?.text && (
         <div className="relative z-40 flex items-center justify-center gap-3 px-4 py-2.5 text-center text-[13px] font-bold" style={{ backgroundColor: secondaryColor, color: pickReadableTextColor(secondaryColor) }}>
           <span>{theme.announcement.text}</span>
@@ -959,6 +979,7 @@ export function MinisiteRenderer({
       )}
       {/* ---------- Hero ---------- */}
       <header
+        data-edit-target="cover"
         className={`relative overflow-hidden flex flex-col ${
           compact ? 'min-h-[600px]' : 'min-h-[92svh]'
         }`}
@@ -1005,7 +1026,7 @@ export function MinisiteRenderer({
           }}
         />
 
-        <div className="relative z-10 flex flex-wrap items-center gap-2 px-5 pt-5">
+        <div data-edit-target="hero-badges" className="relative z-10 flex flex-wrap items-center gap-2 px-5 pt-5">
           {minisite.status === 'demonstracao' && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold text-white bg-white/20 backdrop-blur-md border border-white/30">
               Demonstração
@@ -1024,6 +1045,7 @@ export function MinisiteRenderer({
 
         <div className="relative z-10 mt-auto px-6 pb-8 pt-24 text-center flex flex-col items-center">
           {logoImage && (
+            <span data-edit-target="logo" className="inline-flex">
             <ResilientImage
               src={logoImage}
               alt={heroTitle}
@@ -1034,8 +1056,9 @@ export function MinisiteRenderer({
               }`}
               fallback={<span className="hidden" />}
             />
+            </span>
           )}
-          <h1 data-typo="heroTitle"
+          <h1 data-edit-target="hero-title" data-typo="heroTitle"
             className="text-[44px] leading-[0.98] font-extrabold text-white"
             style={{
               fontFamily: displayFont.cssStack,
@@ -1053,7 +1076,7 @@ export function MinisiteRenderer({
             )}
           </h1>
           {heroSubtitle && (
-            <p data-typo="heroSubtitle" className="mt-3 text-[15px] leading-relaxed text-white/92 max-w-[340px]">
+            <p data-edit-target="hero-subtitle" data-typo="heroSubtitle" className="mt-3 text-[15px] leading-relaxed text-white/92 max-w-[340px]">
               {heroSubtitle}
             </p>
           )}
@@ -1070,7 +1093,7 @@ export function MinisiteRenderer({
               ))}
             </div>
           )}
-          <div className="mt-6 w-full flex flex-col gap-2.5">
+          <div data-edit-target="hero-buttons" className="mt-6 w-full flex flex-col gap-2.5">
             {primaryButton(
               'w-full min-w-0 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-full text-[15px] font-extrabold shadow-lg cursor-pointer overflow-hidden'
             )}
@@ -1084,7 +1107,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Tudo num toque ---------- */}
       {tiles.length > 0 && (
-        <section className={sectionClass} aria-label="Tudo num toque">
+        <section data-edit-target="tiles" className={sectionClass} aria-label="Tudo num toque">
           <SectionHeader
             eyebrow="Acesso rápido"
             title="Tudo num"
@@ -1143,6 +1166,7 @@ export function MinisiteRenderer({
             <div className="mt-2.5 grid grid-cols-3 gap-2.5">
               {tiles.map((tile, tileIdx) => (
                 <a
+                  data-edit-target={`tiles:${tile.kind}`}
                   key={tile.kind}
                   href={tile.href}
                   target={tile.external ? '_blank' : undefined}
@@ -1219,7 +1243,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Pix (QR + copia e cola) ---------- */}
       {pixPayload && (
-        <section id="pix" className={`${sectionClass} pt-0`} aria-label="Pagamento via Pix">
+        <section data-edit-target="pix" id="pix" className={`${sectionClass} pt-0`} aria-label="Pagamento via Pix">
           <div className="rounded-[24px] p-5 text-center" style={cardStyle}>
             <div className="flex items-center justify-center gap-2 font-extrabold" style={{ color: textColor, fontFamily: displayFont.cssStack }}>
               <Diamond className="w-5 h-5" style={{ color: '#0F766E' }} /> Pagar com Pix
@@ -1256,7 +1280,7 @@ export function MinisiteRenderer({
       {/* ---------- Avaliações no Google ---------- */}
       {/* Média desligada pelo operador: mostra só as avaliações escolhidas. */}
       {(rating !== null || reviewItems.length > 0) && (
-        <section id="avaliacoes" className={`${sectionClass} pt-0`} aria-label="Avaliações no Google">
+        <section data-edit-target="block:avaliacoes_google:0" id="avaliacoes" className={`${sectionClass} pt-0`} aria-label="Avaliações no Google">
           {showAverage && rating !== null && (
           <div className="rounded-[24px] p-5" style={cardStyle}>
             <div className="flex items-center gap-4">
@@ -1388,7 +1412,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Serviços / Trabalhos ---------- */}
       {services.length > 0 && (
-        <section id="servicos" className={`${sectionClass} pt-0`} aria-label="Serviços">
+        <section data-edit-target="services" id="servicos" className={`${sectionClass} pt-0`} aria-label="Serviços">
           <SectionHeader
             eyebrow="Serviços"
             title={String(sectionTitleBlock?.content?.title || 'O que oferecemos')}
@@ -1423,6 +1447,7 @@ export function MinisiteRenderer({
                 .filter((item) => item.url);
               return (
                 <button
+                  data-edit-target={`service:${idx}:image`}
                   key={`${svc.name}-${idx}`}
                   type="button"
                   aria-label={`Ver ${svc.name}`}
@@ -1468,11 +1493,11 @@ export function MinisiteRenderer({
                   />
                   <span className="absolute left-0 right-0 bottom-0 p-5">
                     {(() => { const badge = resolveBadge(theme.planId, svc.badge, svc.badgeColor); return badge ? <span className="mb-2 inline-block rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white" style={{ backgroundColor: badge.color || primaryColor }}>{badge.text}</span> : null; })()}
-                    <span data-typo="cardTitle" className="block text-white text-xl font-extrabold leading-tight">
+                    <span data-edit-target={`service:${idx}:name`} data-typo="cardTitle" className="block text-white text-xl font-extrabold leading-tight">
                       {svc.name}
                     </span>
                     {svc.description && (
-                      <span className="mt-1 block text-white/85 text-sm leading-relaxed line-clamp-2">
+                      <span data-edit-target={`service:${idx}:description`} className="mt-1 block text-white/85 text-sm leading-relaxed line-clamp-2">
                         {svc.description}
                       </span>
                     )}
@@ -1503,7 +1528,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Vídeos ---------- */}
       {profileVideos.length > 0 && (
-        <section id="videos" className={`${sectionClass} pt-0`} aria-label="Vídeos">
+        <section data-edit-target="media:videos" id="videos" className={`${sectionClass} pt-0`} aria-label="Vídeos">
           <SectionHeader
             eyebrow="Vídeos do perfil"
             title={resolveVideosTitle(String(videosBlock?.content?.title || ''), {
@@ -1527,6 +1552,7 @@ export function MinisiteRenderer({
           >
             {profileVideos.map((video, idx) => (
               <article
+                data-edit-target="media:videos"
                 key={`${video.url}-${idx}`}
                 className="relative w-[68%] shrink-0 snap-start aspect-[3/4] rounded-[24px] overflow-hidden bg-black"
                 style={{ boxShadow: '0 12px 30px rgba(15,23,42,0.18)' }}
@@ -1564,7 +1590,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Galeria ---------- */}
       {galleryImages.length > 0 && (
-        <section id="galeria" className={`${sectionClass} pt-0`} aria-label="Galeria de fotos">
+        <section data-edit-target="media:gallery" id="galeria" className={`${sectionClass} pt-0`} aria-label="Galeria de fotos">
           <SectionHeader
             eyebrow="Galeria"
             title={String(galleryBlock?.content?.title || GALLERY_SECTION_TITLE)}
@@ -1584,6 +1610,7 @@ export function MinisiteRenderer({
           >
             {galleryImages.map((img, idx) => (
               <button
+                data-edit-target="media:gallery"
                 key={`${img.url}-${idx}`}
                 type="button"
                 aria-label={img.caption || `Foto ${idx + 1} de ${heroTitle}`}
@@ -1630,7 +1657,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Sobre ---------- */}
       {textBlocks.length > 0 && (
-        <section className={`${sectionClass} pt-0`} aria-label="Sobre">
+        <section data-edit-target="block:texto:0" className={`${sectionClass} pt-0`} aria-label="Sobre">
           <SectionHeader
             eyebrow="Sobre"
             title={String(textBlocks[0].content?.title || 'Sobre nós')}
@@ -1642,6 +1669,7 @@ export function MinisiteRenderer({
           <div className="mt-4 space-y-3">
             {textBlocks.map((block, idx) => (
               <p
+                data-edit-target={`block:texto:${idx}:body`}
                 key={block.id ?? block.clientKey ?? idx}
                 className="text-[15px] leading-relaxed whitespace-pre-line"
                 style={{ color: textColor }}
@@ -1655,7 +1683,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Horários + Onde fica ---------- */}
       {(weekdayDescriptions.length > 0 || address || directionsUrl) && (
-        <section id="horarios" className={`${sectionClass} pt-0`} aria-label="Horários e localização">
+        <section data-edit-target="hours-address" id="horarios" className={`${sectionClass} pt-0`} aria-label="Horários e localização">
           <SectionHeader
             eyebrow="Visite a gente"
             title="Horários e"
@@ -1667,7 +1695,7 @@ export function MinisiteRenderer({
           />
           <div className="mt-5 grid grid-cols-2 gap-2.5">
             {weekdayDescriptions.length > 0 && (
-              <div className="rounded-[20px] p-4" style={cardStyle}>
+              <div data-edit-target="block:horarios:0" className="rounded-[20px] p-4" style={cardStyle}>
                 <div className="flex items-center gap-2 text-sm font-extrabold" style={{ color: textColor }}>
                   <Clock className="w-4 h-4 shrink-0" style={{ color: primaryColor }} />
                   Horários
@@ -1698,6 +1726,7 @@ export function MinisiteRenderer({
             )}
             {(address || directionsUrl) && (
               <a
+                data-edit-target="block:endereco_mapa:0:address"
                 href={directionsUrl || '#'}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -1719,6 +1748,7 @@ export function MinisiteRenderer({
 
           {(address || directionsUrl) && (
             <a
+              data-edit-target="block:endereco_mapa:0:address"
               href={directionsUrl || '#'}
               target="_blank"
               rel="noopener noreferrer"
@@ -1766,6 +1796,7 @@ export function MinisiteRenderer({
             <div className="mt-3 flex flex-wrap gap-2">
               {phoneRaw && (
                 <a
+                  data-edit-target="profile:phone"
                   href={phoneHref}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border"
                   style={{ borderColor, color: textColor, backgroundColor: surfaceColor }}
@@ -1776,6 +1807,7 @@ export function MinisiteRenderer({
               )}
               {websiteUrl && (
                 <a
+                  data-edit-target="profile:website"
                   href={websiteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -1793,8 +1825,9 @@ export function MinisiteRenderer({
 
       {/* ---------- Blocos extras (fora do padrão, mesmo sistema visual) ---------- */}
       {extraBlocks.length > 0 && (
-        <section className={`${sectionClass} pt-0 space-y-3`} aria-label="Mais informações">
+        <section data-edit-target="extra-blocks" className={`${sectionClass} pt-0 space-y-3`} aria-label="Mais informações">
           {extraBlocks.map((block, idx) => {
+            const editTarget = `block:${block.blockType}:${extraBlocks.slice(0, idx).filter((b) => b.blockType === block.blockType).length}`;
             const c = block.content || {};
             const key = block.id ?? block.clientKey ?? `${block.blockType}-${idx}`;
             const pillClass =
@@ -1818,7 +1851,7 @@ export function MinisiteRenderer({
               const url = validateCommercialLink(String(c.url || '')) || '#';
               return (
                 <a
-                  key={key}
+                  key={key} data-edit-target={editTarget}
                   href={url}
                   target={url !== '#' ? '_blank' : undefined}
                   rel="noopener noreferrer"
@@ -1851,7 +1884,7 @@ export function MinisiteRenderer({
               const href = rawTarget ? normalizeSocialUrl(meta.key, rawTarget) : '#';
               return (
                 <a
-                  key={key}
+                  key={key} data-edit-target={editTarget}
                   href={href}
                   target={href !== '#' ? '_blank' : undefined}
                   rel="noopener noreferrer"
@@ -1866,7 +1899,7 @@ export function MinisiteRenderer({
 
             if (block.blockType === 'titulo_secao') {
               return (
-                <div key={key} className="pt-4">
+                <div key={key} data-edit-target={editTarget} className="pt-4">
                   <SectionHeader
                     eyebrow="Mais"
                     title={String(c.title || 'Informações')}
@@ -1910,7 +1943,7 @@ export function MinisiteRenderer({
               ].filter(Boolean) as Array<{ label: string; href: string; icon: React.ReactNode }>;
               if (links.length === 0) return null;
               return (
-                <div key={key} className="pt-2">
+                <div key={key} data-edit-target={editTarget} className="pt-2">
                   <p
                     className="text-center text-[11px] font-extrabold uppercase tracking-[0.18em]"
                     style={{ color: primaryColor }}
@@ -1940,7 +1973,7 @@ export function MinisiteRenderer({
             if (block.blockType === 'qr_dinamico') {
               return (
                 <DynamicQrBlock
-                  key={key}
+                  key={key} data-edit-target={editTarget}
                   code={String(c.code || '').trim()}
                   title={String(c.title || 'Aponte a câmera')}
                   description={String(c.description || '')}
@@ -1957,7 +1990,7 @@ export function MinisiteRenderer({
             if (block.blockType === 'pix') {
               const pixKey = String(c.pixKey || '');
               return (
-                <div key={key} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
+                <div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
                   <div className="flex items-center gap-2 text-base font-extrabold" style={{ color: textColor }}>
                     <QrCode className="w-4 h-4" style={{ color: primaryColor }} />
                     {String(c.title || 'Pagamento via Pix')}
@@ -2004,7 +2037,7 @@ export function MinisiteRenderer({
               const network = String(c.networkName || '');
               const password = String(c.password || '');
               return (
-                <div key={key} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
+                <div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
                   <div className="flex items-center gap-2 text-base font-extrabold" style={{ color: textColor }}>
                     <Wifi className="w-4 h-4" style={{ color: primaryColor }} />
                     {String(c.title || 'Wi-Fi para clientes')}
@@ -2040,7 +2073,7 @@ export function MinisiteRenderer({
                 ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(waMsg)}`
                 : whatsappHref || '#';
               return (
-                <div key={key} className="rounded-[20px] p-5 space-y-3" style={cardStyle}>
+                <div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5 space-y-3" style={cardStyle}>
                   <div className="text-base font-extrabold" style={{ color: textColor }}>
                     {String(c.title || 'Solicitar orçamento')}
                   </div>
@@ -2087,7 +2120,7 @@ export function MinisiteRenderer({
             if (block.blockType === 'whatsapp_botoes') {
               const buttons = clampToPlan(Array.isArray(c.buttons) ? c.buttons as Array<Record<string, unknown>> : [], features.whatsappButtons);
               if (!buttons.length) return null;
-              return (<div key={key} className="rounded-[20px] p-5 space-y-2.5" style={cardStyle}>
+              return (<div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5 space-y-2.5" style={cardStyle}>
                 <div data-typo="cardTitle" className="text-base font-extrabold" style={{ color: textColor }}>{String(c.title || 'Fale com a gente')}</div>
                 {buttons.map((b, i) => { const phone = String((features.whatsappSectorNumbers ? b.phone : '') || rawWhatsappDigits).replace(/\D/g, ''); const href = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(String(b.message || whatsappDefaultMessage))}` : '#';
                   return <a key={i} href={href} target="_blank" rel="noopener noreferrer" data-metric-target={`whatsapp-botao-${i+1}`} className={pillClass} style={{ backgroundColor: WHATSAPP_GREEN, color: '#fff' }}><WhatsAppLogo className="w-4 h-4" /><span>{String(b.label || 'WhatsApp')}{features.whatsappSectorNumbers && b.sector ? ` · ${String(b.sector)}` : ''}</span></a>; })}
@@ -2096,7 +2129,7 @@ export function MinisiteRenderer({
             if (block.blockType === 'agendamento') {
               const buttons = clampToPlan(Array.isArray(c.buttons) ? c.buttons as Array<Record<string, unknown>> : [], features.schedulingButtons);
               if (!buttons.length) return null;
-              return (<div key={key} className="rounded-[20px] p-5 space-y-2.5" style={cardStyle}>
+              return (<div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5 space-y-2.5" style={cardStyle}>
                 <div data-typo="cardTitle" className="text-base font-extrabold" style={{ color: textColor }}>{String(c.title || 'Agende seu horário')}</div>
                 {buttons.map((b, i) => <a key={i} href={validateCommercialLink(String(b.url || '')) || '#'} target="_blank" rel="noopener noreferrer" data-metric-target={`agendamento-${i+1}`} className={pillClass} style={softStyle}><Calendar className="w-4 h-4" /><span>{String(b.label || 'Agendar')}</span></a>)}
               </div>);
@@ -2104,7 +2137,7 @@ export function MinisiteRenderer({
             if (block.blockType === 'faq') {
               const items = clampToPlan(Array.isArray(c.items) ? c.items as Array<Record<string, unknown>> : [], features.faqLimit);
               if (!items.length) return null;
-              return (<div key={key} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
+              return (<div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
                 <div data-typo="cardTitle" className="text-base font-extrabold" style={{ color: textColor }}>{String(c.title || 'Perguntas frequentes')}</div>
                 {items.map((item, i) => <details key={i} className="rounded-2xl border px-4 py-3" style={{ borderColor }}><summary className="cursor-pointer text-sm font-bold" style={{ color: textColor }}>{String(item.question || '')}</summary><p data-typo="body" className="mt-2 text-sm leading-relaxed" style={{ color: mutedTextColor }}>{String(item.answer || '')}</p></details>)}
               </div>);
@@ -2112,7 +2145,7 @@ export function MinisiteRenderer({
             if (block.blockType === 'catalogo') {
               const items = Array.isArray(c.items) ? c.items as Array<Record<string, unknown>> : [];
               if (!items.length) return null;
-              return (<div key={key} id="catalogo" className="space-y-3">
+              return (<div key={key} data-edit-target={editTarget} id="catalogo" className="space-y-3">
                 <div data-typo="cardTitle" className="text-lg font-extrabold px-1" style={{ color: textColor }}>{String(c.title || 'Catálogo')}</div>
                 {items.map((item, i) => { const badge = resolveBadge(theme.planId, item.badge, item.badgeColor); const msg = buildContactWhatsappMessage({ businessName: heroTitle, service: `Pedido pelo catálogo: ${String(item.name || '')}${item.price ? ` (${String(item.price)})` : ''}` }); const href = rawWhatsappDigits ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(msg)}` : '#';
                   return (<div key={i} className="rounded-[20px] p-4" style={cardStyle}>
@@ -2130,7 +2163,7 @@ export function MinisiteRenderer({
               const body = String(c.body || '').trim();
               if (!body) return null;
               return (
-                <div key={key} className="rounded-[20px] p-5" style={cardStyle}>
+                <div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5" style={cardStyle}>
                   {Boolean(c.title) && (
                     <p className="text-base font-extrabold mb-1.5" style={{ color: textColor }}>
                       {String(c.title)}
@@ -2150,6 +2183,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Rodapé ---------- */}
       <footer
+        data-edit-target="footer"
         className="px-6 pt-2 text-center"
         style={{ paddingBottom: hasFixedBar ? 112 : 32 }}
       >
@@ -2166,6 +2200,7 @@ export function MinisiteRenderer({
             href={resolveCreditUrl(theme.credit?.url)}
             target="_blank"
             rel="noopener noreferrer"
+            data-edit-target="credit"
             data-typo="credit"
             className="mt-3 inline-block text-[11px] font-medium hover:underline"
             style={{ color: mutedTextColor }}
@@ -2177,7 +2212,7 @@ export function MinisiteRenderer({
 
       {/* ---------- Barra fixa inferior ---------- */}
       {hasFixedBar && (
-        <div className="sticky bottom-3 z-30 px-4 pointer-events-none">
+        <div data-edit-target="fixed-bar" className="sticky bottom-3 z-30 px-4 pointer-events-none">
           <div
             className="pointer-events-auto flex gap-2 p-2 rounded-[28px]"
             style={{

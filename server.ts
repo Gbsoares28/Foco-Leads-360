@@ -64,10 +64,21 @@ import {
 } from './src/db/operations-repositories.ts';
 import {
   candidateUrlsForDetection,
+  classifySocialUrl,
   extractSocialLinks,
   mergeSocialLinks,
+  SOCIAL_PLATFORM_LABELS,
   type DetectedSocialLink,
+  type SocialPlatform as SocialLinkPlatform,
 } from './src/lib/social-links.ts';
+import {
+  buildResearchField,
+  extractBusinessDataFromHtml,
+  type ExtractedBusinessData,
+  type ResearchField,
+  type ResearchResult,
+} from './src/lib/business-research.ts';
+import { GoogleGenAI } from '@google/genai';
 import { MINISITE_STATUSES, USER_ROLES } from './src/db/schema.ts';
 import {
   optionalAuthOrDemo,
@@ -3782,11 +3793,42 @@ function applyGooglePlaceToBlocks(
   return { blocks: next, reviewsImported: reviews.length, reviewBlockContent: reviewBlock.content };
 }
 
+type BusinessPatch = NonNullable<
+  Parameters<typeof updateMinisiteFull>[0]['businessPatch']
+>;
+
+/** Preenche o bloco de horários se vazio; cria o bloco se não existir. */
+function applyHoursToBlocks(
+  blocks: MinisiteBlockInput[],
+  weekdayDescriptions: string[]
+): MinisiteBlockInput[] {
+  if (!weekdayDescriptions.length) return blocks;
+  const next = blocks.map((b) => ({ ...b, content: { ...(b.content || {}) } }));
+  const hours = next.find((b) => b.blockType === 'horarios');
+  if (hours) {
+    const current = hours.content.weekdayDescriptions;
+    if (!Array.isArray(current) || current.length === 0) {
+      hours.content = { ...hours.content, weekdayDescriptions };
+    }
+  } else {
+    next.push({
+      blockType: 'horarios',
+      visible: true,
+      content: { title: 'Horário de funcionamento', weekdayDescriptions },
+    });
+  }
+  return next;
+}
+
 async function integrateGooglePlaceIntoMinisite(params: {
   detail: Awaited<ReturnType<typeof getMinisiteDetail>>;
   place: GooglePlaceCandidate;
   sourceLink?: string;
   socialLinks?: DetectedSocialLink[];
+  /** Campos da pesquisa expandida importados automaticamente (sem conflito). */
+  businessPatch?: BusinessPatch;
+  /** Horários importados automaticamente (bloco vazio/inexistente). */
+  hoursWeekdayDescriptions?: string[];
   actorId: number;
 }) {
   const detail = params.detail!;
@@ -3800,11 +3842,17 @@ async function integrateGooglePlaceIntoMinisite(params: {
     params.place,
     params.sourceLink || ''
   );
+  const blocks = params.hoursWeekdayDescriptions?.length
+    ? applyHoursToBlocks(applied.blocks, params.hoursWeekdayDescriptions)
+    : applied.blocks;
   cachePlacePhotos(params.place.placeId, params.place.photos);
   const refreshed = await updateMinisiteFull({
     minisiteId: detail.id,
     title: detail.title,
     templateId: detail.templateId,
+    ...(params.businessPatch && Object.keys(params.businessPatch).length > 0
+      ? { businessPatch: params.businessPatch }
+      : {}),
     theme: {
       ...theme,
       ...(params.socialLinks ? { socialLinks: params.socialLinks } : {}),
@@ -3818,10 +3866,10 @@ async function integrateGooglePlaceIntoMinisite(params: {
       },
     },
     seo: (detail.seo || {}) as Record<string, unknown>,
-    blocks: applied.blocks,
+    blocks,
     actorId: params.actorId,
   });
-  return { refreshed, ...applied };
+  return { refreshed, ...applied, blocks };
 }
 
 // Importa a ficha do Google a partir do link colado no bloco de
@@ -3946,9 +3994,8 @@ app.post(
   }
 );
 
-// ---- DETECÇÃO DE REDES SOCIAIS (site/bio públicos) ----
-// Analisa apenas páginas públicas que a própria empresa divulga (site
-// oficial e link da bio) e extrai links de TikTok/YouTube/Facebook/etc.
+// Leitura de páginas públicas que a própria empresa divulga (site
+// oficial e link da bio), com proteção contra hosts privados.
 // Sem scraping de perfil de terceiro e sem dados não públicos.
 function isPrivateHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -3980,6 +4027,164 @@ async function fetchPublicPage(url: string): Promise<string> {
   }
 }
 
+// ---- PESQUISA EXPANDIDA DA EMPRESA (internet + outras redes) ----
+// Fontes, em ordem de confiança: (a) ficha do Google Places confiante;
+// (b) HTML público do site oficial/link da bio/site da ficha (JSON-LD,
+// tel:, wa.me, sameAs); (c) pesquisa web via Gemini com grounding do
+// Google Search, aceitando só campo com sourceUrl válido. Campo vazio
+// importa automático; igual é ignorado; diferente vira conflito para
+// aprovação lado a lado no editor — nunca sobrescreve o cadastro.
+
+interface ResearchCandidate {
+  field: string;
+  value: string;
+  source: string;
+  sourceUrl?: string;
+}
+
+const GEMINI_RESEARCH_SOURCE = 'Pesquisa na internet (Google Search)';
+const RESEARCH_FIELD_ORDER = [
+  'name', 'category', 'address', 'phone', 'whatsapp', 'website', 'instagram', 'hours',
+];
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** Valida um campo vindo da pesquisa web; sem fonte válida, descarta. */
+function sanitizeGeminiCandidate(raw: unknown): ResearchCandidate | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  const field = String(item.field || '').trim();
+  const sourceUrl = String(item.sourceUrl || '').trim();
+  if (!isHttpUrl(sourceUrl)) return null;
+  let value = Array.isArray(item.value)
+    ? item.value.map((v) => String(v).trim()).filter(Boolean).join('\n')
+    : String(item.value || '').trim();
+  if (!value || value.length > 1000) return null;
+
+  if (field.startsWith('social:')) {
+    const platform = field.slice('social:'.length) as SocialLinkPlatform;
+    if (!(platform in SOCIAL_PLATFORM_LABELS)) return null;
+    const link = classifySocialUrl(value);
+    if (!link || link.platform !== platform) return null;
+    value = link.url;
+  } else if (RESEARCH_FIELD_ORDER.includes(field)) {
+    if (field === 'website') {
+      const url = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+      if (!isHttpUrl(url)) return null;
+      value = url;
+    } else if (field === 'whatsapp') {
+      const digits = value.replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 15) return null;
+      value = digits;
+    } else if (field === 'phone') {
+      if (value.replace(/\D/g, '').length < 8) return null;
+    } else if (field === 'instagram') {
+      const link = classifySocialUrl(value);
+      const handle = link?.platform === 'instagram'
+        ? link.handle
+        : /^@?[\w.]{2,30}$/.test(value)
+          ? `@${value.replace(/^@/, '')}`
+          : '';
+      if (!handle) return null;
+      value = handle;
+    }
+  } else {
+    return null;
+  }
+  return { field, value, source: GEMINI_RESEARCH_SOURCE, sourceUrl };
+}
+
+/**
+ * Pesquisa web ampla via Gemini com grounding do Google Search.
+ * Só devolve campos com sourceUrl http(s) válido; sem chave ou com
+ * erro, devolve a limitação e a rota segue com as outras fontes.
+ */
+async function researchBusinessOnWeb(params: {
+  name: string;
+  instagram: string;
+  address: string;
+  website: string;
+}): Promise<{ candidates: ResearchCandidate[]; limitation?: string }> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return {
+      candidates: [],
+      limitation:
+        ' Pesquisa web ampla indisponível: GEMINI_API_KEY não configurada no backend.',
+    };
+  }
+  const known = [
+    params.name && `Nome: ${params.name}`,
+    params.instagram && `Instagram: ${params.instagram}`,
+    params.address && `Endereço/cidade conhecidos: ${params.address}`,
+    params.website && `Site conhecido: ${params.website}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const prompt = `Pesquise na internet esta empresa brasileira e encontre dados públicos dela:
+${known}
+
+Busque: outras redes sociais (TikTok, YouTube, Facebook, LinkedIn, Threads, X, Pinterest, Spotify, Kwai), site oficial, endereço físico, telefone, WhatsApp, horários de funcionamento, categoria do negócio e Instagram.
+
+Responda SOMENTE com JSON válido neste formato, sem texto fora do JSON:
+{"fields":[{"field":"address","value":"...","sourceUrl":"https://..."}]}
+
+Regras obrigatórias:
+- field só pode ser: name, category, address, phone, whatsapp, website, instagram, hours ou social:<plataforma> (ex.: social:tiktok).
+- Para social:<plataforma> e website, value é a URL completa do perfil/site.
+- Para whatsapp, value são só os dígitos com DDI (ex.: 5521999990000).
+- Para instagram, value é o @handle.
+- Para hours, value são as linhas de horário separadas por \\n.
+- Inclua um campo SOMENTE se ele aparecer nos resultados da busca, com sourceUrl sendo a URL exata da página onde o dado foi encontrado.
+- Nunca invente, nunca complete de memória e omita o que não encontrar. Se não encontrar nada confiável, responda {"fields":[]}.`;
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  // Mesma lista de modelos já usada em src/lib/gemini.ts.
+  const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  let lastError: unknown = null;
+  for (const model of models) {
+    try {
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: { tools: [{ googleSearch: {} }], temperature: 0.1 },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Tempo esgotado na pesquisa web.')), 35000)
+        ),
+      ]);
+      const text = String(response.text || '');
+      const start = text.indexOf('{');
+      const end = text.lastIndexOf('}');
+      if (start < 0 || end <= start) return { candidates: [] };
+      const parsed = JSON.parse(text.slice(start, end + 1)) as { fields?: unknown[] };
+      const candidates = (Array.isArray(parsed.fields) ? parsed.fields : [])
+        .map(sanitizeGeminiCandidate)
+        .filter((c): c is ResearchCandidate => c !== null);
+      return { candidates };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  console.error('Pesquisa web (Gemini) falhou:', lastError);
+  return {
+    candidates: [],
+    limitation:
+      ' Pesquisa web ampla indisponível agora (Gemini/Google Search); foram usadas só as demais fontes.',
+  };
+}
+
 app.post(
   '/api/minisites/:id/detect-networks',
   requireAuth,
@@ -3994,18 +4199,37 @@ app.post(
       const theme = (detail.theme || {}) as Record<string, unknown>;
       const extraText = [req.body?.extraText, business.instagram, business.website]
         .filter(Boolean).join(' ');
+      const bioLink = String(req.body?.bioLink || '').trim();
       const urls = candidateUrlsForDetection({
         website: String(req.body?.website || business.website || ''),
-        bioLink: String(req.body?.bioLink || ''),
+        bioLink,
         extraText,
       });
       const detected: DetectedSocialLink[] = [...extractSocialLinks(extraText, 'texto-publico')];
       const analyzed: string[] = [];
-      for (const url of urls) {
+      const htmlExtractions: Array<{
+        url: string;
+        label: string;
+        data: ExtractedBusinessData;
+      }> = [];
+      const readPublicPage = async (url: string, label: string, sourceTag: string) => {
+        // Perfil de rede social não é página da empresa para extrair dados.
+        if (analyzed.includes(url) || classifySocialUrl(url)) return false;
         const html = await fetchPublicPage(url);
-        if (!html) continue;
+        if (!html) return false;
         analyzed.push(url);
-        detected.push(...extractSocialLinks(html, url.includes('linktr') || url.includes('bio') ? 'link-da-bio' : 'site-oficial'));
+        const data = extractBusinessDataFromHtml(html, url);
+        htmlExtractions.push({ url, label, data });
+        for (const link of data.socialLinks) detected.push({ ...link, source: sourceTag });
+        return true;
+      };
+      for (const url of urls) {
+        const isBio = bioLink && url.includes(bioLink.replace(/^https?:\/\//i, '').split('/')[0]);
+        await readPublicPage(
+          url,
+          isBio ? 'Link da bio' : 'Site oficial',
+          isBio ? 'link-da-bio' : 'site-oficial'
+        );
       }
       // Varredura no Google (Places API oficial): a empresa já tem ficha?
       // Com confiança, integra avaliações/nota/horários automaticamente e
@@ -4031,12 +4255,12 @@ app.post(
             googlePlace =
               (await getPlaceDetailsById(match.confident.placeId).catch(() => null)) ||
               match.confident;
-            if (googlePlace.website && !urls.includes(googlePlace.website)) {
-              const html = await fetchPublicPage(googlePlace.website);
-              if (html) {
-                analyzed.push(googlePlace.website);
-                detected.push(...extractSocialLinks(html, 'site-na-ficha-google'));
-              }
+            if (googlePlace.website) {
+              await readPublicPage(
+                googlePlace.website,
+                'Site oficial (ficha do Google)',
+                'site-na-ficha-google'
+              );
             }
           } else {
             googleCandidates = match.candidates;
@@ -4049,8 +4273,176 @@ app.post(
         }
       }
 
+      // Pesquisa web ampla (Gemini + Google Search). Se descobrir um
+      // site oficial ainda não lido, lê o HTML dele também.
+      const webResearch = await researchBusinessOnWeb({
+        name: String(business.name || googlePlace?.name || ''),
+        instagram: String(business.instagram || ''),
+        address: String(business.address || googlePlace?.formattedAddress || ''),
+        website: String(req.body?.website || business.website || googlePlace?.website || ''),
+      });
+      const discoveredWebsite = webResearch.candidates.find((c) => c.field === 'website')?.value;
+      if (discoveredWebsite && !analyzed.includes(discoveredWebsite)) {
+        await readPublicPage(
+          discoveredWebsite,
+          'Site oficial encontrado na pesquisa',
+          'site-oficial'
+        );
+      }
+
+      // Candidatos por campo, em ordem de confiança:
+      // ficha do Google > HTML público > pesquisa web.
+      const googleSource = 'Ficha do Google (Places)';
+      const googleSourceUrl = googlePlace?.googleMapsUri || googlePlace?.reviewsUri || undefined;
+      const candidateTiers: ResearchCandidate[][] = [];
+      if (googlePlace) {
+        const tier: ResearchCandidate[] = [];
+        const push = (field: string, value: string) => {
+          if (value.trim()) tier.push({ field, value: value.trim(), source: googleSource, sourceUrl: googleSourceUrl });
+        };
+        push('name', googlePlace.name || '');
+        if (googlePlace.category && googlePlace.category !== 'Empresa local') {
+          push('category', googlePlace.category);
+        }
+        push('address', googlePlace.formattedAddress || '');
+        push('phone', googlePlace.phone || '');
+        push('whatsapp', googlePlace.whatsappCandidate || '');
+        push('website', googlePlace.website || '');
+        if (googlePlace.weekdayDescriptions?.length) {
+          push('hours', googlePlace.weekdayDescriptions.join('\n'));
+        }
+        candidateTiers.push(tier);
+      }
+      for (const extraction of htmlExtractions) {
+        const tier: ResearchCandidate[] = [];
+        const d = extraction.data;
+        const push = (field: string, value?: string) => {
+          if (value?.trim()) {
+            tier.push({ field, value: value.trim(), source: extraction.label, sourceUrl: extraction.url });
+          }
+        };
+        push('name', d.name);
+        push('category', d.category);
+        push('address', d.address);
+        push('phone', d.phone);
+        push('whatsapp', d.whatsapp);
+        push('website', d.website);
+        push('instagram', d.instagram);
+        if (d.hours?.length) push('hours', d.hours.join('\n'));
+        candidateTiers.push(tier);
+      }
+      candidateTiers.push(webResearch.candidates.filter((c) => !c.field.startsWith('social:')));
+
+      const fieldCandidates = new Map<string, ResearchCandidate>();
+      for (const tier of candidateTiers) {
+        for (const candidate of tier) {
+          if (!fieldCandidates.has(candidate.field)) fieldCandidates.set(candidate.field, candidate);
+        }
+      }
+
+      // Redes sociais candidatas (HTML público > pesquisa web).
+      const socialCandidates = new Map<
+        SocialLinkPlatform,
+        { link: DetectedSocialLink; source: string; sourceUrl?: string }
+      >();
+      for (const extraction of htmlExtractions) {
+        for (const link of extraction.data.socialLinks) {
+          if (!socialCandidates.has(link.platform)) {
+            socialCandidates.set(link.platform, {
+              link,
+              source: extraction.label,
+              sourceUrl: extraction.url,
+            });
+          }
+        }
+      }
+      for (const candidate of webResearch.candidates) {
+        if (!candidate.field.startsWith('social:')) continue;
+        const link = classifySocialUrl(candidate.value);
+        if (link && !socialCandidates.has(link.platform)) {
+          socialCandidates.set(link.platform, {
+            link: { ...link, source: 'pesquisa-internet' },
+            source: candidate.source,
+            sourceUrl: candidate.sourceUrl,
+          });
+          detected.push({ ...link, source: 'pesquisa-internet' });
+        }
+      }
+
+      // Classificação contra o cadastro atual.
+      const blocks = (detail.blocks || []).map((b) => ({
+        blockType: b.blockType,
+        visible: b.visible,
+        content: (b.content || {}) as Record<string, unknown>,
+      }));
+      const hoursBlock = blocks.find((b) => b.blockType === 'horarios');
+      const currentHours = Array.isArray(hoursBlock?.content.weekdayDescriptions)
+        ? (hoursBlock!.content.weekdayDescriptions as unknown[]).map(String).join('\n')
+        : '';
+      const currentByField: Record<string, string> = {
+        name: String(business.name || ''),
+        category: String(business.category || ''),
+        address: String(business.address || ''),
+        phone: String(business.phone || ''),
+        whatsapp: String(business.whatsapp || ''),
+        website: String(req.body?.website || business.website || ''),
+        instagram: String(business.instagram || ''),
+        hours: currentHours,
+      };
+      const fields: ResearchField[] = [];
+      for (const field of RESEARCH_FIELD_ORDER) {
+        const candidate = fieldCandidates.get(field);
+        if (!candidate) continue;
+        fields.push(
+          buildResearchField({
+            field,
+            value: candidate.value,
+            currentValue: currentByField[field] || '',
+            source: candidate.source,
+            sourceUrl: candidate.sourceUrl,
+          })
+        );
+      }
       const existing = Array.isArray(theme.socialLinks) ? (theme.socialLinks as DetectedSocialLink[]) : [];
-      const socialLinks = mergeSocialLinks(existing, detected);
+      const conflictedPlatforms = new Set<SocialLinkPlatform>();
+      if (fields.find((f) => f.field === 'instagram')?.status === 'conflict') {
+        conflictedPlatforms.add('instagram');
+      }
+      for (const [platform, candidate] of socialCandidates) {
+        if (platform === 'instagram') continue; // campo 'instagram' acima
+        const current = existing.find((l) => l.platform === platform)?.url || '';
+        const researchField = buildResearchField({
+          field: `social:${platform}`,
+          value: candidate.link.url,
+          currentValue: current,
+          source: candidate.source,
+          sourceUrl: candidate.sourceUrl,
+        });
+        fields.push(researchField);
+        if (researchField.status === 'conflict') conflictedPlatforms.add(platform);
+      }
+      const conflicts = fields.filter((f) => f.status === 'conflict');
+      const autoFields = fields.filter((f) => f.status === 'auto');
+
+      // Persistência só do que é auto (sem conflito): cadastro, horários
+      // e redes novas pelo merge atual. Conflito nunca é persistido nem
+      // entra no merge de redes.
+      const businessPatch: BusinessPatch = {};
+      for (const field of autoFields) {
+        if (
+          field.field === 'name' || field.field === 'category' || field.field === 'address' ||
+          field.field === 'phone' || field.field === 'whatsapp' || field.field === 'website' ||
+          field.field === 'instagram'
+        ) {
+          businessPatch[field.field] = field.value;
+        }
+      }
+      const hoursAuto = autoFields.find((f) => f.field === 'hours');
+      const hoursDescriptions = hoursAuto
+        ? hoursAuto.value.split('\n').map((l) => l.trim()).filter(Boolean)
+        : [];
+      const detectedForMerge = detected.filter((l) => !conflictedPlatforms.has(l.platform));
+      const socialLinks = mergeSocialLinks(existing, detectedForMerge);
       let refreshed;
       let reviewsImported = 0;
       if (googlePlace) {
@@ -4058,6 +4450,8 @@ app.post(
           detail,
           place: googlePlace,
           socialLinks,
+          businessPatch,
+          hoursWeekdayDescriptions: hoursDescriptions,
           actorId: req.profile!.id,
         });
         refreshed = integrated.refreshed;
@@ -4067,18 +4461,39 @@ app.post(
           minisiteId: id,
           title: detail.title,
           templateId: detail.templateId,
+          ...(Object.keys(businessPatch).length > 0 ? { businessPatch } : {}),
           theme: { ...theme, socialLinks },
           seo: (detail.seo || {}) as Record<string, unknown>,
-          blocks: (detail.blocks || []).map((b) => ({
-            blockType: b.blockType, visible: b.visible,
-            content: (b.content || {}) as Record<string, unknown>,
-          })),
+          blocks: applyHoursToBlocks(blocks, hoursDescriptions),
           actorId: req.profile!.id,
         });
       }
+
+      const sources: string[] = [];
+      if (googlePlace) sources.push(googleSource);
+      for (const extraction of htmlExtractions) {
+        sources.push(`${extraction.label}: ${extraction.url}`);
+      }
+      if (webResearch.candidates.length > 0) sources.push(GEMINI_RESEARCH_SOURCE);
+      const research: ResearchResult = {
+        fields,
+        autoApplied: autoFields.map((f) => f.label),
+        conflicts,
+        sources,
+      };
+      const limitation =
+        (sources.length === 0
+          ? 'Nenhuma fonte pública pôde ser lida (site/link da bio ausente ou inacessível e nenhuma ficha confiável no Google). Informe o site ou o link da bio, ou adicione os dados manualmente.'
+          : `Pesquisa a partir de fontes públicas: ${sources.join('; ')}. Não é uma varredura total da internet — só entram dados públicos encontrados nessas fontes, cada um com a fonte indicada; redes ou dados não divulgados publicamente podem não aparecer.`) +
+        (conflicts.length > 0
+          ? ' Dados diferentes do cadastro atual não foram sobrescritos: aprove ou mantenha o atual nos cartões de comparação.'
+          : '') +
+        googleWarning +
+        (webResearch.limitation || '');
       res.json({
         minisite: refreshed,
         socialLinks,
+        research,
         summary: {
           analyzedUrls: analyzed,
           found: socialLinks.map((l) => l.platform),
@@ -4094,15 +4509,11 @@ app.post(
               rating: c.rating,
             })),
           },
-          limitation:
-            (analyzed.length === 0
-              ? 'Nenhuma página pública pôde ser lida (site/link da bio ausente ou inacessível). Informe o site ou o link da bio, ou adicione as redes manualmente.'
-              : 'Detecção a partir de links públicos do site/link da bio e varredura da ficha no Google (Places API). Redes não divulgadas publicamente não aparecem — adicione manualmente se necessário.') +
-            googleWarning,
+          limitation,
         },
       });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Erro ao detectar redes sociais.';
+      const message = error instanceof Error ? error.message : 'Erro ao pesquisar a empresa na internet.';
       res.status(500).json({ error: message });
     }
   }
