@@ -32,7 +32,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { StatusIndicator } from '../components/StatusIndicator';
 import { MinisiteRenderer, type RenderableMinisite } from '../components/MinisiteRenderer';
 import { ResilientImage } from '../components/ResilientImage';
-import { TilesPixSocialEditor } from './editor/TilesPixSocialEditor';
+import { TilesPixSocialEditor, type ResearchField, type ResearchResult } from './editor/TilesPixSocialEditor';
+import { MediaPickerField } from './editor/MediaPickerField';
 import { PlansTypographyEditor } from './editor/PlansTypographyEditor';
 import { clearImageCacheForPlace, preloadImageBatch } from '../lib/image-cache';
 import {
@@ -180,6 +181,7 @@ export function MinisiteEditorPreview({
   >('conteudo');
   const [mobilePane, setMobilePane] = useState<'editar' | 'visualizar'>('editar');
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  const [highlightedBlock, setHighlightedBlock] = useState<number | null>(null);
   const [showAddBlock, setShowAddBlock] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -1152,6 +1154,139 @@ export function MinisiteEditorPreview({
     });
     markDirty();
   };
+  // Clicar na pré-visualização (fase de construção/publicação) leva direto
+  // ao campo/bloco correspondente: troca de aba, expande, rola e foca.
+  const focusEditorElement = (selector: string, field?: string) => {
+    window.setTimeout(() => {
+      const root = document.querySelector(selector);
+      if (!root) return;
+      root.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const target =
+        (field
+          ? root.querySelector<HTMLElement>(`[data-editor-field="${field}"]`)
+          : null) ||
+        root.querySelector<HTMLElement>('input:not([type="file"]), textarea, select');
+      target?.focus({ preventScroll: true });
+    }, 80);
+  };
+  const goToBlock = (index: number, field?: string) => {
+    if (index < 0) return;
+    setActiveTab('conteudo');
+    setMobilePane('editar');
+    setExpandedIndex(index);
+    setHighlightedBlock(index);
+    window.setTimeout(() => setHighlightedBlock((cur) => (cur === index ? null : cur)), 2600);
+    focusEditorElement(`[data-editor-block="${index}"]`, field);
+  };
+  const goToSection = (id: string, tab: typeof activeTab = 'conteudo') => {
+    setActiveTab(tab);
+    setMobilePane('editar');
+    focusEditorElement(`#${id}`);
+  };
+  const nthBlockIndex = (blockType: string, occurrence: number) => {
+    let seen = -1;
+    for (let i = 0; i < blocks.length; i += 1) {
+      if (blocks[i].blockType === blockType) {
+        seen += 1;
+        if (seen === occurrence) return i;
+      }
+    }
+    return -1;
+  };
+  const handlePreviewEditTarget = (target: string) => {
+    const [kind, a, b, c] = target.split(':');
+    if (kind === 'cover') return goToSection('editor-cover');
+    if (kind === 'logo') return goToSection('editor-logo');
+    if (kind === 'hero-title' || kind === 'footer') return goToSection('editor-name');
+    if (kind === 'hero-subtitle') return goToSection('editor-short-desc');
+    if (kind === 'hero-badges') return goToSection('editor-open-badge');
+    if (kind === 'hero-buttons' || kind === 'fixed-bar') return goToSection('editor-button-labels');
+    if (kind === 'tiles') return goToSection('editor-tiles');
+    if (kind === 'pix') return goToSection('editor-tiles');
+    if (kind === 'credit') return goToSection('editor-credit');
+    if (kind === 'media') return goToSection('editor-media-pool');
+    if (kind === 'services') {
+      const idx = nthBlockIndex('produto_servico', 0);
+      return idx >= 0 ? goToBlock(idx) : goToSection('editor-blocks');
+    }
+    if (kind === 'service') {
+      const serviceIdx = Number(a) || 0;
+      const productCount = blocks.filter((blk) => blk.blockType === 'produto_servico').length;
+      if (serviceIdx < productCount) {
+        return goToBlock(nthBlockIndex('produto_servico', serviceIdx), b || 'name');
+      }
+      return goToBlock(nthBlockIndex('servicos', 0), 'name');
+    }
+    if (kind === 'hours-address') {
+      const idx = nthBlockIndex('horarios', 0);
+      return idx >= 0 ? goToBlock(idx) : goToSection('editor-profile-address', 'perfil');
+    }
+    if (kind === 'profile') return goToSection(`editor-profile-${a}`, 'perfil');
+    if (kind === 'block') {
+      const idx = nthBlockIndex(a, Number(b) || 0);
+      if (idx >= 0) return goToBlock(idx, c);
+      if (a === 'avaliacoes_google' || a === 'avaliacoes') {
+        const alt = nthBlockIndex(a === 'avaliacoes_google' ? 'avaliacoes' : 'avaliacoes_google', 0);
+        if (alt >= 0) return goToBlock(alt);
+      }
+      if (a === 'endereco_mapa' || a === 'endereco') {
+        const alt = nthBlockIndex(a === 'endereco_mapa' ? 'endereco' : 'endereco_mapa', 0);
+        if (alt >= 0) return goToBlock(alt, c);
+        return goToSection('editor-profile-address', 'perfil');
+      }
+      return goToSection('editor-blocks');
+    }
+    return goToSection('editor-blocks');
+  };
+
+  // Pesquisa na internet: campo aprovado (ou importado automaticamente e
+  // sincronizado) entra no estado do editor; o autosave persiste.
+  const applyResearchField = (field: ResearchField) => {
+    if (field.field.startsWith('social:')) {
+      const platform = field.field.slice('social:'.length);
+      const handle = `@${field.value.replace(/\/+$/, '').split('/').pop()?.replace(/^@/, '') || ''}`;
+      setTheme((t) => ({
+        ...t,
+        socialLinks: [
+          ...(t.socialLinks || []).filter((l: { platform: string }) => l.platform !== platform),
+          { platform: platform as never, url: field.value, handle, source: field.source },
+        ],
+      }));
+      markDirty();
+      return;
+    }
+    if (field.field === 'hours') {
+      const lines = field.value.split('\n').map((l) => l.trim()).filter(Boolean);
+      const idx = blocks.findIndex((blk) => blk.blockType === 'horarios');
+      if (idx >= 0) updateBlockContent(idx, { weekdayDescriptions: lines });
+      else {
+        setBlocks((prev) => [
+          ...prev,
+          {
+            blockType: 'horarios',
+            visible: true,
+            position: prev.length,
+            content: { title: 'Horários', weekdayDescriptions: lines },
+          } as unknown as MinisiteBlockData,
+        ]);
+        markDirty();
+      }
+      return;
+    }
+    const key = field.field as keyof typeof businessProfile;
+    if (key in businessProfile) {
+      setBusinessProfile((bp) => ({ ...bp, [key]: field.value }));
+      markDirty();
+    }
+  };
+  const syncResearchResult = (research: ResearchResult) => {
+    // Campos automáticos já foram persistidos no servidor; sincroniza o
+    // estado local para o autosave não sobrescrever com valor antigo.
+    for (const field of research.fields || []) {
+      if (field.status === 'auto') applyResearchField(field);
+    }
+  };
+
   const autoButtonLabels = resolveButtonLabels({
     businessName: businessProfile.name || title,
     category: businessProfile.category,
@@ -1499,7 +1634,7 @@ export function MinisiteEditorPreview({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* Logo */}
-                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                  <div id="editor-logo" className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[#10253D]">Logo</span>
                       {theme.logoImage && (
@@ -1554,20 +1689,22 @@ export function MinisiteEditorPreview({
                         Imagem de perfil provisória preenchida com foto do Google (editável; não representa logotipo oficial).
                       </p>
                     )}
-                    <input
-                      type="text"
+                    <MediaPickerField
                       value={theme.logoImage || ''}
-                      onChange={(e) => {
-                        setTheme((t) => ({ ...t, logoImage: e.target.value }));
+                      onChange={(url) => {
+                        setTheme((t) => ({ ...t, logoImage: url }));
                         markDirty();
                       }}
+                      images={editorImagePool}
+                      videos={editorVideoPool}
+                      accept="image"
                       placeholder="Ou cole a URL da logo..."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-[#10253D]"
+                      ariaLabel="URL da logo ou escolher do acervo"
                     />
                   </div>
 
                   {/* Capa (Foto ou Vídeo) */}
-                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                  <div id="editor-cover" className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[#10253D]">Capa (foto ou vídeo)</span>
                       {(theme.coverImage || theme.coverVideo) && (
@@ -1628,15 +1765,25 @@ export function MinisiteEditorPreview({
                         />
                       </label>
                     </div>
-                    <input
-                      type="text"
-                      value={theme.coverImage || ''}
-                      onChange={(e) => {
-                        setTheme((t) => ({ ...t, coverImage: e.target.value }));
+                    <MediaPickerField
+                      value={theme.coverVideo || theme.coverImage || ''}
+                      onChange={(url) => {
+                        setTheme((t) => ({ ...t, coverImage: url, coverVideo: '' }));
                         markDirty();
                       }}
+                      onPick={(item) => {
+                        setTheme((t) =>
+                          item.kind === 'video'
+                            ? { ...t, coverVideo: item.url }
+                            : { ...t, coverImage: item.url, coverVideo: '' }
+                        );
+                        markDirty();
+                      }}
+                      images={editorImagePool}
+                      videos={editorVideoPool}
+                      accept="both"
                       placeholder="Ou cole a URL da imagem de capa..."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-[#10253D]"
+                      ariaLabel="URL da capa ou escolher foto/vídeo do acervo"
                     />
                   </div>
                 </div>
@@ -1789,7 +1936,7 @@ export function MinisiteEditorPreview({
 
               {/* Nome, Descrição Curta e Selo de Horário */}
               <div className="space-y-3.5 pt-2 border-t border-slate-100">
-                <div>
+                <div id="editor-name">
                   <label className="block text-xs font-semibold text-[#10253D] mb-1">Nome</label>
                   <input
                     type="text"
@@ -1802,7 +1949,7 @@ export function MinisiteEditorPreview({
                   />
                 </div>
 
-                <div>
+                <div id="editor-short-desc">
                   <label className="block text-xs font-semibold text-[#10253D] mb-1">
                     Descrição curta
                   </label>
@@ -1818,7 +1965,7 @@ export function MinisiteEditorPreview({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
+                <div id="editor-open-badge" className="flex flex-wrap items-center gap-3">
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-[#10253D] cursor-pointer">
                     <input
                       type="checkbox"
@@ -1853,7 +2000,7 @@ export function MinisiteEditorPreview({
 
 
               {/* Textos dos botões + nome curto */}
-              <div className="space-y-3.5 pt-2 border-t border-slate-100">
+              <div id="editor-button-labels" className="space-y-3.5 pt-2 border-t border-slate-100">
                 <div>
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Textos dos botões
@@ -1908,22 +2055,28 @@ export function MinisiteEditorPreview({
                 </div>
               </div>
 
-              <PlansTypographyEditor theme={theme} setTheme={setTheme} markDirty={markDirty} seo={seo} setSeo={setSeo} minisiteId={minisiteId} slug={slug || minisite.slug} apiFetch={apiFetch} />
+              <div id="editor-credit">
+                <PlansTypographyEditor theme={theme} setTheme={setTheme} markDirty={markDirty} seo={seo} setSeo={setSeo} minisiteId={minisiteId} slug={slug || minisite.slug} apiFetch={apiFetch} />
+              </div>
 
-              <TilesPixSocialEditor
-                theme={theme}
-                setTheme={setTheme}
-                markDirty={markDirty}
-                apiFetch={apiFetch}
-                minisiteId={minisiteId}
-                website={businessProfile.website}
-              />
+              <div id="editor-tiles">
+                <TilesPixSocialEditor
+                  theme={theme}
+                  setTheme={setTheme}
+                  markDirty={markDirty}
+                  apiFetch={apiFetch}
+                  minisiteId={minisiteId}
+                  website={businessProfile.website}
+                  onApplyResearchField={applyResearchField}
+                  onResearchResult={syncResearchResult}
+                />
+              </div>
 
               {/* Seletor de mídia do perfil */}
               {(editorVideoPool.length > 0 ||
                 editorImagePool.length > 0 ||
                 businessProfile.instagram) && (
-                <div className="space-y-4 pt-2 border-t border-slate-100">
+                <div id="editor-media-pool" className="space-y-4 pt-2 border-t border-slate-100">
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -2047,12 +2200,12 @@ export function MinisiteEditorPreview({
 
               {/* Ordered Interactive Blocks List */}
               <div className="space-y-2.5 pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between">
+                <div id="editor-blocks" className="flex items-center justify-between">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Blocos do minisite ({blocks.length})
                   </h2>
                   <span className="text-[11px] text-slate-400">
-                    Clique em qualquer bloco para editar
+                    Clique em qualquer bloco — ou direto na prévia — para editar
                   </span>
                 </div>
 
@@ -2065,10 +2218,13 @@ export function MinisiteEditorPreview({
                     return (
                       <div
                         key={key}
+                        data-editor-block={index}
                         className={`rounded-xl border transition-colors ${
-                          block.visible
-                            ? 'bg-white border-slate-200'
-                            : 'bg-slate-50 border-slate-200/70 opacity-70'
+                          highlightedBlock === index
+                            ? 'bg-blue-50 border-[#1677F2] ring-2 ring-[#1677F2]/40'
+                            : block.visible
+                              ? 'bg-white border-slate-200'
+                              : 'bg-slate-50 border-slate-200/70 opacity-70'
                         }`}
                       >
                         {/* Block Card Header */}
@@ -2506,6 +2662,7 @@ export function MinisiteEditorPreview({
                                     </label>
                                     <input
                                       type="text"
+                                      data-editor-field="name"
                                       value={String(c.name || '')}
                                       onChange={(e) =>
                                         updateBlockContent(index, { name: e.target.value })
@@ -2534,6 +2691,7 @@ export function MinisiteEditorPreview({
                                   </label>
                                   <textarea
                                     rows={2}
+                                    data-editor-field="description"
                                     value={String(c.description || '')}
                                     onChange={(e) =>
                                       updateBlockContent(index, { description: e.target.value })
@@ -2543,25 +2701,29 @@ export function MinisiteEditorPreview({
                                 </div>
                                 <div>
                                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                    URL da foto (opcional)
+                                    Foto do produto/serviço (opcional) — cole a URL ou escolha do acervo
                                   </label>
-                                  <input
-                                    type="text"
-                                    value={String(c.image || '')}
-                                    onChange={(e) =>
-                                      updateBlockContent(index, { image: e.target.value })
-                                    }
-                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
-                                  />
+                                  <div data-editor-field="image">
+                                    <MediaPickerField
+                                      value={String(c.image || '')}
+                                      onChange={(url) => updateBlockContent(index, { image: url })}
+                                      images={editorImagePool}
+                                      videos={editorVideoPool}
+                                      accept="image"
+                                      placeholder="URL da foto ou toque para escolher do acervo..."
+                                      ariaLabel="Foto do produto ou serviço"
+                                    />
+                                  </div>
                                 </div>
                               </div>
                             )}
 
                             {block.blockType === 'servicos' && (
                               <div className="space-y-2">
-                                {((c.items as Array<{ name: string; description?: string }>) || []).map(
+                                {((c.items as Array<{ name: string; description?: string; image?: string }>) || []).map(
                                   (svc, sIdx, arr) => (
-                                    <div key={sIdx} className="flex gap-2 items-start">
+                                    <div key={sIdx} className="space-y-1.5 rounded-lg border border-slate-100 p-2">
+                                    <div className="flex gap-2 items-start">
                                       <input
                                         type="text"
                                         value={svc.name}
@@ -2572,6 +2734,7 @@ export function MinisiteEditorPreview({
                                           updateBlockContent(index, { items: next });
                                         }}
                                         placeholder="Nome do serviço"
+                                        data-editor-field="name"
                                         className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                                       />
                                       <button
@@ -2584,6 +2747,22 @@ export function MinisiteEditorPreview({
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
+                                    </div>
+                                    <MediaPickerField
+                                      value={String(svc.image || '')}
+                                      onChange={(url) =>
+                                        updateBlockContent(index, {
+                                          items: arr.map((it, i) =>
+                                            i === sIdx ? { ...it, image: url } : it
+                                          ),
+                                        })
+                                      }
+                                      images={editorImagePool}
+                                      videos={editorVideoPool}
+                                      accept="image"
+                                      placeholder="Foto do serviço: URL ou escolher do acervo..."
+                                      ariaLabel={`Foto do serviço ${svc.name || sIdx + 1}`}
+                                    />
                                     </div>
                                   )
                                 )}
@@ -2625,6 +2804,7 @@ export function MinisiteEditorPreview({
                                   </label>
                                   <textarea
                                     rows={3}
+                                    data-editor-field="body"
                                     value={String(c.body || '')}
                                     onChange={(e) =>
                                       updateBlockContent(index, { body: e.target.value })
@@ -2864,6 +3044,35 @@ export function MinisiteEditorPreview({
                                     </div>
                                   ))}
                                 </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                    Adicionar foto do acervo (Instagram/Google) ou colar URL
+                                  </label>
+                                  <MediaPickerField
+                                    value=""
+                                    onChange={() => undefined}
+                                    onPick={(item) => {
+                                      const prev = (c.images as GalleryPhotoItem[]) || [];
+                                      if (prev.some((img) => img.url === item.url)) return;
+                                      updateBlockContent(index, {
+                                        images: [...prev, { url: item.url, caption: item.caption || '' }],
+                                      });
+                                    }}
+                                    onUrlCommit={(url) => {
+                                      if (!url) return;
+                                      const prev = (c.images as GalleryPhotoItem[]) || [];
+                                      if (prev.some((img) => img.url === url)) return;
+                                      updateBlockContent(index, {
+                                        images: [...prev, { url, caption: '' }],
+                                      });
+                                    }}
+                                    images={editorImagePool}
+                                    videos={editorVideoPool}
+                                    accept="image"
+                                    placeholder="Toque para escolher uma foto do acervo..."
+                                    ariaLabel="Adicionar foto do acervo à galeria"
+                                  />
+                                </div>
                                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer">
                                   <Upload className="w-3.5 h-3.5" />
                                   <span>
@@ -2961,6 +3170,44 @@ export function MinisiteEditorPreview({
                                       </div>
                                     )
                                   )}
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                    Adicionar vídeo do acervo (Instagram/redes) ou colar URL
+                                  </label>
+                                  <MediaPickerField
+                                    value=""
+                                    onChange={() => undefined}
+                                    onUrlCommit={(url) => {
+                                      if (!url) return;
+                                      const prev =
+                                        (c.videos as Array<Record<string, unknown>>) || [];
+                                      if (prev.some((v) => v.url === url)) return;
+                                      updateBlockContent(index, {
+                                        videos: [...prev, { url, posterUrl: '', caption: '' }],
+                                      });
+                                    }}
+                                    onPick={(item) => {
+                                      const prev =
+                                        (c.videos as Array<Record<string, unknown>>) || [];
+                                      if (prev.some((v) => v.url === item.url)) return;
+                                      updateBlockContent(index, {
+                                        videos: [
+                                          ...prev,
+                                          {
+                                            url: item.url,
+                                            posterUrl: item.posterUrl || '',
+                                            caption: item.caption || '',
+                                          },
+                                        ],
+                                      });
+                                    }}
+                                    images={editorImagePool}
+                                    videos={editorVideoPool}
+                                    accept="video"
+                                    placeholder="Toque para escolher um vídeo do acervo..."
+                                    ariaLabel="Adicionar vídeo do acervo"
+                                  />
                                 </div>
                                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer">
                                   <Upload className="w-3.5 h-3.5" />
@@ -3092,6 +3339,7 @@ export function MinisiteEditorPreview({
                                   </label>
                                   <input
                                     type="text"
+                                    data-editor-field="address"
                                     value={String(c.address || '')}
                                     onChange={(e) =>
                                       updateBlockContent(index, { address: e.target.value })
@@ -4354,7 +4602,7 @@ export function MinisiteEditorPreview({
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-[#10253D]"
                   />
                 </div>
-                <div>
+                <div id="editor-profile-whatsapp">
                   <label className="block text-xs font-semibold text-[#10253D] mb-1">
                     WhatsApp (DDI + DDD + número)
                   </label>
@@ -4369,7 +4617,7 @@ export function MinisiteEditorPreview({
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-[#10253D]"
                   />
                 </div>
-                <div>
+                <div id="editor-profile-phone">
                   <label className="block text-xs font-semibold text-[#10253D] mb-1">
                     Telefone fixo / comercial
                   </label>
@@ -4398,7 +4646,7 @@ export function MinisiteEditorPreview({
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-[#10253D]"
                   />
                 </div>
-                <div>
+                <div id="editor-profile-website">
                   <label className="block text-xs font-semibold text-[#10253D] mb-1">
                     Site oficial
                   </label>
@@ -4415,7 +4663,7 @@ export function MinisiteEditorPreview({
                 </div>
               </div>
 
-              <div>
+              <div id="editor-profile-address">
                 <label className="block text-xs font-semibold text-[#10253D] mb-1">
                   Endereço completo
                 </label>
@@ -4455,12 +4703,18 @@ export function MinisiteEditorPreview({
         >
           <div className="w-full max-w-[365px] bg-[#10253D] p-2.5 rounded-[38px] shadow-lg">
             <div className="w-full h-[640px] rounded-[30px] overflow-y-auto bg-white">
-              <MinisiteRenderer minisite={livePreviewMinisite} compact />
+              <MinisiteRenderer
+                minisite={livePreviewMinisite}
+                compact
+                onEditTarget={handlePreviewEditTarget}
+              />
             </div>
           </div>
 
           <div className="mt-3 flex flex-col items-center gap-2">
-            <div className="text-xs text-slate-500">Pré-visualização ao vivo</div>
+            <div className="text-xs text-slate-500 text-center">
+              Pré-visualização ao vivo — toque num elemento para ir direto ao campo dele
+            </div>
             <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-[#10253D] cursor-pointer">
               <input
                 type="checkbox"

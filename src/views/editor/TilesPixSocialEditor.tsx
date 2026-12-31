@@ -4,6 +4,9 @@ import { FONT_STYLE_OPTIONS, type MinisiteTheme } from '../../lib/minisite-types
 import { TILE_ICON_BANK, TILE_ICON_STYLES, type TileIconStyle } from '../../lib/tile-icons';
 import { SOCIAL_PLATFORM_LABELS, type SocialPlatform } from '../../lib/social-links';
 import { buildPixPayload, isLikelyPixPayload } from '../../lib/pix-brcode';
+import type { ResearchField, ResearchResult } from '../../lib/business-research';
+
+export type { ResearchField, ResearchResult } from '../../lib/business-research';
 
 const TILE_KINDS: Array<{ kind: string; label: string }> = [
   { kind: 'whatsapp', label: 'WhatsApp' },
@@ -36,6 +39,8 @@ export function TilesPixSocialEditor({
   apiFetch,
   minisiteId,
   website,
+  onApplyResearchField,
+  onResearchResult,
 }: {
   theme: MinisiteTheme;
   setTheme: (updater: (t: MinisiteTheme) => MinisiteTheme) => void;
@@ -43,6 +48,11 @@ export function TilesPixSocialEditor({
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   minisiteId: number;
   website: string;
+  /** Aplica no editor um campo em conflito aprovado pelo operador. */
+  onApplyResearchField?: (field: ResearchField) => void;
+  /** Resultado completo da pesquisa, para sincronizar os campos já
+   *  importados automaticamente no servidor com o estado do editor. */
+  onResearchResult?: (research: ResearchResult) => void;
 }) {
   const [detecting, setDetecting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -52,6 +62,8 @@ export function TilesPixSocialEditor({
     Array<{ placeId: string; name: string; address?: string; rating?: number | null }>
   >([]);
   const [importingPlace, setImportingPlace] = useState('');
+  const [researchAuto, setResearchAuto] = useState<ResearchField[]>([]);
+  const [researchConflicts, setResearchConflicts] = useState<ResearchField[]>([]);
   const [newPlatform, setNewPlatform] = useState<SocialPlatform>('tiktok');
   const [newUrl, setNewUrl] = useState('');
 
@@ -75,6 +87,7 @@ export function TilesPixSocialEditor({
     try {
       const res = await apiFetch<{
         socialLinks: MinisiteTheme['socialLinks'];
+        research?: ResearchResult;
         summary: {
           found: string[];
           limitation: string;
@@ -91,6 +104,11 @@ export function TilesPixSocialEditor({
         body: JSON.stringify({ website, bioLink }),
       });
       patch({ socialLinks: res.socialLinks });
+      if (res.research) {
+        onResearchResult?.(res.research);
+        setResearchAuto(res.research.fields.filter((f) => f.status === 'auto'));
+        setResearchConflicts(res.research.conflicts || []);
+      }
       setGoogleCandidates(res.summary.google?.candidates || []);
       const googleMsg = res.summary.google?.found
         ? ` Ficha do Google integrada: ${res.summary.google.name || 'empresa'}${
@@ -101,15 +119,24 @@ export function TilesPixSocialEditor({
         : res.summary.google?.candidates?.length
           ? ' Possíveis fichas do Google encontradas abaixo — confirme qual é a da empresa para integrar as avaliações.'
           : '';
+      const autoCount = res.research?.autoApplied.length || 0;
+      const conflictCount = res.research?.conflicts.length || 0;
+      const researchMsg =
+        (autoCount ? ` ${autoCount} dado(s) importado(s) automaticamente.` : '') +
+        (conflictCount
+          ? ` ${conflictCount} dado(s) diferente(s) do cadastro aguardando sua aprovação abaixo.`
+          : '');
       setFeedback({
         type: 'success',
         message:
           (res.summary.found.length
             ? `Redes encontradas: ${res.summary.found.join(', ')}. ${res.summary.limitation}`
-            : res.summary.limitation) + googleMsg,
+            : res.summary.limitation) +
+          researchMsg +
+          googleMsg,
       });
     } catch (err) {
-      setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Erro ao detectar redes.' });
+      setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Erro ao pesquisar a empresa na internet.' });
     } finally {
       setDetecting(false);
     }
@@ -292,16 +319,18 @@ export function TilesPixSocialEditor({
         </div>
       </div>
 
-      {/* Redes sociais */}
+      {/* Pesquisa na internet e outras redes */}
       <div className="space-y-3.5 pt-2 border-t border-slate-100">
         <div>
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Outras redes do negócio</h2>
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Pesquisa na internet e outras redes</h2>
           <p className="text-[11px] text-slate-500 mt-1">
-            Um clique analisa o site oficial e o link da bio públicos, varre o Google
-            (Places) procurando a ficha da empresa e monta os tiles de TikTok, YouTube,
-            Facebook e outras redes encontradas. Se a ficha do Google for localizada com
-            confiança, avaliações, nota e horários são integrados automaticamente ao
-            minisite. Redes não divulgadas publicamente podem ser adicionadas manualmente.
+            Um clique pesquisa a empresa na internet: ficha do Google (Places), site
+            oficial e link da bio públicos e busca na web. Outras redes, endereço,
+            telefone/WhatsApp, horários e categoria encontrados com fonte são
+            importados automaticamente quando o campo está vazio. Se um dado
+            encontrado for diferente do cadastro atual, nada é sobrescrito: você
+            compara lado a lado e aprova ou mantém o atual. Dados não divulgados
+            publicamente podem ser adicionados manualmente.
           </p>
         </div>
         <div className="flex gap-2">
@@ -310,7 +339,7 @@ export function TilesPixSocialEditor({
           <button type="button" onClick={detectNetworks} disabled={detecting}
             className="inline-flex shrink-0 items-center gap-1.5 px-3 py-2 rounded-lg bg-[#10253D] text-white text-xs font-bold disabled:opacity-50 cursor-pointer">
             <RefreshCw className={`w-3.5 h-3.5 ${detecting ? 'animate-spin' : ''}`} />
-            {detecting ? 'Analisando…' : 'Detectar redes'}
+            {detecting ? 'Pesquisando…' : 'Pesquisar na internet'}
           </button>
         </div>
         {feedback && (
@@ -318,6 +347,73 @@ export function TilesPixSocialEditor({
             {feedback.message}
           </p>
         )}
+        {researchAuto.length > 0 && (
+          <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+            <p className="text-[11px] font-bold text-emerald-800">Importado automaticamente</p>
+            {researchAuto.map((field) => (
+              <p key={field.field} className="text-xs text-slate-700">
+                <strong className="text-[#10253D]">{field.label}:</strong>{' '}
+                <span className="whitespace-pre-line break-words">{field.value}</span>{' '}
+                <span className="text-slate-500">
+                  ·{' '}
+                  {field.sourceUrl ? (
+                    <a href={field.sourceUrl} target="_blank" rel="noreferrer" className="underline">
+                      {field.source}
+                    </a>
+                  ) : (
+                    field.source
+                  )}
+                </span>
+              </p>
+            ))}
+          </div>
+        )}
+        {researchConflicts.map((field) => (
+          <div key={field.field} className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <p className="text-[11px] font-bold text-amber-800">
+              {field.label}: dado encontrado diferente do cadastro — nada foi sobrescrito
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Atual</p>
+                <p className="text-xs text-[#10253D] whitespace-pre-line break-words mt-1">
+                  {field.currentValue || '—'}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Encontrado (
+                  {field.sourceUrl ? (
+                    <a href={field.sourceUrl} target="_blank" rel="noreferrer" className="underline">
+                      {field.source}
+                    </a>
+                  ) : (
+                    field.source
+                  )}
+                  )
+                </p>
+                <p className="text-xs text-[#10253D] whitespace-pre-line break-words mt-1">{field.value}</p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button type="button"
+                onClick={() => {
+                  onApplyResearchField?.(field);
+                  setResearchConflicts((prev) => prev.filter((f) => f.field !== field.field));
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#10253D] text-white text-[11px] font-bold cursor-pointer">
+                Usar encontrado
+              </button>
+              <button type="button"
+                onClick={() =>
+                  setResearchConflicts((prev) => prev.filter((f) => f.field !== field.field))
+                }
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-[#10253D] cursor-pointer">
+                Manter atual
+              </button>
+            </div>
+          </div>
+        ))}
         {googleCandidates.length > 0 && (
           <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
             <p className="text-[11px] font-bold text-amber-800">
@@ -354,7 +450,7 @@ export function TilesPixSocialEditor({
             </div>
           ))}
           {(theme.socialLinks || []).length === 0 && (
-            <p className="text-[11px] text-slate-500">Nenhuma rede extra ainda — detecte ou adicione manualmente.</p>
+            <p className="text-[11px] text-slate-500">Nenhuma rede extra ainda — pesquise na internet ou adicione manualmente.</p>
           )}
         </div>
         <div className="grid grid-cols-[130px_1fr_auto] gap-2">
