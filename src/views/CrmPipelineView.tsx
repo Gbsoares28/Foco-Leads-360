@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   List,
   MessageCircle,
+  MoreVertical,
   Plus,
   Search,
   Settings,
@@ -122,6 +123,10 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
   const [savingNew, setSavingNew] = useState(false);
 
   const [outreachLead, setOutreachLead] = useState<CrmLead | null>(null);
+  const [menuLeadId, setMenuLeadId] = useState<number | null>(null);
+  const [confirmDeleteLead, setConfirmDeleteLead] = useState<CrmLead | null>(null);
+  const [deletingLead, setDeletingLead] = useState(false);
+  const [undoLead, setUndoLead] = useState<CrmLead | null>(null);
   const [selectedScriptId, setSelectedScriptId] = useState<number | null>(null);
   const [copiedMsg, setCopiedMsg] = useState(false);
 
@@ -201,15 +206,76 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
     }
   };
 
-  const handleDeleteLead = async (leadId: number) => {
-    if (isDemoSession || !profile) return;
+  const handleDeleteLead = async (lead: CrmLead) => {
+    if (isDemoSession || !profile) {
+      setError('Entre com sua conta autorizada para excluir empresas do CRM.');
+      setConfirmDeleteLead(null);
+      return;
+    }
+    setDeletingLead(true);
+    const prev = leads;
+    setLeads((curr) => curr.filter((l) => l.id !== lead.id));
     try {
-      await apiFetch(`/api/crm/leads/${leadId}`, { method: 'DELETE' });
-      setLeads((curr) => curr.filter((l) => l.id !== leadId));
+      await apiFetch(`/api/crm/leads/${lead.id}`, { method: 'DELETE' });
+      setConfirmDeleteLead(null);
+      setUndoLead(lead);
+      window.setTimeout(() => setUndoLead((curr) => (curr?.id === lead.id ? null : curr)), 12000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao remover lead.');
+      setLeads(prev); // erro restaura o cartão
+      setConfirmDeleteLead(null);
+      setError(err instanceof Error ? err.message : 'Erro ao excluir empresa. O cartão foi restaurado.');
+    } finally {
+      setDeletingLead(false);
     }
   };
+
+  const handleUndoDelete = async () => {
+    if (!undoLead) return;
+    const lead = undoLead;
+    setUndoLead(null);
+    try {
+      await apiFetch(`/api/crm/leads/${lead.id}/restore`, { method: 'POST' });
+      setLeads((curr) => (curr.some((l) => l.id === lead.id) ? curr : [lead, ...curr]));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao desfazer a exclusão.');
+    }
+  };
+
+  const leadActionsMenu = (lead: CrmLead) => (
+    <span className="relative inline-flex shrink-0">
+      <button
+        type="button"
+        aria-label={`Ações de ${lead.businessName}`}
+        aria-haspopup="menu"
+        aria-expanded={menuLeadId === lead.id}
+        onClick={() => setMenuLeadId(menuLeadId === lead.id ? null : lead.id)}
+        className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1677F2]"
+      >
+        <MoreVertical className="w-4 h-4" />
+      </button>
+      {menuLeadId === lead.id && (
+        <span role="menu" className="absolute right-0 top-full z-30 mt-1 w-52 max-w-[80vw] rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 flex flex-col">
+          {lead.minisiteId && (
+            <button type="button" role="menuitem"
+              onClick={() => { setMenuLeadId(null); onNavigate(`/minisites/${lead.minisiteId}/editar`); }}
+              className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-[#10253D] hover:bg-slate-50 cursor-pointer break-words">
+              Abrir minisite
+            </button>
+          )}
+          <button type="button" role="menuitem"
+            onClick={() => { setMenuLeadId(null); setOutreachLead(lead); setSelectedScriptId(scripts[0]?.id ?? null); }}
+            className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-[#10253D] hover:bg-slate-50 cursor-pointer break-words">
+            Abordar
+          </button>
+          <button type="button" role="menuitem"
+            onClick={() => { setMenuLeadId(null); setConfirmDeleteLead(lead); }}
+            className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer break-words">
+            Excluir empresa
+          </button>
+        </span>
+      )}
+    </span>
+  );
 
   const handleCreateLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -452,14 +518,17 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
                         className="bg-white border border-slate-200 rounded-lg p-3 space-y-2 cursor-grab active:cursor-grabbing"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="text-xs font-bold text-[#10253D] leading-snug">
+                          <div className="text-xs font-bold text-[#10253D] leading-snug break-words min-w-0">
                             {lead.businessName}
                           </div>
-                          {lead.leadScore > 0 && (
-                            <span className="text-[11px] font-mono tabular-nums text-[#1677F2] font-semibold shrink-0">
-                              {lead.leadScore}
-                            </span>
-                          )}
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            {lead.leadScore > 0 && (
+                              <span className="text-[11px] font-mono tabular-nums text-[#1677F2] font-semibold">
+                                {lead.leadScore}
+                              </span>
+                            )}
+                            {leadActionsMenu(lead)}
+                          </span>
                         </div>
 
                         <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1">
@@ -487,7 +556,7 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 min-w-0">
                           <button
                             type="button"
                             onClick={() => {
@@ -504,7 +573,7 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
                             value={lead.stage}
                             onChange={(e) => handleStageChange(lead.id, e.target.value)}
                             aria-label="Etapa"
-                            className="text-[11px] border border-slate-200 rounded px-1.5 py-0.5 bg-white text-slate-700"
+                            className="text-[11px] border border-slate-200 rounded px-1.5 py-0.5 bg-white text-slate-700 max-w-full min-w-0"
                           >
                             {stages.map((s) => (
                               <option key={s.id} value={s.id}>
@@ -530,8 +599,8 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
       ) : (
         /* Table List View */
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <div className="crm-table-wrap overflow-x-auto">
+            <table className="crm-table w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4">Empresa</th>
@@ -587,7 +656,7 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
                       {formatBRLFromCents(lead.estimatedValue || 0)}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -598,16 +667,7 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
                         >
                           Abordar
                         </button>
-                        {!isDemoSession && profile && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteLead(lead.id)}
-                            className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            title="Remover lead"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {leadActionsMenu(lead)}
                       </div>
                     </td>
                   </tr>
@@ -621,6 +681,42 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {undoLead && (
+        <div role="status" className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 w-[calc(100vw-2rem)] max-w-md rounded-xl bg-[#10253D] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-xl">
+          <span className="text-xs font-semibold break-words min-w-0">{undoLead.businessName} saiu do Painel de Leads.</span>
+          <button type="button" onClick={handleUndoDelete} className="text-xs font-extrabold underline cursor-pointer shrink-0 focus:outline-none focus-visible:ring-2 rounded px-1">Desfazer</button>
+        </div>
+      )}
+
+      {confirmDeleteLead && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Confirmar exclusão">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#10253D] break-words">Excluir {confirmDeleteLead.businessName} do CRM?</h2>
+            <p className="text-sm text-slate-600">
+              O cartão sai do Painel de Leads e continua fora ao recarregar. É uma exclusão
+              recuperável (dá para desfazer logo após).
+            </p>
+            {confirmDeleteLead.minisiteId ? (
+              <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                Esta empresa tem minisite vinculado: ele <strong>não</strong> será excluído e
+                continua acessível{confirmDeleteLead.minisiteStatus === 'publicado' ? ' publicamente' : ''}.
+                Excluir o minisite é um fluxo próprio, na lista de minisites. QR Codes e acessos também são preservados.
+              </p>
+            ) : (
+              <p className="text-sm text-slate-600">Minisites, QR Codes e acessos vinculados, se houver, são preservados.</p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={deletingLead} onClick={() => setConfirmDeleteLead(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold cursor-pointer disabled:opacity-60">Cancelar</button>
+              <button type="button" disabled={deletingLead} onClick={() => handleDeleteLead(confirmDeleteLead)}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60 break-words">
+                {deletingLead ? 'Excluindo…' : `Excluir ${confirmDeleteLead.businessName}`}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -32,6 +32,9 @@ import {
   updateBusinessRecord,
   updateMinisiteFull,
   updateMinisiteStatus,
+  updateMinisiteBusinessHours,
+  listGoogleHoursMinisites,
+  findMinisiteByPlaceOrHandle,
   updateProfileRoleAndStatus,
 } from './src/db/repositories.ts';
 import {
@@ -41,6 +44,8 @@ import {
   CRM_STAGES,
   deleteCommercialScript,
   deleteCrmLead,
+  restoreCrmLead,
+  countQrCodesForMinisite,
   deleteProspectingSearches,
   deleteQrCode,
   getOperatorSettings,
@@ -94,6 +99,9 @@ import {
 import { safeResolveGoogleMapsLink } from './src/lib/google-link-parser.ts';
 import { pickGooglePlaceMatch } from './src/lib/google-place-match.ts';
 import { googleReviewKey } from './src/lib/minisite-layout.ts';
+import { applyGoogleHours, hoursSyncDue, type BusinessHoursConfig } from './src/lib/business-hours.ts';
+import { generateSectionTexts } from './src/lib/section-texts.ts';
+import { enforcePlanLimits, planDefinition } from './src/lib/plans.ts';
 import {
   getPlaceDetailsById,
   getPlacePhotoMediaUri,
@@ -563,6 +571,13 @@ const googlePlaceDataSchema = z
     userRatingCount: z.number().nullable().optional(),
     openNow: z.boolean().nullable().optional(),
     weekdayDescriptions: z.array(z.string()).optional(),
+    openingPeriods: z.array(z.object({
+      openDay: z.number(), openHour: z.number(), openMinute: z.number(),
+      closeDay: z.number().optional(), closeHour: z.number().optional(), closeMinute: z.number().optional(),
+    })).optional(),
+    specialWeekdayDescriptions: z.array(z.string()).optional(),
+    specialDays: z.array(z.string()).optional(),
+    utcOffsetMinutes: z.number().nullable().optional(),
     googleMapsUri: z.string().optional(),
     directionsUri: z.string().optional(),
     reviewsUri: z.string().optional(),
@@ -1569,6 +1584,13 @@ app.post(
           fixedWhatsappButton: Boolean(data.whatsappUrl),
           showOpenBadge: false,
           openBadgeText: '',
+          businessHours: { enabled: true, source: 'manual', periods: [], weekdayDescriptions: [] },
+          sectionTexts: generateSectionTexts({
+            name: data.brandName,
+            category: data.category || aiStructured?.business.category || '',
+            description: data.bio,
+            services: (aiStructured?.services || data.supportedServices || []).map((svc: { name: string }) => svc.name),
+          }),
           photoAttribution: null,
           placePhotosUri: '',
         };
@@ -1720,6 +1742,10 @@ app.post(
             userRatingCount: authoritativePlace.userRatingCount,
             openNow: authoritativePlace.openNow,
             weekdayDescriptions: authoritativePlace.weekdayDescriptions,
+            openingPeriods: authoritativePlace.openingPeriods,
+            specialWeekdayDescriptions: authoritativePlace.specialWeekdayDescriptions,
+            specialDays: authoritativePlace.specialDays,
+            utcOffsetMinutes: authoritativePlace.utcOffsetMinutes,
             googleMapsUri: authoritativePlace.googleMapsUri,
             directionsUri: authoritativePlace.directionsUri,
             reviewsUri: authoritativePlace.reviewsUri,
@@ -1923,6 +1949,35 @@ app.post(
           effectivePlaceData?.openNow,
           effectivePlaceData?.weekdayDescriptions
         ),
+        // Horário nativo no topo: ligado por padrão, da ficha Google vinculada.
+        businessHours: effectivePlaceId
+          ? applyGoogleHours(null, {
+              placeId: effectivePlaceId,
+              periods: effectivePlaceData?.openingPeriods,
+              weekdayDescriptions: effectivePlaceData?.weekdayDescriptions,
+              specialWeekdayDescriptions: effectivePlaceData?.specialWeekdayDescriptions,
+              specialDays: effectivePlaceData?.specialDays,
+              utcOffsetMinutes: effectivePlaceData?.utcOffsetMinutes,
+            }).config
+          : { enabled: true, source: 'manual', periods: [], weekdayDescriptions: [] },
+        googlePlace: effectivePlaceId
+          ? {
+              placeId: effectivePlaceId,
+              name: authoritativePlace?.name || finalName,
+              rating: effectivePlaceData?.rating ?? null,
+              userRatingCount: effectivePlaceData?.userRatingCount ?? null,
+              reviewsUri: effectivePlaceData?.reviewsUri || effectiveMapsUrl,
+              source: 'google_places',
+            }
+          : undefined,
+        sectionTexts: generateSectionTexts({
+          name: finalName,
+          category: finalCategory,
+          description: effectivePlaceData?.description || payload.description,
+          services: (aiStructured?.services || []).map((svc) => svc.name),
+          neighborhood: effectiveNeighborhood,
+          city: effectiveCity,
+        }),
         photoAttribution: firstPhotoAttr,
         placePhotosUri: effectivePlaceData?.photosUri || effectiveMapsUrl || '',
       };
@@ -1946,6 +2001,7 @@ app.post(
         confirmedWebsite: effectiveWebsite,
         resolvedMapsUrl: effectiveMapsUrl,
         bodyText,
+        category: finalCategory,
         placeData: effectivePlaceData,
         galleryImages,
         aiStructured,
@@ -2398,6 +2454,74 @@ app.get('/api/minisites/:id', optionalAuthOrDemo, async (req: AuthRequest, res) 
   }
 });
 
+// Minisite já vinculado (Pesquisa: abrir/editar existente em vez de duplicar)
+app.get('/api/minisites/lookup', requireAuth, requirePermission('minisite:read'), async (req: AuthRequest, res) => {
+  try {
+    const found = await findMinisiteByPlaceOrHandle({
+      placeId: typeof req.query.placeId === 'string' ? req.query.placeId : '',
+      handle: typeof req.query.handle === 'string' ? req.query.handle : '',
+    });
+    res.json({ minisite: found });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Erro na consulta.' });
+  }
+});
+
+// Ressincronizar horário do Google (nunca sobrescreve edição manual sem force)
+app.post(
+  '/api/minisites/:id/hours/sync',
+  requireAuth,
+  requirePermission('minisite:edit'),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'ID inválido.' });
+      const detail = await getMinisiteDetail({ id, incrementViews: false });
+      if (!detail) return res.status(404).json({ error: 'Minisite não encontrado.' });
+      const theme = (detail.theme || {}) as Record<string, unknown>;
+      const current = (theme.businessHours || {}) as BusinessHoursConfig;
+      const body = (req.body || {}) as { placeId?: string; force?: boolean };
+      const placeId = String(
+        body.placeId || current.placeId ||
+        (theme.googlePlace as { placeId?: string } | undefined)?.placeId ||
+        detail.business?.googlePlaceId || ''
+      ).trim();
+      if (!placeId) {
+        return res.status(400).json({ error: 'Vincule o estabelecimento do Google (link ou place_id) antes de sincronizar.' });
+      }
+      if (current.source === 'manual' && current.manualEditedAt && !body.force) {
+        return res.status(409).json({
+          error: 'O horário está em edição manual e não foi sobrescrito. Escolha a fonte Google para substituir.',
+          code: 'HOURS_MANUAL_ACTIVE',
+        });
+      }
+      let place: GooglePlaceCandidate;
+      try {
+        place = await getPlaceDetailsById(placeId);
+      } catch (err) {
+        if (err instanceof GooglePlacesApiError || err instanceof GoogleMapsQuotaError) {
+          // Integração indisponível: preserva o último dado utilizável.
+          return res.status(err.status).json({ error: `${err.message} O último horário salvo foi preservado.`, code: err.code });
+        }
+        throw err;
+      }
+      const { config, applied } = applyGoogleHours(current, {
+        placeId: place.placeId,
+        periods: place.openingPeriods,
+        weekdayDescriptions: place.weekdayDescriptions,
+        specialWeekdayDescriptions: place.specialWeekdayDescriptions,
+        specialDays: place.specialDays,
+        utcOffsetMinutes: place.utcOffsetMinutes,
+      }, { force: Boolean(body.force) });
+      if (!applied) return res.status(409).json({ error: 'Edição manual ativa preservada.', code: 'HOURS_MANUAL_ACTIVE' });
+      await updateMinisiteBusinessHours({ minisiteId: id, businessHours: config as unknown as Record<string, unknown> });
+      res.json({ businessHours: config, placeName: place.name });
+    } catch (error: unknown) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao sincronizar horário.' });
+    }
+  }
+);
+
 // Save full minisite editor state (content, blocks, theme, SEO) + create version snapshot
 app.put(
   '/api/minisites/:id',
@@ -2416,9 +2540,16 @@ app.put(
         });
       }
 
+      const enforced = enforcePlanLimits(
+        (parsed.data.theme as Record<string, unknown>)?.planId,
+        parsed.data.theme as Record<string, unknown>,
+        parsed.data.blocks
+      );
       const updated = await updateMinisiteFull({
         minisiteId: id,
         ...parsed.data,
+        theme: enforced.theme,
+        blocks: enforced.blocks,
         actorId: req.profile!.id,
       });
 
@@ -2429,6 +2560,7 @@ app.put(
       res.json({
         minisite: updated,
         publicUrl: getServerPublicUrl(req, updated.slug),
+        planWarnings: enforced.warnings,
       });
     } catch (error: unknown) {
       if (error instanceof SlugValidationError) {
@@ -3495,12 +3627,29 @@ app.delete(
   async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
-      const deleted = await deleteCrmLead(id);
+      const deleted = await deleteCrmLead(id, req.profile!.id);
       if (!deleted) return res.status(404).json({ error: 'Lead não encontrado.' });
-      res.json({ deleted: true });
+      res.json({ deleted: true, softDelete: true, preservedMinisiteId: deleted.minisiteId ?? null });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Erro ao remover lead.';
       res.status(500).json({ error: message });
+    }
+  }
+);
+
+app.post(
+  '/api/crm/leads/:id/restore',
+  requireAuth,
+  requirePermission('minisite:edit'),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'ID inválido.' });
+      const restored = await restoreCrmLead(id, req.profile!.id);
+      if (!restored) return res.status(404).json({ error: 'Lead não encontrado.' });
+      res.json({ restored: true, lead: restored });
+    } catch (error: unknown) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Erro ao desfazer exclusão.' });
     }
   }
 );
@@ -3535,6 +3684,18 @@ app.post(
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos.' });
+      }
+      if (parsed.data.minisiteId) {
+        const detail = await getMinisiteDetail({ id: parsed.data.minisiteId, incrementViews: false });
+        const planId = (detail?.theme as Record<string, unknown> | undefined)?.planId;
+        const limit = planFeatures(planId).qrDynamicLimit;
+        const existing = await countQrCodesForMinisite(parsed.data.minisiteId);
+        if (existing >= limit) {
+          return res.status(422).json({
+            error: `Limite de QR dinâmico do plano ${planDefinition(planId).label}: ${limit} por minisite. Desative um QR ou mude de plano.`,
+            code: 'QR_PLAN_LIMIT',
+          });
+        }
       }
       const qr = await createQrCode({
         ...parsed.data,
@@ -4706,6 +4867,42 @@ async function startServer() {
   app.listen(port, '0.0.0.0', () => {
     console.log(`Foco Leads 360 running on port ${port}`);
   });
+
+  // Atualização periódica dos horários Google (nunca a cada visita pública,
+  // nunca sobre edição manual). Falha preserva o último dado utilizável.
+  const refreshGoogleHours = async () => {
+    try {
+      const rows = await listGoogleHoursMinisites(50);
+      for (const row of rows) {
+        const current = ((row.theme as Record<string, unknown>)?.businessHours || {}) as BusinessHoursConfig;
+        if (!hoursSyncDue(current)) continue;
+        try {
+          const place = await getPlaceDetailsById(current.placeId!);
+          const { config, applied } = applyGoogleHours(current, {
+            placeId: place.placeId,
+            periods: place.openingPeriods,
+            weekdayDescriptions: place.weekdayDescriptions,
+            specialWeekdayDescriptions: place.specialWeekdayDescriptions,
+            specialDays: place.specialDays,
+            utcOffsetMinutes: place.utcOffsetMinutes,
+          });
+          if (applied) {
+            await updateMinisiteBusinessHours({
+              minisiteId: row.id,
+              businessHours: config as unknown as Record<string, unknown>,
+            });
+          }
+        } catch {
+          // mantém o último horário salvo; tenta de novo no próximo ciclo
+        }
+      }
+    } catch {
+      // banco/integração indisponível: sem impacto no site público
+    }
+  };
+  const hoursTimer = setInterval(refreshGoogleHours, 6 * 60 * 60 * 1000);
+  hoursTimer.unref?.();
+  setTimeout(refreshGoogleHours, 5 * 60 * 1000).unref?.();
 }
 
 startServer();

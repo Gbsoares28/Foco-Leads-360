@@ -1541,3 +1541,71 @@ export async function getMediaAssetByFilename(filename: string) {
   return rows[0] ?? null;
 }
 
+
+// ---- Horário nativo: sincronização (tema + snapshot publicado + bloco) ----
+export async function updateMinisiteBusinessHours(params: {
+  minisiteId: number;
+  businessHours: Record<string, unknown>;
+}) {
+  const [row] = await db.select().from(minisites).where(eq(minisites.id, params.minisiteId)).limit(1);
+  if (!row) return null;
+  const theme = { ...((row.theme || {}) as Record<string, unknown>), businessHours: params.businessHours };
+  const snapshot = row.publishedSnapshot as Record<string, unknown> | null;
+  const nextSnapshot = snapshot
+    ? { ...snapshot, theme: { ...((snapshot.theme || {}) as Record<string, unknown>), businessHours: params.businessHours } }
+    : null;
+  const [updated] = await db
+    .update(minisites)
+    .set({ theme, publishedSnapshot: nextSnapshot, updatedAt: new Date() })
+    .where(eq(minisites.id, params.minisiteId))
+    .returning();
+  const descriptions = Array.isArray(params.businessHours.weekdayDescriptions)
+    ? (params.businessHours.weekdayDescriptions as string[])
+    : [];
+  if (descriptions.length) {
+    const blocks = await db.select().from(minisiteBlocks)
+      .where(and(eq(minisiteBlocks.minisiteId, params.minisiteId), eq(minisiteBlocks.blockType, 'horarios')));
+    for (const block of blocks) {
+      await db.update(minisiteBlocks).set({
+        content: {
+          ...(block.content || {}),
+          weekdayDescriptions: descriptions,
+          openingPeriods: params.businessHours.periods || [],
+          utcOffsetMinutes: params.businessHours.utcOffsetMinutes ?? null,
+        },
+        updatedAt: new Date(),
+      }).where(eq(minisiteBlocks.id, block.id));
+    }
+  }
+  return updated;
+}
+
+/** Minisites com horário Google vinculado (para refresh periódico). */
+export async function listGoogleHoursMinisites(limit = 50) {
+  const rows = await db.select({ id: minisites.id, theme: minisites.theme, isDemo: minisites.isDemo })
+    .from(minisites)
+    .where(sql`${minisites.theme}->'businessHours'->>'source' = 'google'`)
+    .limit(limit);
+  return rows;
+}
+
+/** Minisite já vinculado a um place_id ou @ do Instagram (Pesquisa). */
+export async function findMinisiteByPlaceOrHandle(params: { placeId?: string; handle?: string }) {
+  const placeId = String(params.placeId || '').trim();
+  const handle = String(params.handle || '').replace(/^@/, '').trim().toLowerCase();
+  if (!placeId && !handle) return null;
+  const conditions = [];
+  if (placeId) conditions.push(eq(businesses.googlePlaceId, placeId));
+  if (handle) conditions.push(ilike(businesses.instagram, `%${handle}%`));
+  const rows = await db
+    .select({
+      id: minisites.id, slug: minisites.slug, status: minisites.status,
+      title: minisites.title, businessId: minisites.businessId,
+    })
+    .from(minisites)
+    .innerJoin(businesses, eq(minisites.businessId, businesses.id))
+    .where(or(...conditions))
+    .orderBy(desc(minisites.updatedAt))
+    .limit(1);
+  return rows[0] || null;
+}

@@ -14,6 +14,8 @@ import {
   validateWhatsappUrl,
   type ReviewedSocialData,
 } from './social-profile.ts';
+import { applyGoogleHours, type OpeningPeriod } from './business-hours.ts';
+import { applySegmentStarters } from './segment-starters.ts';
 import {
   brandValuePhrase,
   brandVideosTitle,
@@ -354,12 +356,17 @@ export interface BuildBlocksParams {
   confirmedWebsite: string;
   resolvedMapsUrl: string;
   bodyText: string;
+  category?: string;
   placeData?: {
     placeId?: string;
     rating?: number | null;
     userRatingCount?: number | null;
     openNow?: boolean | null;
     weekdayDescriptions?: string[];
+    openingPeriods?: OpeningPeriod[];
+    specialWeekdayDescriptions?: string[];
+    specialDays?: string[];
+    utcOffsetMinutes?: number | null;
     directionsUri?: string;
     reviewsUri?: string;
     writeReviewUri?: string;
@@ -568,6 +575,8 @@ export function buildMinisiteBlocksFromGooglePlace(
         title: 'Horário de funcionamento',
         openNow: placeData.openNow ?? null,
         weekdayDescriptions: placeData.weekdayDescriptions,
+        openingPeriods: placeData.openingPeriods || [],
+        utcOffsetMinutes: placeData.utcOffsetMinutes ?? null,
       },
     });
   }
@@ -602,7 +611,7 @@ export function buildMinisiteBlocksFromGooglePlace(
     },
   });
 
-  return blocks;
+  return applySegmentStarters(blocks, params.category, bodyText);
 }
 
 export interface RefreshMergeResult {
@@ -692,8 +701,26 @@ export function mergeGooglePlaceRefresh(params: {
     photos: place.photos,
   });
 
+  const hoursMerge = applyGoogleHours(currentTheme.businessHours, {
+    placeId: place.placeId,
+    periods: place.openingPeriods,
+    weekdayDescriptions: place.weekdayDescriptions,
+    specialWeekdayDescriptions: place.specialWeekdayDescriptions,
+    specialDays: place.specialDays,
+    utcOffsetMinutes: place.utcOffsetMinutes,
+  });
   const nextTheme: MinisiteTheme = {
     ...currentTheme,
+    businessHours: hoursMerge.config,
+    googlePlace: {
+      ...(currentTheme.googlePlace || {}),
+      placeId: place.placeId,
+      name: place.name,
+      rating: place.rating,
+      userRatingCount: place.userRatingCount,
+      reviewsUri: place.reviewsUri || place.googleMapsUri,
+      source: 'google_places',
+    },
     coverImage: nextCoverImage,
     logoImage: nextLogoImage,
     photoAttribution: isManualCover || existingVideo ? null : nextPhotoAttr,
@@ -829,12 +856,14 @@ export function mergeGooglePlaceRefresh(params: {
 
   // 6. Update or insert horarios
   const horIdx = nextBlocks.findIndex((b) => b.blockType === 'horarios');
-  if (place.weekdayDescriptions.length > 0) {
+  if (hoursMerge.applied && place.weekdayDescriptions.length > 0) {
     if (horIdx >= 0) {
       nextBlocks[horIdx].content = {
         ...nextBlocks[horIdx].content,
         openNow: place.openNow,
         weekdayDescriptions: place.weekdayDescriptions,
+        openingPeriods: place.openingPeriods || [],
+        utcOffsetMinutes: place.utcOffsetMinutes ?? null,
       };
     } else {
       nextBlocks.push({
@@ -844,6 +873,8 @@ export function mergeGooglePlaceRefresh(params: {
           title: 'Horário de funcionamento',
           openNow: place.openNow,
           weekdayDescriptions: place.weekdayDescriptions,
+          openingPeriods: place.openingPeriods || [],
+          utcOffsetMinutes: place.utcOffsetMinutes ?? null,
         },
       });
     }
@@ -1099,5 +1130,5 @@ export function buildMinisiteBlocksFromSocialProfile(params: {
     },
   });
 
-  return blocks;
+  return applySegmentStarters(blocks, data.category, data.bio);
 }

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { buildPublicMinisiteUrl } from '../lib/slug-utils';
+import { buildQrArtSvg, QR_ART_TEMPLATES, type QrArtTemplate } from '../lib/qr-art';
 
 interface QrCodeItem {
   id: number;
@@ -241,6 +242,25 @@ export function QrCodesView() {
     a.click();
   };
 
+  const [artTemplate, setArtTemplate] = useState<QrArtTemplate>('mesa');
+  const [artCta, setArtCta] = useState('Veja o cardápio');
+  const downloadArt = async (item: QrCodeItem, shortUrl: string) => {
+    const qrSvg = await QRCode.toString(shortUrl, { type: 'svg', margin: 4, errorCorrectionLevel: 'H' });
+    const art = buildQrArtSvg({
+      qrSvg,
+      businessName: item.businessName || item.label,
+      callToAction: artCta,
+      template: artTemplate,
+      plan: 'essencial',
+    });
+    const url = URL.createObjectURL(new Blob([art], { type: 'image/svg+xml' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `arte-${artTemplate}-${item.code}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const downloadSvg = async (shortUrl: string, filename: string) => {
     const svg = await QRCode.toString(shortUrl, {
       type: 'svg',
@@ -286,6 +306,27 @@ export function QrCodesView() {
           )}
         </div>
       )}
+
+      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-end gap-3">
+        <div className="min-w-[180px] flex-1">
+          <label className="block text-xs font-semibold text-[#10253D] mb-1">Arte para imprimir — chamada</label>
+          <input value={artCta} onChange={(e) => setArtCta(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" placeholder="Ex.: Veja o cardápio / Avalie sua visita" />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-[#10253D] mb-1">Modelo</label>
+          <select value={artTemplate} onChange={(e) => setArtTemplate(e.target.value as QrArtTemplate)}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white">
+            {QR_ART_TEMPLATES.filter((t) => t.id !== 'divulgacao').map((t) => (
+              <option key={t.id} value={t.id}>{t.label}</option>
+            ))}
+          </select>
+        </div>
+        <p className="text-[11px] text-slate-500 w-full">
+          O endereço impresso (/q/código) nunca muda: trocar o destino aqui vale para todas as artes já impressas.
+          Limite por minisite conforme o plano: Essencial 1 adicional, Negócio 2, Pro 5.
+        </p>
+      </div>
 
       {showCreator && (
         <form
@@ -399,7 +440,7 @@ export function QrCodesView() {
             return (
               <div
                 key={item.id}
-                className={`bg-white border border-slate-200 rounded-xl p-5 flex gap-4 ${
+                className={`bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row gap-4 min-w-0 ${
                   item.active ? '' : 'opacity-70'
                 }`}
               >
@@ -408,7 +449,7 @@ export function QrCodesView() {
                 <div className="flex-1 min-w-0 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-[#10253D] truncate">{item.label}</h3>
+                      <h3 className="text-sm font-bold text-[#10253D] break-words">{item.label}</h3>
                       <div className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
                         <span>{DESTINATION_LABELS[item.destinationType] || item.destinationType}</span>
                         <span>·</span>
@@ -499,6 +540,15 @@ export function QrCodesView() {
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>SVG</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => downloadArt(item, shortUrl)}
+                      className="inline-flex min-w-0 items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer break-words text-left"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Baixar arte ({QR_ART_TEMPLATES.find((t) => t.id === artTemplate)?.label})</span>
                     </button>
 
                     <a

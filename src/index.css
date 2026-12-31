@@ -103,3 +103,19 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   .surface-card { transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease; }
   .surface-card:hover { transform: translateY(-2px); box-shadow: 0 16px 34px rgba(15,23,42,.08); }
 }
+
+/* Botões que não vazam do cartão (CRM, Pesquisa, editor) em telas estreitas:
+   rótulos longos/loading quebram de linha, ações empilham e nada gera
+   rolagem horizontal da página. */
+html, body { overflow-x: clip; max-width: 100%; }
+button, a, select, input, textarea { max-width: 100%; }
+button { white-space: normal; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid #1677F2; outline-offset: 2px; }
+@media (max-width: 480px) {
+  /* 320/360/390px: tabelas do painel viram blocos empilhados. */
+  .crm-table-wrap { overflow-x: visible !important; }
+  .crm-table, .crm-table thead, .crm-table tbody, .crm-table tr, .crm-table td { display: block; width: 100%; }
+  .crm-table thead { display: none; }
+  .crm-table tr { padding: 0.5rem 0; }
+  .crm-table td { padding-top: 0.35rem; padding-bottom: 0.35rem; overflow-wrap: anywhere; }
+}

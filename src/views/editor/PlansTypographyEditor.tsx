@@ -2,11 +2,14 @@ import { useState } from 'react';
 import QRCode from 'qrcode';
 import { CREDIT_DEFAULT_URL, FONT_STYLE_OPTIONS, resolveCreditUrl, type MinisiteSeo, type MinisiteTheme } from '../../lib/minisite-types';
 import { PLANS, TYPOGRAPHY_ROLES, metricsCsv, planDefinition, type PlanId } from '../../lib/plans';
+import { manualHoursConfig, type BusinessHoursConfig } from '../../lib/business-hours';
+import { generateSectionTexts } from '../../lib/section-texts';
+import { buildQrArtSvg, QR_ART_TEMPLATES, type QrArtTemplate } from '../../lib/qr-art';
 
 const inputCls = 'w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs';
 const labelCls = 'block text-[11px] font-medium text-slate-600 mb-1';
 
-export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo, minisiteId, slug, apiFetch }: {
+export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo, minisiteId, slug, apiFetch, businessName = '', businessCategory = '' }: {
   theme: MinisiteTheme;
   setTheme: (u: (t: MinisiteTheme) => MinisiteTheme) => void;
   markDirty: () => void;
@@ -14,6 +17,7 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
   setSeo: (u: (s: MinisiteSeo) => MinisiteSeo) => void;
   minisiteId: number; slug: string;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
+  businessName?: string; businessCategory?: string;
 }) {
   const plan = planDefinition(theme.planId);
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
@@ -22,6 +26,58 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
   const patch = (partial: Partial<MinisiteTheme>) => { setTheme((t) => ({ ...t, ...partial })); markDirty(); };
   const patchTypo = (role: string, partial: Record<string, unknown>) =>
     patch({ typography: { ...(theme.typography || {}), [role]: { ...(theme.typography?.[role] || {}), ...partial } } });
+  const hours: BusinessHoursConfig = theme.businessHours || { enabled: true, source: 'manual', periods: [], weekdayDescriptions: [] };
+  const [hoursMsg, setHoursMsg] = useState('');
+  const [hoursBusy, setHoursBusy] = useState(false);
+  const [placeQuery, setPlaceQuery] = useState('');
+  const [placeCandidates, setPlaceCandidates] = useState<Array<{ placeId: string; name: string; formattedAddress?: string }>>([]);
+  const [kitTemplate, setKitTemplate] = useState<QrArtTemplate>('divulgacao');
+  const patchHours = (next: BusinessHoursConfig) => patch({ businessHours: next });
+  const syncHours = async (placeId?: string, force = false) => {
+    setHoursBusy(true); setHoursMsg('');
+    try {
+      const res = await apiFetch<{ businessHours: BusinessHoursConfig; placeName?: string }>(
+        `/api/minisites/${minisiteId}/hours/sync`,
+        { method: 'POST', body: JSON.stringify({ placeId, force }) }
+      );
+      patchHours(res.businessHours);
+      setHoursMsg(`Horário sincronizado${res.placeName ? ` de ${res.placeName}` : ''} (${new Date().toLocaleString('pt-BR')}).`);
+    } catch (e) {
+      setHoursMsg(e instanceof Error ? e.message : 'Não foi possível sincronizar. O último horário salvo foi preservado.');
+    } finally { setHoursBusy(false); }
+  };
+  const searchPlace = async () => {
+    if (!placeQuery.trim()) return;
+    setHoursBusy(true); setHoursMsg('');
+    try {
+      const res = await apiFetch<{ places?: Array<{ placeId: string; name: string; formattedAddress?: string }> }>(
+        '/api/google/resolve-link',
+        { method: 'POST', body: JSON.stringify({ input: placeQuery.trim() }) }
+      );
+      setPlaceCandidates(res.places || []);
+      if (!res.places?.length) setHoursMsg('Nenhum estabelecimento encontrado. Confira o link/nome ou cadastre o horário manualmente abaixo.');
+    } catch (e) {
+      setHoursMsg(e instanceof Error ? e.message : 'Busca indisponível. Cadastre o horário manualmente abaixo.');
+    } finally { setHoursBusy(false); }
+  };
+  const downloadKitArt = async () => {
+    const url = `${window.location.origin}/${slug}`;
+    const qrSvg = await QRCode.toString(url, { type: 'svg', margin: 4, errorCorrectionLevel: 'H' });
+    const art = buildQrArtSvg({
+      qrSvg,
+      businessName: businessName || slug,
+      callToAction: theme.promoKit?.callToAction || 'Veja o cardápio',
+      template: kitTemplate,
+      plan: theme.planId,
+      brandColor: theme.primaryColor,
+      logoUrl: theme.logoImage,
+    });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([art], { type: 'image/svg+xml' }));
+    a.download = `arte-qr-${kitTemplate}-${slug}.svg`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
 
   const loadMetrics = async () => {
     try {
@@ -113,6 +169,106 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
           <div><label className={labelCls}>Prévia — imagem (URL)</label>
             <input className={inputCls} disabled={!plan.features.sharePreviewEditable} value={seo.image || ''} onChange={(e) => { setSeo((s) => ({ ...s, image: e.target.value })); markDirty(); }} placeholder="https://" /></div>
         </div>
+      </section>
+
+
+      <section id="editor-business-hours" className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <h3 className="text-sm font-extrabold text-[#10253D]">Horário de funcionamento (topo do minisite)</h3>
+        <label className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-700">
+          <input type="checkbox" checked={hours.enabled !== false}
+            onChange={(e) => patchHours({ ...hours, enabled: e.target.checked })} />
+          Mostrar horário de funcionamento
+          <span className="font-medium text-slate-500">(desativar não apaga a configuração)</span>
+        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div><label className={labelCls}>Fonte do horário</label>
+            <select className={inputCls} value={hours.source || 'manual'}
+              onChange={(e) => {
+                const source = e.target.value as 'google' | 'manual';
+                if (source === 'google') { void syncHours(hours.placeId || theme.googlePlace?.placeId, true); }
+                else patchHours({ ...hours, source: 'manual', manualEditedAt: new Date().toISOString() });
+              }}>
+              <option value="google">Google (ficha vinculada)</option>
+              <option value="manual">Manual (editado aqui)</option>
+            </select></div>
+          <div className="text-[11px] text-slate-500 self-end pb-1">
+            {hours.source === 'google'
+              ? `Última sincronização: ${hours.lastSyncedAt ? new Date(hours.lastSyncedAt).toLocaleString('pt-BR') : 'nunca'} · atualização automática semanal, sem consultar o Google a cada visita.`
+              : 'Edição manual ativa: a sincronização automática nunca sobrescreve.'}
+          </div>
+          <button type="button" disabled={hoursBusy} onClick={() => syncHours(hours.placeId || theme.googlePlace?.placeId, hours.source === 'manual')}
+            className="self-end px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer disabled:opacity-60 break-words">
+            {hoursBusy ? 'Sincronizando…' : 'Ressincronizar com o Google'}
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input className={`${inputCls} flex-1 min-w-[220px]`} value={placeQuery} onChange={(e) => setPlaceQuery(e.target.value)}
+            placeholder="Localizar/vincular estabelecimento: nome + cidade ou link do Google" />
+          <button type="button" disabled={hoursBusy || !placeQuery.trim()} onClick={searchPlace}
+            className="px-3 py-2 rounded-lg bg-[#1677F2] text-white text-xs font-bold cursor-pointer disabled:opacity-60">Buscar no Google</button>
+        </div>
+        {placeCandidates.length > 0 && (
+          <ul className="space-y-1.5">
+            {placeCandidates.map((place) => (
+              <li key={place.placeId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2">
+                <span className="text-xs min-w-0 break-words"><b>{place.name}</b>{place.formattedAddress ? ` · ${place.formattedAddress}` : ''}</span>
+                <button type="button" disabled={hoursBusy} onClick={() => syncHours(place.placeId, true)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer disabled:opacity-60 shrink-0">Vincular esta unidade</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div>
+          <label className={labelCls}>Horário manual (uma linha por dia; editar aqui muda a fonte para manual)</label>
+          <textarea rows={7} className={`${inputCls} font-mono`} value={(hours.weekdayDescriptions || []).join('\n')}
+            placeholder={'segunda-feira: 09:00 – 18:00\nterça-feira: 09:00 – 18:00\ndomingo: Fechado'}
+            onChange={(e) => patchHours(manualHoursConfig(hours, e.target.value.split('\n')))} />
+          <p className="text-[11px] text-slate-500 mt-1">Intervalos no mesmo dia separados por vírgula; fechamento após a meia-noite (ex.: 18:00 – 02:00) e “Aberto 24 horas” são aceitos. Sem horário confiável, o status some do site.</p>
+        </div>
+        {hoursMsg && <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 break-words">{hoursMsg}</p>}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <h3 className="text-sm font-extrabold text-[#10253D]">Textos da seção de atalhos (específicos do negócio)</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div><label className={labelCls}>Chamada curta</label>
+            <input className={inputCls} value={theme.sectionTexts?.tilesEyebrow || ''}
+              onChange={(e) => patch({ sectionTexts: { ...theme.sectionTexts, tilesEyebrow: e.target.value, manual: true } })} /></div>
+          <div><label className={labelCls}>Título</label>
+            <input className={inputCls} value={theme.sectionTexts?.tilesTitle || ''}
+              onChange={(e) => patch({ sectionTexts: { ...theme.sectionTexts, tilesTitle: e.target.value, manual: true } })} /></div>
+          <div><label className={labelCls}>Subtítulo (vazio oculta)</label>
+            <input className={inputCls} value={theme.sectionTexts?.tilesSubtitle || ''}
+              onChange={(e) => patch({ sectionTexts: { ...theme.sectionTexts, tilesSubtitle: e.target.value, manual: true } })} /></div>
+        </div>
+        <button type="button"
+          onClick={() => patch({ sectionTexts: generateSectionTexts({ name: businessName || slug, category: businessCategory }) })}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer break-words">
+          Regenerar textos a partir do negócio
+        </button>
+        <span className="text-[11px] text-slate-500 ml-2">Texto editado manualmente é preservado até você regenerar.</span>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <h3 className="text-sm font-extrabold text-[#10253D]">Kit de divulgação (arte com QR)</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div><label className={labelCls}>Chamada da arte</label>
+            <input className={inputCls} value={theme.promoKit?.callToAction || ''}
+              placeholder="Ex.: Veja o cardápio / Avalie sua visita"
+              onChange={(e) => patch({ promoKit: { ...theme.promoKit, callToAction: e.target.value } })} /></div>
+          <div><label className={labelCls}>Modelo</label>
+            <select className={inputCls} value={kitTemplate} onChange={(e) => setKitTemplate(e.target.value as QrArtTemplate)}>
+              {QR_ART_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select></div>
+          <button type="button" onClick={downloadKitArt}
+            className="self-end px-3 py-2 rounded-lg bg-[#10253D] text-white text-xs font-bold cursor-pointer break-words">
+            Baixar arte com QR (SVG)
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          {plan.features.qrBranding === 'download' ? 'Essencial: arte padrão.' : plan.features.qrBranding === 'colors' ? 'Negócio: arte nas cores da marca.' : 'Pro: arte nas cores da marca com logotipo.'}
+          {' '}Contraste e margem do QR preservados para leitura.
+        </p>
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">

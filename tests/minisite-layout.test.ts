@@ -400,8 +400,10 @@ test('renderer padrão: hero, tudo num toque, avaliações, serviços, vídeos, 
     })
   );
 
+  // Textos específicos do negócio (sem "Tudo num toque"/"Acesso rápido").
+  assert.doesNotMatch(html, /Tudo num toque|Acesso rápido|Os caminhos principais/);
   const order = [
-    'Tudo num',
+    'Realce sua beleza na Barbearia Aurora',
     'Avaliações no Google',
     'Nossos serviços',
     'Vídeos do perfil',

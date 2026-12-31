@@ -181,6 +181,8 @@ export const opportunities = pgTable('opportunities', {
   gapReviews: integer('gap_reviews').notNull().default(0),
   notes: text('notes').default(''),
   isDemo: boolean('is_demo').notNull().default(false),
+  // Exclusão lógica do CRM: cartão sai do quadro, referências preservadas.
+  deletedAt: timestamp('deleted_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

@@ -14,6 +14,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { InstagramLogo } from '../components/SocialIcons';
+import { CreateMinisiteButton } from '../components/CreateMinisiteButton';
 import {
   buildGoogleHealthReportText,
   buildWhatsappSendUrl,
@@ -203,12 +204,27 @@ pre{white-space:pre-wrap;font:inherit;font-size:14px}</style></head>
     win.document.close();
   };
 
-  const handleCreateMinisiteFromHandle = (item: ProspectInstagramResult) => {
-    if (!item.profile) return;
+  const handleCreateMinisite = (item: ProspectInstagramResult) => {
     try {
-      sessionStorage.setItem('foco:prefill-instagram-handle', `@${item.profile.username}`);
+      if (item.profile) {
+        // @ opcional já preenchido no mesmo formulário de criação.
+        sessionStorage.setItem('foco:prefill-instagram-handle', `@${item.profile.username}`);
+      } else {
+        // Sem @: mesmo formulário, com os dados disponíveis da empresa.
+        sessionStorage.setItem('foco:prefill-business', JSON.stringify({
+          name: item.businessName,
+          category: item.category || niche || '',
+          city: item.city || city,
+          address: item.address || '',
+          phone: item.phone || '',
+          whatsapp: item.whatsapp || '',
+          website: item.website || '',
+          googleMapsUrl: item.googleMapsUrl || '',
+          googlePlaceId: item.placeId || '',
+        }));
+      }
     } catch {
-      // storage unavailable: operator can paste the @ manually
+      // storage unavailable: operator can fill the form manually
     }
     onNavigate('/criar-minisite');
   };
@@ -348,7 +364,7 @@ pre{white-space:pre-wrap;font:inherit;font-size:14px}</style></head>
           </p>
           <button
             type="submit" disabled={searching}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-sm font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-sm font-semibold cursor-pointer disabled:opacity-60 break-words text-left min-w-0"
           >
             {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
             <span>{searching ? 'Analisando perfis…' : 'Buscar no Instagram'}</span>
@@ -517,19 +533,21 @@ pre{white-space:pre-wrap;font:inherit;font-size:14px}</style></head>
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                  {item.profile && (
-                    <button
-                      type="button" onClick={() => handleCreateMinisiteFromHandle(item)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" /> Criar minisite do @
-                    </button>
-                  )}
+                  <CreateMinisiteButton
+                    apiFetch={apiFetch}
+                    canAct={canAct}
+                    disabledReason="Entre com sua conta autorizada para criar minisites."
+                    placeId={item.placeId || undefined}
+                    handle={item.profile?.username}
+                    label={item.profile ? 'Criar minisite do @' : 'Criar minisite'}
+                    onCreate={() => handleCreateMinisite(item)}
+                    onNavigate={onNavigate}
+                  />
                   <button
                     type="button"
                     disabled={sentIds[item.id] || busyId === `lead-${item.id}`}
                     onClick={() => handleSendToLeads(item)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer break-words text-left min-w-0 ${
                       sentIds[item.id]
                         ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                         : 'border-slate-300 bg-white hover:bg-slate-50 text-[#10253D]'
@@ -542,7 +560,7 @@ pre{white-space:pre-wrap;font:inherit;font-size:14px}</style></head>
                     <button
                       type="button"
                       onClick={() => setExpandedId(expanded ? null : item.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#10253D] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#10253D] text-xs font-semibold cursor-pointer break-words text-left min-w-0"
                     >
                       {expanded ? 'Fechar análise' : 'Análise no Google'}
                     </button>

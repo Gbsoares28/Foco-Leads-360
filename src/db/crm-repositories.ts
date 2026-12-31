@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   auditLogs,
@@ -81,7 +81,15 @@ export async function listProspectingSearches(isDemo: boolean) {
 
 // ---- CRM / PAINEL DE LEADS ----
 
+let crmSoftDeleteEnsured = false;
+export async function ensureCrmSoftDeleteColumn() {
+  if (crmSoftDeleteEnsured) return;
+  await db.execute(sql`ALTER TABLE public.opportunities ADD COLUMN IF NOT EXISTS deleted_at timestamp`);
+  crmSoftDeleteEnsured = true;
+}
+
 export async function listCrmLeads(isDemo: boolean) {
+  await ensureCrmSoftDeleteColumn();
   const rows = await db
     .select({
       id: opportunities.id,
@@ -114,7 +122,7 @@ export async function listCrmLeads(isDemo: boolean) {
     .from(opportunities)
     .innerJoin(businesses, eq(opportunities.businessId, businesses.id))
     .leftJoin(minisites, eq(opportunities.minisiteId, minisites.id))
-    .where(eq(opportunities.isDemo, isDemo))
+    .where(and(eq(opportunities.isDemo, isDemo), isNull(opportunities.deletedAt)))
     .orderBy(desc(opportunities.updatedAt));
 
   return rows;
@@ -200,12 +208,48 @@ export async function updateCrmLead(params: {
   return updated;
 }
 
-export async function deleteCrmLead(id: number) {
+export async function deleteCrmLead(id: number, actorId?: number | null) {
+  await ensureCrmSoftDeleteColumn();
   const [deleted] = await db
-    .delete(opportunities)
+    .update(opportunities)
+    .set({ deletedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(opportunities.id, id), isNull(opportunities.deletedAt)))
+    .returning();
+  if (deleted) {
+    await db.insert(auditLogs).values({
+      actorId: actorId ?? null,
+      action: 'crm.lead_deleted',
+      entityType: 'opportunity',
+      entityId: String(id),
+      metadata: { businessId: deleted.businessId, minisiteId: deleted.minisiteId, softDelete: true },
+    });
+  }
+  return deleted || null;
+}
+
+export async function restoreCrmLead(id: number, actorId?: number | null) {
+  await ensureCrmSoftDeleteColumn();
+  const [restored] = await db
+    .update(opportunities)
+    .set({ deletedAt: null, updatedAt: new Date() })
     .where(eq(opportunities.id, id))
     .returning();
-  return deleted || null;
+  if (restored) {
+    await db.insert(auditLogs).values({
+      actorId: actorId ?? null,
+      action: 'crm.lead_restored',
+      entityType: 'opportunity',
+      entityId: String(id),
+      metadata: { businessId: restored.businessId },
+    });
+  }
+  return restored || null;
+}
+
+export async function countQrCodesForMinisite(minisiteId: number): Promise<number> {
+  const rows = await db.select({ id: qrCodes.id }).from(qrCodes)
+    .where(and(eq(qrCodes.minisiteId, minisiteId), eq(qrCodes.active, true)));
+  return rows.length;
 }
 
 // ---- QR CODES DINÂMICOS ----
