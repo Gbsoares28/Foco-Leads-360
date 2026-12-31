@@ -103,6 +103,8 @@ export async function listCrmLeads(isDemo: boolean) {
       businessPhone: businesses.phone,
       businessWhatsapp: businesses.whatsapp,
       businessWebsite: businesses.website,
+      businessInstagram: businesses.instagram,
+      businessGooglePlaceId: businesses.googlePlaceId,
       businessMapsUrl: businesses.googleMapsUrl,
       businessMetadata: businesses.sourceMetadata,
       minisiteSlug: minisites.slug,

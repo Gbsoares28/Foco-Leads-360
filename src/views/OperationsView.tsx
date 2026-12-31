@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Copy, Download, ExternalLink, Plus, Send, Trash2, XCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { ApproachScriptPanel } from '../components/ApproachScriptPanel';
+import { buildApproachScript } from '../lib/script-origem';
+import { buildPublicMinisiteUrl } from '../lib/slug-utils';
 
 export type OperationModule =
   | 'propostas' | 'whatsapp' | 'fluxos' | 'agenda' | 'projetos'
@@ -40,18 +43,22 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
   const [form, setForm] = useState<Record<string, string>>({});
   const [selectedBusiness, setSelectedBusiness] = useState('');
   const [selectedScript, setSelectedScript] = useState('');
+  const [operator, setOperator] = useState({ operatorName: '', operatorCity: '' });
 
   const isDemo = isDemoSession || showDemoData;
   const load = useCallback(async () => {
     try {
-      const [ops, scr, integ] = await Promise.all([
+      const [ops, scr, integ, settingsRes] = await Promise.all([
         apiFetch<OpsData>(`/api/operacoes${isDemo ? '?demo=true' : ''}`),
         apiFetch<{ scripts: any[] }>('/api/scripts').catch(() => ({ scripts: [] })),
         apiFetch<{ integrations: any[] }>('/api/integracoes/status').catch(() => ({ integrations: [] })),
+        apiFetch<{ settings: { operatorName: string; operatorCity: string } }>('/api/settings')
+          .catch(() => ({ settings: { operatorName: '', operatorCity: '' } })),
       ]);
       setData(ops);
       setScripts(scr.scripts || []);
       setIntegrations(integ.integrations || []);
+      if (settingsRes.settings) setOperator(settingsRes.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar dados reais do sistema.');
     }
@@ -61,6 +68,16 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
 
   const businessName = useCallback(
     (id: number | null) => data?.businesses.find((b) => b.id === id)?.name || (id ? `Empresa #${id}` : '—'),
+    [data]
+  );
+  const minisiteUrlFor = useCallback(
+    (businessId: number | null) => {
+      const minisite = data?.minisites.find((m) => m.businessId === businessId);
+      if (!minisite?.slug) return '';
+      return minisite.status === 'publicado'
+        ? buildPublicMinisiteUrl(minisite.slug)
+        : `${window.location.origin}/demo/${minisite.slug}`;
+    },
     [data]
   );
   const clientBusinessName = useCallback(
@@ -175,13 +192,25 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
             {data.proposals.length === 0 && empty('Nenhuma proposta ainda. Crie a primeira acima a partir de uma empresa real.')}
             {data.proposals.map((p) => {
               const business = data.businesses.find((b) => b.id === p.businessId);
-              const text = `Olá, ${business?.name || ''}! Preparei uma proposta para vocês: ${p.content?.service || 'serviços Feed em Foco 360'} — ${money(p.totalValue)}${p.content?.deadline ? ` · ${p.content.deadline}` : ''}. Posso te mostrar os detalhes?`;
+              const approach = buildApproachScript({
+                name: business?.name,
+                website: business?.website,
+                instagram: business?.instagram,
+                googleMapsUrl: business?.googleMapsUrl,
+                googlePlaceId: business?.googlePlaceId,
+                sourceMetadata: business?.sourceMetadata,
+              });
+              const minisiteUrl = minisiteUrlFor(p.businessId);
+              const text = `Olá, ${business?.name || ''}! ${approach.opening} Preparei uma proposta para vocês: ${p.content?.service || 'serviços Feed em Foco 360'} — ${money(p.totalValue)}${p.content?.deadline ? ` · ${p.content.deadline}` : ''}.${minisiteUrl ? ` Olha a prévia: ${minisiteUrl}` : ''} Posso te mostrar os detalhes?`;
               const wa = digits(business?.whatsapp || business?.phone || '');
               return (
                 <div key={p.id} className={`${cardCls} flex flex-wrap items-center gap-3`}>
                   <div className="flex-1 min-w-52">
                     <p className="font-bold text-[#10253D]">{businessName(p.businessId)}</p>
                     <p className="text-xs text-slate-600">{p.content?.service || 'Serviço'} · {money(p.totalValue)} · {dateLabel(p.createdAt)}</p>
+                    <p className="text-[11px] text-[#274B73] mt-0.5" title={approach.reason}>
+                      Script: {approach.variantLabel} — abertura adaptada à origem do lead.
+                    </p>
                   </div>
                   {statusSelect('propostas', p, ['rascunho', 'enviada', 'negociando', 'ganha', 'perdida'])}
                   <button type="button" className={btnCls} onClick={() => { navigator.clipboard?.writeText(text); setFeedback('Texto da proposta copiado.'); }}>
@@ -217,13 +246,46 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
             </div>
             {(() => {
               const business = data.businesses.find((b) => b.id === Number(selectedBusiness));
+              if (!business) return null;
+              return (
+                <div className="mt-3">
+                  <ApproachScriptPanel
+                    lead={{
+                      name: business.name,
+                      website: business.website,
+                      instagram: business.instagram,
+                      googleMapsUrl: business.googleMapsUrl,
+                      googlePlaceId: business.googlePlaceId,
+                      sourceMetadata: business.sourceMetadata,
+                    }}
+                    operatorName={operator.operatorName}
+                    operatorCity={operator.operatorCity}
+                    minisiteUrl={minisiteUrlFor(business.id)}
+                    whatsapp={business.whatsapp || business.phone || ''}
+                  />
+                </div>
+              );
+            })()}
+            {(() => {
+              const business = data.businesses.find((b) => b.id === Number(selectedBusiness));
               const script = scripts.find((s) => s.id === Number(selectedScript));
               if (!business || !script) return null;
+              const approach = buildApproachScript({
+                name: business.name,
+                website: business.website,
+                instagram: business.instagram,
+                googleMapsUrl: business.googleMapsUrl,
+                googlePlaceId: business.googlePlaceId,
+                sourceMetadata: business.sourceMetadata,
+              });
               const text = String(script.body || '')
                 .replaceAll('{empresa}', business.name || '')
                 .replaceAll('{nome}', business.name || '')
+                .replaceAll('{negocio}', business.name || '')
                 .replaceAll('{cidade}', business.city || '')
-                .replaceAll('{bairro}', business.neighborhood || '');
+                .replaceAll('{bairro}', business.neighborhood || '')
+                .replaceAll('{abertura_origem}', approach.opening)
+                .replaceAll('{link_site}', minisiteUrlFor(business.id) || '[Link da prévia]');
               const wa = digits(business.whatsapp || business.phone || '');
               return (
                 <div className="mt-3 space-y-2">

@@ -13,6 +13,8 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { interpolateScriptVariables, SCRIPT_VARIABLES } from '../lib/default-scripts';
 import { buildPublicMinisiteUrl } from '../lib/slug-utils';
+import { ApproachScriptPanel } from '../components/ApproachScriptPanel';
+import { buildApproachScript } from '../lib/script-origem';
 
 interface CommercialScript {
   id: number;
@@ -29,7 +31,10 @@ interface BusinessOption {
   name: string;
   whatsapp: string;
   phone: string;
+  website?: string;
+  instagram?: string;
   googleMapsUrl: string | null;
+  googlePlaceId?: string | null;
   sourceMetadata: Record<string, unknown> | null;
 }
 
@@ -133,7 +138,18 @@ export function ScriptsView() {
         ? minisites.find((m) => m.businessId === selectedBiz.id)
         : null;
       const meta = (selectedBiz?.sourceMetadata || {}) as Record<string, unknown>;
+      const approach = selectedBiz
+        ? buildApproachScript({
+            name: selectedBiz.name,
+            website: selectedBiz.website,
+            instagram: selectedBiz.instagram,
+            googleMapsUrl: selectedBiz.googleMapsUrl,
+            googlePlaceId: selectedBiz.googlePlaceId,
+            sourceMetadata: selectedBiz.sourceMetadata,
+          })
+        : null;
       return interpolateScriptVariables(body, {
+        abertura_origem: approach?.opening,
         meu_nome: settings.operatorName,
         minha_cidade: settings.operatorCity,
         negocio: selectedBiz?.name || 'Nosso Pet Favorito',
@@ -293,6 +309,29 @@ export function ScriptsView() {
           ))}
         </div>
       </div>
+
+      {selectedBiz && (
+        <ApproachScriptPanel
+          lead={{
+            name: selectedBiz.name,
+            website: selectedBiz.website,
+            instagram: selectedBiz.instagram,
+            googleMapsUrl: selectedBiz.googleMapsUrl,
+            googlePlaceId: selectedBiz.googlePlaceId,
+            sourceMetadata: selectedBiz.sourceMetadata,
+          }}
+          operatorName={settings.operatorName}
+          operatorCity={settings.operatorCity}
+          minisiteUrl={(() => {
+            const linkedMs = minisites.find((m) => m.businessId === selectedBiz.id);
+            if (!linkedMs?.slug) return '';
+            return linkedMs.status === 'publicado'
+              ? buildPublicMinisiteUrl(linkedMs.slug)
+              : `${window.location.origin}/demo/${linkedMs.slug}`;
+          })()}
+          whatsapp={selectedBiz.whatsapp || selectedBiz.phone || ''}
+        />
+      )}
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-2">
