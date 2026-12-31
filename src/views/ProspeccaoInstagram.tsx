@@ -257,6 +257,7 @@ pre{white-space:pre-wrap;font:inherit;font-size:14px}</style></head>
               origin: 'instagram_prospeccao',
               instagramHandle: item.profile?.username || '',
               bioLinkCategory: item.bioLink.category,
+              bioLinkUrl: item.bioLink.url || '',
               googleHealthScore: item.googleHealth?.score ?? null,
               rating: item.rating,
               userRatingCount: item.userRatingCount,

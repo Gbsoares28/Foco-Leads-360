@@ -16,6 +16,8 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { interpolateScriptVariables } from '../lib/default-scripts';
 import { buildPublicMinisiteUrl } from '../lib/slug-utils';
+import { ApproachScriptPanel } from '../components/ApproachScriptPanel';
+import { buildApproachScript } from '../lib/script-origem';
 
 interface CrmLead {
   id: number;
@@ -36,6 +38,8 @@ interface CrmLead {
   businessPhone: string;
   businessWhatsapp: string;
   businessWebsite: string;
+  businessInstagram?: string;
+  businessGooglePlaceId?: string | null;
   businessMapsUrl: string | null;
   businessMetadata: Record<string, unknown> | null;
   minisiteSlug: string | null;
@@ -270,7 +274,16 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
         : `${window.location.origin}/demo/${outreachLead.minisiteSlug}`
       : buildPublicMinisiteUrl('nosso-pet-favorito');
 
+    const approach = buildApproachScript({
+      name: outreachLead.businessName,
+      website: outreachLead.businessWebsite,
+      instagram: outreachLead.businessInstagram,
+      googleMapsUrl: outreachLead.businessMapsUrl,
+      googlePlaceId: outreachLead.businessGooglePlaceId,
+      sourceMetadata: outreachLead.businessMetadata,
+    });
     return interpolateScriptVariables(activeScript.body, {
+      abertura_origem: approach.opening,
       meu_nome: settings.operatorName,
       minha_cidade: settings.operatorCity,
       negocio: outreachLead.businessName,
@@ -755,7 +768,7 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
       {/* Modal: Abordar com Script */}
       {outreachLead && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-lg w-full p-6 space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-base font-bold text-[#10253D]">
@@ -774,9 +787,35 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
               </button>
             </div>
 
+            <ApproachScriptPanel
+              lead={{
+                name: outreachLead.businessName,
+                website: outreachLead.businessWebsite,
+                instagram: outreachLead.businessInstagram,
+                googleMapsUrl: outreachLead.businessMapsUrl,
+                googlePlaceId: outreachLead.businessGooglePlaceId,
+                sourceMetadata: outreachLead.businessMetadata,
+              }}
+              operatorName={settings.operatorName}
+              operatorCity={settings.operatorCity}
+              minisiteUrl={
+                outreachLead.minisiteSlug
+                  ? outreachLead.minisiteStatus === 'publicado'
+                    ? buildPublicMinisiteUrl(outreachLead.minisiteSlug)
+                    : `${window.location.origin}/demo/${outreachLead.minisiteSlug}`
+                  : ''
+              }
+              whatsapp={outreachLead.businessWhatsapp || outreachLead.businessPhone || ''}
+              onSent={() => {
+                if (outreachLead.stage === 'novo' && !isDemoSession && profile) {
+                  handleStageChange(outreachLead.id, 'chamado');
+                }
+              }}
+            />
+
             <div>
               <label className="block text-xs font-semibold text-[#10253D] mb-1">
-                Selecionar script comercial
+                Ou selecionar script comercial da biblioteca
               </label>
               <select
                 value={activeScript?.id ?? ''}

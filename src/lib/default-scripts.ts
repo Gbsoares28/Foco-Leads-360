@@ -19,6 +19,7 @@ export const SCRIPT_VARIABLES = [
   '{gap}',
   '{preco}',
   '{link_avaliacao}',
+  '{abertura_origem}',
 ] as const;
 
 export const DEFAULT_COMMERCIAL_SCRIPTS: DefaultScriptTemplate[] = [
@@ -34,14 +35,14 @@ export const DEFAULT_COMMERCIAL_SCRIPTS: DefaultScriptTemplate[] = [
     stageOrder: 2,
     stageTitle: '2. Depois que respondeu',
     title: 'Roteiro do áudio (grave com voz de conversa)',
-    body: 'Opa, tudo certo? Vou ser rápido. Procurei a {negocio} no Google e vi que vocês não têm site — quem pesquisa acaba indo pro concorrente que tem. Eu monto sites simples pra comércio da região, com WhatsApp, fotos, horário e mapa. Tomei a liberdade de montar uma prévia do de vocês, posso te mandar o link?',
+    body: 'Opa, tudo certo? Vou ser rápido. {abertura_origem} Eu monto uma página simples pra comércio da região, com WhatsApp, fotos, horário e mapa, pra colocar nesse link. Tomei a liberdade de montar uma prévia, posso te mandar o link?',
   },
   {
     stageKey: 'respondeu',
     stageOrder: 2,
     stageTitle: '2. Depois que respondeu',
     title: 'Versão em texto (se não der pra mandar áudio)',
-    body: 'Procurei a {negocio} no Google e vi que vocês ainda não têm site. Eu monto sites pra comércio da região — e já deixei uma prévia pronta do de vocês, com as fotos e o horário do Google. Posso te mandar?',
+    body: '{abertura_origem} Eu monto uma página simples pra colocar nesse link — e já deixei uma prévia pronta, com fotos, serviços e botão de WhatsApp. Posso te mandar?',
   },
   {
     stageKey: 'previa',
@@ -149,6 +150,8 @@ export interface ScriptInterpolationContext {
   gap?: string | number;
   preco?: string;
   link_avaliacao?: string;
+  /** Frase de abertura conforme origem/diagnóstico do lead (script-origem). */
+  abertura_origem?: string;
 }
 
 export function interpolateScriptVariables(
@@ -168,6 +171,10 @@ export function interpolateScriptVariables(
     '{gap}': String(ctx.gap ?? '0'),
     '{preco}': ctx.preco || 'R$ 79,00',
     '{link_avaliacao}': ctx.link_avaliacao || '[Link de avaliação Google]',
+    // Sem diagnóstico conhecido, abertura neutra — não afirma origem nenhuma.
+    '{abertura_origem}':
+      ctx.abertura_origem ||
+      `Conheci ${ctx.negocio || 'o negócio de vocês'} e trabalho montando páginas simples pra negócios aqui da região.`,
   };
 
   let output = template;
