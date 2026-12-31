@@ -131,6 +131,12 @@ export interface MinisiteTheme {
   /** Crédito/propaganda no rodapé; ocultável em plano sem propaganda. */
   credit?: { hidden?: boolean; text?: string; url?: string };
   announcement?: { text?: string; actionLabel?: string; actionUrl?: string };
+  /** Horário nativo no topo (Google/manual); ver lib/business-hours. */
+  businessHours?: import('./business-hours.ts').BusinessHoursConfig;
+  /** Textos específicos da seção de atalhos; ver lib/section-texts. */
+  sectionTexts?: import('./section-texts.ts').SectionTexts;
+  /** Kit de divulgação: chamada editável da arte com QR. */
+  promoKit?: { callToAction?: string };
   fixedAction?: { type?: 'whatsapp'|'route'|'catalog'|'schedule'; label?: string; url?: string };
   showOpenBadge?: boolean;
   openBadgeText?: string;
@@ -680,7 +686,7 @@ export const BLOCK_CATALOG: Array<{
     },
   },
   { type:'whatsapp_botoes', label:'Botões de WhatsApp (plano)', description:'Botões com mensagens prontas; Negócio até 3, Pro até 5 com números por setor.', defaultContent:{title:'Fale com a gente',buttons:[{label:'Pedir orçamento',phone:'',message:'Olá! Quero um orçamento.'}]} },
-  { type:'catalogo', label:'Catálogo com pedido no WhatsApp', description:'Itens com selo de destaque e botão de pedido pelo WhatsApp.', defaultContent:{title:'Catálogo',items:[{name:'Item',description:'',price:'',badge:'Novidade',image:''}]} },
+  { type:'catalogo', label:'Catálogo com pedido no WhatsApp', description:'Cardápio/preços/catálogo: nome, descrição, foto, preço e disponibilidade. Negócio até 10 itens; Pro até 30. Pedido pelo WhatsApp.', defaultContent:{title:'Catálogo',items:[{name:'Item',description:'',price:'',badge:'Novidade',image:'',available:true}]} },
   { type:'faq', label:'Perguntas frequentes', description:'Negócio até 5 perguntas; Pro até 15.', defaultContent:{title:'Perguntas frequentes',items:[{question:'Como funciona?',answer:''}]} },
   { type:'agendamento', label:'Agendamento por link', description:'Negócio 1 botão; Pro até 3 por serviço/profissional.', defaultContent:{title:'Agende seu horário',buttons:[{label:'Agendar',url:'https://'}]} },
 ];

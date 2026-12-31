@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { InstagramLogo } from '../components/SocialIcons';
 import { ProspeccaoInstagram } from './ProspeccaoInstagram';
+import { CreateMinisiteButton } from '../components/CreateMinisiteButton';
 
 interface ProspectResult {
   placeId: string;
@@ -40,6 +41,10 @@ interface ProspectResult {
   userRatingCount: number | null;
   openNow?: boolean | null;
   weekdayDescriptions?: string[];
+  openingPeriods?: Array<Record<string, number>>;
+  specialWeekdayDescriptions?: string[];
+  specialDays?: string[];
+  utcOffsetMinutes?: number | null;
   location: { lat: number; lng: number } | null;
   reviews?: Array<{
     authorName: string;
@@ -273,6 +278,10 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
             userRatingCount: item.userRatingCount,
             openNow: item.openNow,
             weekdayDescriptions: item.weekdayDescriptions,
+            openingPeriods: item.openingPeriods,
+            specialWeekdayDescriptions: item.specialWeekdayDescriptions,
+            specialDays: item.specialDays,
+            utcOffsetMinutes: item.utcOffsetMinutes,
             directionsUri: item.directionsUri,
             reviewsUri: item.reviewsUri,
             writeReviewUri: item.writeReviewUri,
@@ -607,7 +616,7 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
                       type="button"
                       disabled={isSent || busyPlaceId === `lead-${item.placeId}`}
                       onClick={() => handleSendToLeads(item)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`inline-flex min-w-0 items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer break-words text-left ${
                         isSent
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                           : 'border-slate-300 bg-white hover:bg-slate-50 text-[#10253D]'
@@ -617,19 +626,15 @@ export function ProspeccaoView({ onNavigate }: { onNavigate: (path: string) => v
                       <span>{isSent ? 'No CRM' : 'Enviar para Leads'}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={busyPlaceId === `site-${item.placeId}`}
-                      onClick={() => handleCreateMinisite(item)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-xs font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>
-                        {busyPlaceId === `site-${item.placeId}`
-                          ? 'Gerando prévia…'
-                          : 'Criar minisite com IA'}
-                      </span>
-                    </button>
+                    <CreateMinisiteButton
+                      apiFetch={apiFetch}
+                      canAct={!isDemoSession && Boolean(profile)}
+                      disabledReason="Entre com sua conta autorizada para criar minisites."
+                      placeId={item.placeId}
+                      label="Criar minisite com IA"
+                      onCreate={() => handleCreateMinisite(item)}
+                      onNavigate={onNavigate}
+                    />
                   </div>
                 </div>
               );

@@ -1,4 +1,5 @@
 import type { GoogleReviewItem } from './minisite-types.ts';
+import type { OpeningPeriod } from './business-hours.ts';
 
 export class GoogleMapsQuotaError extends Error {
   status = 429;
@@ -55,6 +56,10 @@ export interface GooglePlaceCandidate {
   userRatingCount: number | null;
   reviews: GoogleReviewItem[];
   weekdayDescriptions: string[];
+  openingPeriods: OpeningPeriod[];
+  specialWeekdayDescriptions: string[];
+  specialDays: string[];
+  utcOffsetMinutes: number | null;
   openNow: boolean | null;
   businessStatus: string;
   location: { lat: number; lng: number } | null;
@@ -80,6 +85,7 @@ const PLACES_FIELD_MASK = [
   'places.websiteUri',
   'places.regularOpeningHours',
   'places.currentOpeningHours',
+  'places.utcOffsetMinutes',
   'places.rating',
   'places.userRatingCount',
   'places.reviews',
@@ -204,12 +210,35 @@ export function mapRawPlace(place: Record<string, unknown>): GooglePlaceCandidat
         placeUri?: string;
       }
     | undefined;
-  const regularHours = place.regularOpeningHours as
-    | { weekdayDescriptions?: string[]; openNow?: boolean }
-    | undefined;
-  const currentHours = place.currentOpeningHours as
-    | { weekdayDescriptions?: string[]; openNow?: boolean }
-    | undefined;
+  type RawHours = {
+    weekdayDescriptions?: string[];
+    openNow?: boolean;
+    periods?: Array<{
+      open?: { day?: number; hour?: number; minute?: number };
+      close?: { day?: number; hour?: number; minute?: number };
+    }>;
+    specialDays?: Array<{ date?: { year?: number; month?: number; day?: number } }>;
+  };
+  const regularHours = place.regularOpeningHours as RawHours | undefined;
+  const currentHours = place.currentOpeningHours as RawHours | undefined;
+  const mapPeriods = (hours?: RawHours): OpeningPeriod[] =>
+    (Array.isArray(hours?.periods) ? hours!.periods! : [])
+      .filter((p) => typeof p.open?.day === 'number')
+      .map((p) => ({
+        openDay: p.open!.day!,
+        openHour: p.open!.hour ?? 0,
+        openMinute: p.open!.minute ?? 0,
+        ...(typeof p.close?.day === 'number'
+          ? { closeDay: p.close.day, closeHour: p.close.hour ?? 0, closeMinute: p.close.minute ?? 0 }
+          : {}),
+      }));
+  const openingPeriods = mapPeriods(regularHours).length
+    ? mapPeriods(regularHours)
+    : mapPeriods(currentHours);
+  const specialDays = (Array.isArray(currentHours?.specialDays) ? currentHours!.specialDays! : [])
+    .map((d) => d.date)
+    .filter((d) => d?.year && d?.month && d?.day)
+    .map((d) => `${d!.year}-${String(d!.month).padStart(2, '0')}-${String(d!.day).padStart(2, '0')}`);
   const locationObj = place.location as { latitude?: number; longitude?: number } | undefined;
   const addressComponents = Array.isArray(place.addressComponents)
     ? (place.addressComponents as Array<{
@@ -326,6 +355,12 @@ export function mapRawPlace(place: Record<string, unknown>): GooglePlaceCandidat
     userRatingCount: typeof place.userRatingCount === 'number' ? place.userRatingCount : null,
     reviews,
     weekdayDescriptions,
+    openingPeriods,
+    specialWeekdayDescriptions: Array.isArray(currentHours?.weekdayDescriptions)
+      ? currentHours!.weekdayDescriptions!
+      : [],
+    specialDays,
+    utcOffsetMinutes: typeof place.utcOffsetMinutes === 'number' ? place.utcOffsetMinutes : null,
     openNow,
     businessStatus: String(place.businessStatus || ''),
     location:

@@ -101,7 +101,10 @@ import {
 } from './SocialIcons';
 import { resolvePixPayload } from '../lib/pix-brcode';
 import QRCode from 'qrcode';
-import { buildContactWhatsappMessage, clampToPlan, planFeatures, resolveBadge, safeTypographyStyle, TYPOGRAPHY_ROLES } from '../lib/plans';
+import { buildCatalogOrderMessage, buildContactWhatsappMessage, clampToPlan, planFeatures, resolveBadge, safeTypographyStyle, TYPOGRAPHY_ROLES } from '../lib/plans';
+import { computeHoursStatus, isUsableHours, resolveBusinessHours } from '../lib/business-hours';
+import { resolveSectionTexts } from '../lib/section-texts';
+import { PlaceMap } from './PlaceMap';
 
 export interface RenderableMinisite {
   id?: number;
@@ -435,6 +438,7 @@ export function MinisiteRenderer({
   const [scheduleDay, setScheduleDay] = useState(0);
   const [scheduleTime, setScheduleTime] = useState('');
   const [pixQrImage, setPixQrImage] = useState('');
+  const [catalogSelection, setCatalogSelection] = useState<Record<string, number>>({});
   const [scheduleName, setScheduleName] = useState('');
   const servicesRef = useRef<HTMLDivElement | null>(null);
   const videosRef = useRef<HTMLDivElement | null>(null);
@@ -637,10 +641,14 @@ export function MinisiteRenderer({
   const weekdayDescriptions: string[] = Array.isArray(hoursBlock?.content?.weekdayDescriptions)
     ? (hoursBlock!.content.weekdayDescriptions as string[])
     : [];
+  const businessHours = resolveBusinessHours(theme, blocks);
+  const hoursStatus = computeHoursStatus(businessHours);
+  const showTopHours = Boolean(businessHours && businessHours.enabled !== false && isUsableHours(businessHours));
   const openStatus = computeOpenStatus(weekdayDescriptions);
-  const openPill =
-    openStatus.isOpen !== null
-      ? openStatus.label
+  const openPill = !showTopHours
+    ? ''
+    : hoursStatus.isOpen !== null
+      ? hoursStatus.label
       : theme.showOpenBadge && theme.openBadgeText
         ? theme.openBadgeText
         : '';
@@ -793,6 +801,17 @@ export function MinisiteRenderer({
     },
   });
 
+  const sectionTexts = resolveSectionTexts(theme.sectionTexts, {
+    name: heroTitle,
+    category: minisite.business?.category || minisite.templateId || '',
+    description: heroSubtitle,
+    services: services.map((svc) => svc.name),
+    features: [
+      ...(visible.some((b) => b.blockType === 'catalogo') ? ['cardápio', 'catálogo'] : []),
+      ...(visible.some((b) => b.blockType === 'agendamento') ? ['agendamento'] : []),
+      ...(directionsUrl ? ['rota'] : []),
+    ],
+  });
   const consumed = new Set<MinisiteBlockData>(
     [
       coverBlock,
@@ -1105,14 +1124,51 @@ export function MinisiteRenderer({
         </div>
       </header>
 
-      {/* ---------- Tudo num toque ---------- */}
+      {/* ---------- Horário de funcionamento (nativo, no topo) ---------- */}
+      {showTopHours && businessHours && (
+        <section data-edit-target="business-hours" aria-label="Horário de funcionamento" className="px-5 pt-5">
+          <div className="rounded-[20px] px-4 py-3.5" style={cardStyle}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="inline-flex items-center gap-2 text-sm font-extrabold" style={{ color: textColor }}>
+                <Clock className="w-4 h-4 shrink-0" style={{ color: primaryColor }} />
+                {hoursStatus.isOpen === null ? 'Horário de funcionamento' : hoursStatus.label}
+              </span>
+              {hoursStatus.isOpen !== null && (
+                <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: hoursStatus.isOpen ? '#22C55E' : '#EF4444' }} />
+              )}
+              {hoursStatus.todayLabel && (
+                <span className="text-sm font-semibold tabular-nums" style={{ color: mutedTextColor }}>{hoursStatus.todayLabel}</span>
+              )}
+              {hoursStatus.isSpecialDay && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full" style={{ backgroundColor: primaryColor, color: buttonTextColor }}>Horário especial hoje</span>
+              )}
+            </div>
+            {(businessHours.weekdayDescriptions?.length || 0) > 0 && (
+              <details className="mt-1.5">
+                <summary className="cursor-pointer text-sm font-bold focus:outline-none focus-visible:ring-2 rounded" style={{ color: primaryColor }}>
+                  Ver todos os horários
+                </summary>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {groupWeekdayHours(businessHours.weekdayDescriptions || [], new Date().getDay()).map((row, i) => (
+                    <li key={i} className="flex flex-wrap justify-between gap-x-4">
+                      <span className={row.isToday ? 'font-extrabold' : 'font-medium'} style={{ color: textColor }}>{row.label}</span>
+                      <span className="font-bold tabular-nums" style={{ color: row.isClosed ? mutedTextColor : primaryColor }}>{row.hours}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Atalhos do negócio ---------- */}
       {tiles.length > 0 && (
-        <section data-edit-target="tiles" className={sectionClass} aria-label="Tudo num toque">
+        <section data-edit-target="tiles" className={sectionClass} aria-label={sectionTexts.tilesTitle}>
           <SectionHeader
-            eyebrow="Acesso rápido"
-            title="Tudo num"
-            titleAccent="toque"
-            subtitle="Os caminhos principais da marca, sem procurar menu."
+            eyebrow={sectionTexts.tilesEyebrow}
+            title={sectionTexts.tilesTitle}
+            subtitle={sectionTexts.tilesSubtitle || undefined}
             primaryColor={primaryColor}
             textColor={textColor}
             mutedTextColor={mutedTextColor}
@@ -1694,7 +1750,7 @@ export function MinisiteRenderer({
             displayFontStack={displayFont.cssStack}
           />
           <div className="mt-5 grid grid-cols-2 gap-2.5">
-            {weekdayDescriptions.length > 0 && (
+            {!showTopHours && weekdayDescriptions.length > 0 && (
               <div data-edit-target="block:horarios:0" className="rounded-[20px] p-4" style={cardStyle}>
                 <div className="flex items-center gap-2 text-sm font-extrabold" style={{ color: textColor }}>
                   <Clock className="w-4 h-4 shrink-0" style={{ color: primaryColor }} />
@@ -1746,6 +1802,15 @@ export function MinisiteRenderer({
             )}
           </div>
 
+          {(() => {
+            const loc = (addressBlock?.content?.location || null) as { lat?: number; lng?: number } | null;
+            return loc && typeof loc.lat === 'number' && typeof loc.lng === 'number' ? (
+              <div data-edit-target="block:endereco_mapa:0:address" className="mt-2.5">
+                <PlaceMap lat={loc.lat} lng={loc.lng} businessName={heroTitle} address={address}
+                  directionsUri={directionsUrl || undefined} primaryColor={primaryColor} heightClass="h-52" />
+              </div>
+            ) : null;
+          })()}
           {(address || directionsUrl) && (
             <a
               data-edit-target="block:endereco_mapa:0:address"
@@ -2139,23 +2204,58 @@ export function MinisiteRenderer({
               if (!items.length) return null;
               return (<div key={key} data-edit-target={editTarget} className="rounded-[20px] p-5 space-y-2" style={cardStyle}>
                 <div data-typo="cardTitle" className="text-base font-extrabold" style={{ color: textColor }}>{String(c.title || 'Perguntas frequentes')}</div>
-                {items.map((item, i) => <details key={i} className="rounded-2xl border px-4 py-3" style={{ borderColor }}><summary className="cursor-pointer text-sm font-bold" style={{ color: textColor }}>{String(item.question || '')}</summary><p data-typo="body" className="mt-2 text-sm leading-relaxed" style={{ color: mutedTextColor }}>{String(item.answer || '')}</p></details>)}
+                {items.map((item, i) => <details key={i} className="rounded-2xl border px-4 py-3" style={{ borderColor }}><summary className="cursor-pointer text-sm font-bold rounded focus:outline-none focus-visible:ring-2 break-words" style={{ color: textColor }}>{String(item.question || '')}</summary><p data-typo="body" className="mt-2 text-sm leading-relaxed" style={{ color: mutedTextColor }}>{String(item.answer || '')}</p></details>)}
               </div>);
             }
             if (block.blockType === 'catalogo') {
-              const items = Array.isArray(c.items) ? c.items as Array<Record<string, unknown>> : [];
+              const items = clampToPlan(Array.isArray(c.items) ? c.items as Array<Record<string, unknown>> : [], features.catalogLimit)
+                .filter((item) => String(item.name || '').trim());
               if (!items.length) return null;
+              const selectedItems = items
+                .map((item, i) => ({ name: String(item.name || ''), price: String(item.price || ''), quantity: catalogSelection[`${key}-${i}`] || 0 }))
+                .filter((item) => item.quantity > 0);
+              const orderMsg = buildCatalogOrderMessage({ businessName: heroTitle, items: selectedItems });
+              const orderHref = rawWhatsappDigits && selectedItems.length
+                ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(orderMsg)}` : '#';
+              const setQty = (i: number, delta: number) => setCatalogSelection((prev) => {
+                const k = `${key}-${i}`;
+                const next = Math.max(0, Math.min(99, (prev[k] || 0) + delta));
+                return { ...prev, [k]: next };
+              });
               return (<div key={key} data-edit-target={editTarget} id="catalogo" className="space-y-3">
                 <div data-typo="cardTitle" className="text-lg font-extrabold px-1" style={{ color: textColor }}>{String(c.title || 'Catálogo')}</div>
-                {items.map((item, i) => { const badge = resolveBadge(theme.planId, item.badge, item.badgeColor); const msg = buildContactWhatsappMessage({ businessName: heroTitle, service: `Pedido pelo catálogo: ${String(item.name || '')}${item.price ? ` (${String(item.price)})` : ''}` }); const href = rawWhatsappDigits ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(msg)}` : '#';
-                  return (<div key={i} className="rounded-[20px] p-4" style={cardStyle}>
+                {items.map((item, i) => { const badge = resolveBadge(theme.planId, item.badge, item.badgeColor);
+                  const available = item.available !== false && item.disponivel !== false;
+                  const qty = catalogSelection[`${key}-${i}`] || 0;
+                  const msg = buildCatalogOrderMessage({ businessName: heroTitle, items: [{ name: String(item.name || ''), price: String(item.price || ''), quantity: 1 }] });
+                  const href = rawWhatsappDigits ? `https://wa.me/${rawWhatsappDigits}?text=${encodeURIComponent(msg)}` : '#';
+                  return (<div key={i} className="rounded-[20px] p-4" style={{ ...cardStyle, opacity: available ? 1 : 0.65 }}>
                     {Boolean(item.image) && <ResilientImage src={String(item.image)} alt={String(item.name || '')} variant="gallery" className="mb-3 h-40 w-full rounded-2xl object-cover" fallback={<span className="hidden" />} />}
                     {badge && <span className="mb-2 inline-block rounded-full px-2.5 py-1 text-[11px] font-extrabold text-white" style={{ backgroundColor: badge.color || primaryColor }}>{badge.text}</span>}
-                    <div data-typo="cardTitle" className="font-extrabold" style={{ color: textColor }}>{String(item.name || '')}</div>
+                    {!available && <span className="mb-2 ml-2 inline-block rounded-full px-2.5 py-1 text-[11px] font-extrabold" style={{ backgroundColor: borderColor, color: textColor }}>Indisponível no momento</span>}
+                    <div data-typo="cardTitle" className="font-extrabold break-words" style={{ color: textColor }}>{String(item.name || '')}</div>
                     {Boolean(item.description) && <p data-typo="body" className="mt-1 text-sm" style={{ color: mutedTextColor }}>{String(item.description)}</p>}
                     {Boolean(item.price) && <p className="mt-1 font-extrabold" style={{ color: primaryColor }}>{String(item.price)}</p>}
-                    {features.catalogWhatsappOrder && <a href={href} target="_blank" rel="noopener noreferrer" data-metric-target="catalogo-pedido" onClick={() => trackMetric('catalogo-pedido', String(item.name || 'Catálogo'), 'catalog_order')} className={`${pillClass} mt-3`} style={{ backgroundColor: WHATSAPP_GREEN, color: '#fff' }}><WhatsAppLogo className="w-4 h-4" /> Pedir pelo WhatsApp</a>}
+                    {available && features.catalogWhatsappOrder && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full border px-1.5 py-1" style={{ borderColor }}>
+                          <button type="button" aria-label={`Diminuir quantidade de ${String(item.name || 'item')}`} onClick={() => setQty(i, -1)} className="w-8 h-8 rounded-full font-extrabold cursor-pointer focus:outline-none focus-visible:ring-2" style={{ color: textColor }}>−</button>
+                          <span className="min-w-6 text-center text-sm font-extrabold tabular-nums" aria-live="polite">{qty}</span>
+                          <button type="button" aria-label={`Aumentar quantidade de ${String(item.name || 'item')}`} onClick={() => setQty(i, 1)} className="w-8 h-8 rounded-full font-extrabold cursor-pointer focus:outline-none focus-visible:ring-2" style={{ color: textColor }}>+</button>
+                        </span>
+                        <a href={href} target="_blank" rel="noopener noreferrer" data-metric-target="catalogo-pedido" onClick={() => trackMetric('catalogo-pedido', String(item.name || 'Catálogo'), 'catalog_order')} className="inline-flex min-w-0 flex-1 items-center justify-center gap-2 px-4 py-2.5 rounded-full text-sm font-extrabold text-center break-words" style={{ backgroundColor: WHATSAPP_GREEN, color: '#fff' }}><WhatsAppLogo className="w-4 h-4 shrink-0" /> Pedir pelo WhatsApp</a>
+                      </div>
+                    )}
                   </div>); })}
+                {features.catalogWhatsappOrder && selectedItems.length > 0 && (
+                  <a href={orderHref} target="_blank" rel="noopener noreferrer" data-metric-target="catalogo-pedido-multiplo"
+                    onClick={() => trackMetric('catalogo-pedido-multiplo', `${selectedItems.length} item(ns)`, 'catalog_order')}
+                    className="flex w-full min-w-0 items-center justify-center gap-2 px-4 py-3.5 rounded-full text-sm font-extrabold text-center break-words"
+                    style={{ backgroundColor: WHATSAPP_GREEN, color: '#fff' }}>
+                    <WhatsAppLogo className="w-4 h-4 shrink-0" />
+                    Enviar pedido com {selectedItems.reduce((a, i) => a + i.quantity, 0)} item(ns) pelo WhatsApp
+                  </a>
+                )}
               </div>);
             }
 
@@ -2222,7 +2322,7 @@ export function MinisiteRenderer({
               boxShadow: '0 16px 40px rgba(15,23,42,0.22)',
             }}
           >
-            {features.fixedAction === 'choice' && theme.fixedAction?.type && theme.fixedAction.type !== 'whatsapp' ? (
+            {features.fixedAction === 'whatsapp' && theme.planId ? null : features.fixedAction === 'choice' && theme.fixedAction?.type && theme.fixedAction.type !== 'whatsapp' ? (
               <a data-metric-target="fixed-action" href={theme.fixedAction.url || (theme.fixedAction.type === 'route' ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || heroTitle)}` : theme.fixedAction.type === 'catalog' ? '#catalogo' : whatsappHref || '#')}
                 target={theme.fixedAction.type === 'catalog' ? undefined : '_blank'} rel="noopener noreferrer"
                 className="flex-1 min-w-0 h-12 inline-flex items-center justify-center gap-2 px-4 rounded-full text-sm font-extrabold overflow-hidden"

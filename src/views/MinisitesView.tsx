@@ -143,11 +143,20 @@ export function MinisitesView({
       return '';
     }
   });
+  const [prefillBusiness] = useState<Record<string, string> | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('foco:prefill-business') || '';
+      if (raw) sessionStorage.removeItem('foco:prefill-business');
+      return raw ? (JSON.parse(raw) as Record<string, string>) : null;
+    } catch {
+      return null;
+    }
+  });
   const [createSource, setCreateSource] = useState<'google' | SocialPlatform>(
     prefillHandle ? 'instagram' : 'google'
   );
   const [rightsConfirmedById, setRightsConfirmedById] = useState<Record<number, boolean>>({});
-  const [queryOrUrl, setQueryOrUrl] = useState('');
+  const [queryOrUrl, setQueryOrUrl] = useState(prefillBusiness?.googleMapsUrl || '');
   const [description, setDescription] = useState('');
   const [resolving, setResolving] = useState(false);
   const [resolvedInfo, setResolvedInfo] = useState<ParsedGoogleResponse['parsed'] | null>(null);
@@ -155,13 +164,13 @@ export function MinisitesView({
   const [selectedPlace, setSelectedPlace] = useState<GooglePlaceCandidate | null>(null);
   const [placesWarning, setPlacesWarning] = useState<string | null>(null);
 
-  const [confirmedName, setConfirmedName] = useState('');
-  const [confirmedCategory, setConfirmedCategory] = useState('');
-  const [confirmedCity, setConfirmedCity] = useState('');
-  const [confirmedAddress, setConfirmedAddress] = useState('');
-  const [confirmedPhone, setConfirmedPhone] = useState('');
-  const [confirmedWhatsapp, setConfirmedWhatsapp] = useState('');
-  const [confirmedWebsite, setConfirmedWebsite] = useState('');
+  const [confirmedName, setConfirmedName] = useState(prefillBusiness?.name || '');
+  const [confirmedCategory, setConfirmedCategory] = useState(prefillBusiness?.category || '');
+  const [confirmedCity, setConfirmedCity] = useState(prefillBusiness?.city || '');
+  const [confirmedAddress, setConfirmedAddress] = useState(prefillBusiness?.address || '');
+  const [confirmedPhone, setConfirmedPhone] = useState(prefillBusiness?.phone || '');
+  const [confirmedWhatsapp, setConfirmedWhatsapp] = useState(prefillBusiness?.whatsapp || '');
+  const [confirmedWebsite, setConfirmedWebsite] = useState(prefillBusiness?.website || '');
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);

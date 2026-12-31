@@ -32,6 +32,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { StatusIndicator } from '../components/StatusIndicator';
 import { MinisiteRenderer, type RenderableMinisite } from '../components/MinisiteRenderer';
 import { ResilientImage } from '../components/ResilientImage';
+import { planFeatures } from '../lib/plans';
 import { TilesPixSocialEditor, type ResearchField, type ResearchResult } from './editor/TilesPixSocialEditor';
 import { MediaPickerField } from './editor/MediaPickerField';
 import { PlansTypographyEditor } from './editor/PlansTypographyEditor';
@@ -1201,6 +1202,7 @@ export function MinisiteEditorPreview({
     if (kind === 'hero-subtitle') return goToSection('editor-short-desc');
     if (kind === 'hero-badges') return goToSection('editor-open-badge');
     if (kind === 'hero-buttons' || kind === 'fixed-bar') return goToSection('editor-button-labels');
+    if (kind === 'business-hours') return goToSection('editor-business-hours');
     if (kind === 'tiles') return goToSection('editor-tiles');
     if (kind === 'pix') return goToSection('editor-tiles');
     if (kind === 'credit') return goToSection('editor-credit');
@@ -2056,7 +2058,7 @@ export function MinisiteEditorPreview({
               </div>
 
               <div id="editor-credit">
-                <PlansTypographyEditor theme={theme} setTheme={setTheme} markDirty={markDirty} seo={seo} setSeo={setSeo} minisiteId={minisiteId} slug={slug || minisite.slug} apiFetch={apiFetch} />
+                <PlansTypographyEditor theme={theme} setTheme={setTheme} markDirty={markDirty} seo={seo} setSeo={setSeo} minisiteId={minisiteId} slug={slug || minisite.slug} apiFetch={apiFetch} businessName={businessProfile.name || minisite.title} businessCategory={businessProfile.category} />
               </div>
 
               <div id="editor-tiles">
@@ -3509,6 +3511,11 @@ export function MinisiteEditorPreview({
                                 catalogo: [['name','Nome do item'],['description','Descrição'],['price','Preço'],['badge','Selo (Novidade/Oferta/Mais pedido ou personalizado no Pro)'],['badgeColor','Cor do selo (Pro, #RRGGBB)'],['image','Imagem (URL)']],
                               };
                               const updateList = (next: Array<Record<string, unknown>>) => updateBlockContent(index, { [listKey]: next });
+                              const planLimit = block.blockType === 'faq' ? planFeatures(theme.planId).faqLimit
+                                : block.blockType === 'catalogo' ? planFeatures(theme.planId).catalogLimit
+                                : block.blockType === 'agendamento' ? planFeatures(theme.planId).schedulingButtons
+                                : planFeatures(theme.planId).whatsappButtons;
+                              const atLimit = list.length >= planLimit;
                               return (
                                 <div className="space-y-2.5">
                                   <div><label className="block text-[11px] font-medium text-slate-600 mb-1">Título da seção</label>
@@ -3521,11 +3528,26 @@ export function MinisiteEditorPreview({
                                             <input type="text" value={String(item[field] || '')} onChange={(e) => updateList(list.map((it, i) => i === itemIdx ? { ...it, [field]: e.target.value } : it))} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" /></div>
                                         ))}
                                       </div>
-                                      <button type="button" onClick={() => updateList(list.filter((_, i) => i !== itemIdx))} className="text-[11px] font-bold text-red-600 cursor-pointer">Remover item</button>
+                                      <span className="flex flex-wrap items-center gap-3">
+                                        {block.blockType === 'catalogo' && (
+                                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                                            <input type="checkbox" checked={item.available !== false}
+                                              onChange={(e) => updateList(list.map((it, i) => i === itemIdx ? { ...it, available: e.target.checked } : it))} />
+                                            Disponível
+                                          </label>
+                                        )}
+                                        <button type="button" onClick={() => updateList(list.filter((_, i) => i !== itemIdx))} className="text-[11px] font-bold text-red-600 cursor-pointer">Remover item</button>
+                                      </span>
                                     </div>
                                   ))}
-                                  <button type="button" onClick={() => updateList([...list, {}])} className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer">+ Adicionar item</button>
-                                  <p className="text-[11px] text-slate-500">Limites do plano são aplicados automaticamente no site publicado.</p>
+                                  <button type="button" disabled={atLimit} onClick={() => updateList([...list, block.blockType === 'catalogo' ? { available: true } : {}])} className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer disabled:opacity-50 break-words">
+                                    {atLimit ? `Limite do plano atingido (${planLimit})` : '+ Adicionar item'}
+                                  </button>
+                                  <p className="text-[11px] text-slate-500">
+                                    {list.length}/{planLimit} no plano atual. O limite também é validado no servidor ao salvar.
+                                    {block.blockType === 'agendamento' ? ' Agendamento por link da agenda existente (reserva nativa depende de integração com a agenda).' : ''}
+                                    {block.blockType === 'catalogo' ? ' Pagamento/estoque integrados dependem de integração própria; o pedido vai pelo WhatsApp para confirmar.' : ''}
+                                  </p>
                                 </div>
                               );
                             })()}
