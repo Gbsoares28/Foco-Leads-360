@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import QRCode from 'qrcode';
-import { FONT_STYLE_OPTIONS, type MinisiteSeo, type MinisiteTheme } from '../../lib/minisite-types';
+import { CREDIT_DEFAULT_URL, FONT_STYLE_OPTIONS, resolveCreditUrl, type MinisiteSeo, type MinisiteTheme } from '../../lib/minisite-types';
 import { PLANS, TYPOGRAPHY_ROLES, metricsCsv, planDefinition, type PlanId } from '../../lib/plans';
 
 const inputCls = 'w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs';
@@ -143,7 +143,7 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
           <div><label className={labelCls}>Texto do crédito/propaganda</label>
             <input className={inputCls} value={theme.credit?.text ?? '@feedemfoco360 - Desenvolvido e criado'} onChange={(e) => patch({ credit: { ...theme.credit, text: e.target.value } })} /></div>
           <div><label className={labelCls}>Link do crédito</label>
-            <input className={inputCls} value={theme.credit?.url || ''} onChange={(e) => patch({ credit: { ...theme.credit, url: e.target.value } })} placeholder="https://www.instagram.com/feedemfoco360/" /></div>
+            <input className={inputCls} value={theme.credit?.url ? resolveCreditUrl(theme.credit.url) : ''} onChange={(e) => patch({ credit: { ...theme.credit, url: e.target.value } })} placeholder={CREDIT_DEFAULT_URL} /></div>
           <label className={`flex items-center gap-2 text-xs font-bold ${plan.features.removeCredit ? '' : 'opacity-50'}`}>
             <input type="checkbox" disabled={!plan.features.removeCredit} checked={Boolean(theme.credit?.hidden)} onChange={(e) => patch({ credit: { ...theme.credit, hidden: e.target.checked } })} />
             Ocultar propaganda (plano sem propaganda{plan.features.removeCredit ? '' : ' — Negócio/Pro'})

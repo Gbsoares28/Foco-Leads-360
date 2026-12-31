@@ -49,6 +49,7 @@ import {
   getRelativeLuminance,
   mixHexColors,
   pickReadableTextColor,
+  resolveCreditUrl,
   type GalleryPhotoItem,
   type GoogleReviewItem,
   type MinisiteBlockData,
@@ -2162,7 +2163,7 @@ export function MinisiteRenderer({
         )}
         {!(features.removeCredit && theme.credit?.hidden) && (
           <a
-            href={theme.credit?.url || 'https://www.instagram.com/feedemfoco360/'}
+            href={resolveCreditUrl(theme.credit?.url)}
             target="_blank"
             rel="noopener noreferrer"
             data-typo="credit"

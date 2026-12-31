@@ -139,6 +139,20 @@ export interface MinisiteTheme {
   placePhotosUri?: string;
 }
 
+/** Destino padrão do crédito de rodapé dos minisites. */
+export const CREDIT_DEFAULT_URL = 'https://agenciafeedemfoco360.vercel.app';
+
+/**
+ * Link do crédito: sem URL salva (ou com o antigo padrão do Instagram)
+ * aponta para o site da agência, inclusive nos minisites já publicados;
+ * uma URL personalizada diferente é preservada.
+ */
+export function resolveCreditUrl(url?: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed || /instagram\.com\/feedemfoco360\/?($|[?#])/i.test(trimmed)) return CREDIT_DEFAULT_URL;
+  return trimmed;
+}
+
 export interface MinisiteSeo {
   title?: string;
   description?: string;
