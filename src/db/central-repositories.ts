@@ -1,0 +1,187 @@
+import { and, asc, desc, eq } from 'drizzle-orm';
+import { db } from './index.ts';
+import {
+  businesses, minisites, opportunities,
+  opsAgents, opsContracts, opsEvents, opsMeetings, opsNotifications,
+  opsOrders, opsSettings, opsTasks,
+} from './schema.ts';
+import { AGENT_DEFINITIONS, DEFAULT_COMMERCIAL_SHEET, DEFAULT_CRITERIA } from '../lib/central-operacoes.ts';
+
+type Row = {
+  id: number; isDemo: boolean; businessId: number | null; agentKey: string | null;
+  status: string | null; payload: Record<string, unknown>;
+  createdAt: Date; updatedAt: Date;
+};
+
+export interface CentralRecord extends Record<string, unknown> {
+  id: number; isDemo: boolean; businessId: number | null;
+  agentKey: string | null; status: string | null;
+  createdAt: string; updatedAt: string;
+}
+
+function flatten(row: Row): CentralRecord {
+  return {
+    ...row.payload,
+    id: row.id, isDemo: row.isDemo, businessId: row.businessId,
+    agentKey: row.agentKey, status: row.status,
+    createdAt: row.createdAt?.toISOString?.() || String(row.createdAt),
+    updatedAt: row.updatedAt?.toISOString?.() || String(row.updatedAt),
+  };
+}
+
+const TABLES = {
+  agents: opsAgents, tasks: opsTasks, events: opsEvents,
+  contracts: opsContracts, orders: opsOrders, meetings: opsMeetings,
+  notifications: opsNotifications, settings: opsSettings,
+} as const;
+export type CentralTable = keyof typeof TABLES;
+
+export async function listCentral(table: CentralTable, isDemo: boolean): Promise<CentralRecord[]> {
+  const rows = await db.select().from(TABLES[table] as never)
+    .where(eq((TABLES[table] as typeof opsAgents).isDemo, isDemo))
+    .orderBy(desc((TABLES[table] as typeof opsAgents).id)) as Row[];
+  return rows.map(flatten);
+}
+
+export async function insertCentral(
+  table: CentralTable,
+  params: { isDemo: boolean; businessId?: number | null; agentKey?: string | null; status?: string | null; payload: Record<string, unknown> },
+): Promise<CentralRecord> {
+  const [row] = await db.insert(TABLES[table] as never).values({
+    isDemo: params.isDemo,
+    businessId: params.businessId ?? null,
+    agentKey: params.agentKey ?? null,
+    status: params.status ?? null,
+    payload: params.payload,
+  } as never).returning() as Row[];
+  return flatten(row);
+}
+
+export async function updateCentral(
+  table: CentralTable, id: number, isDemo: boolean,
+  patch: { status?: string | null; agentKey?: string | null; businessId?: number | null; payload?: Record<string, unknown> },
+): Promise<CentralRecord | null> {
+  const existing = await getCentral(table, id, isDemo);
+  if (!existing) return null;
+  const { id: _id, isDemo: _d, businessId: _b, agentKey: _a, status: _s, createdAt: _c, updatedAt: _u, ...oldPayload } = existing;
+  const [row] = await db.update(TABLES[table] as never).set({
+    ...(patch.status !== undefined ? { status: patch.status } : {}),
+    ...(patch.agentKey !== undefined ? { agentKey: patch.agentKey } : {}),
+    ...(patch.businessId !== undefined ? { businessId: patch.businessId } : {}),
+    payload: { ...oldPayload, ...(patch.payload || {}) },
+    updatedAt: new Date(),
+  } as never).where(and(
+    eq((TABLES[table] as typeof opsAgents).id, id),
+    eq((TABLES[table] as typeof opsAgents).isDemo, isDemo),
+  )).returning() as Row[];
+  return row ? flatten(row) : null;
+}
+
+export async function getCentral(table: CentralTable, id: number, isDemo: boolean): Promise<CentralRecord | null> {
+  const rows = await db.select().from(TABLES[table] as never).where(and(
+    eq((TABLES[table] as typeof opsAgents).id, id),
+    eq((TABLES[table] as typeof opsAgents).isDemo, isDemo),
+  )).limit(1) as Row[];
+  return rows[0] ? flatten(rows[0]) : null;
+}
+
+export async function logCentralEvent(params: {
+  isDemo: boolean; businessId?: number | null; agentKey?: string | null;
+  action: string; result: string; fromAgent?: string | null; toAgent?: string | null;
+  stage?: string | null; metadata?: Record<string, unknown>;
+}) {
+  return insertCentral('events', {
+    isDemo: params.isDemo, businessId: params.businessId ?? null,
+    agentKey: params.agentKey ?? null, status: params.stage ?? null,
+    payload: {
+      action: params.action, result: params.result,
+      fromAgent: params.fromAgent ?? null, toAgent: params.toAgent ?? null,
+      stage: params.stage ?? null, ...(params.metadata || {}),
+    },
+  });
+}
+
+export async function ensureCentralSeed(isDemo: boolean) {
+  const agents = await listCentral('agents', isDemo);
+  if (!agents.length) {
+    for (const def of AGENT_DEFINITIONS) {
+      await insertCentral('agents', {
+        isDemo, agentKey: def.key, status: 'disponivel',
+        payload: {
+          name: def.defaultName, role: def.role, desk: def.desk, color: def.color,
+          permissions: def.permissions, instructions: def.defaultInstructions,
+          paused: false, currentTask: '', businessName: '', lastResult: '', nextStep: '',
+        },
+      });
+    }
+  }
+  const settings = await listCentral('settings', isDemo);
+  if (!settings.length) {
+    await insertCentral('settings', {
+      isDemo, status: 'ativo',
+      payload: {
+        criteria: DEFAULT_CRITERIA,
+        commercialSheet: DEFAULT_COMMERCIAL_SHEET,
+        renewalLeadDays: 7,
+      },
+    });
+  }
+  if (isDemo) {
+    const events = await listCentral('events', true);
+    if (!events.length) {
+      await logCentralEvent({
+        isDemo: true, agentKey: 'arthur', stage: 'pesquisa',
+        action: 'Demonstração identificada',
+        result: 'Dados de demonstração isolados da base real. Delegue uma tarefa a um agente para testar o fluxo.',
+      });
+    }
+  }
+}
+
+export async function getCentralState(isDemo: boolean) {
+  await ensureCentralSeed(isDemo);
+  const [agents, tasks, events, contracts, orders, meetings, notifications, settingsRows] = await Promise.all([
+    listCentral('agents', isDemo), listCentral('tasks', isDemo),
+    listCentral('events', isDemo), listCentral('contracts', isDemo),
+    listCentral('orders', isDemo), listCentral('meetings', isDemo),
+    listCentral('notifications', isDemo), listCentral('settings', isDemo),
+  ]);
+  const businessRows = await db.select().from(businesses)
+    .where(eq(businesses.isDemo, isDemo)).orderBy(asc(businesses.name)).limit(500);
+  const minisiteRows = await db.select({
+    id: minisites.id, businessId: minisites.businessId, title: minisites.title,
+    slug: minisites.slug, status: minisites.status, publishedAt: minisites.publishedAt,
+  }).from(minisites).where(eq(minisites.isDemo, isDemo)).limit(500);
+  const opportunityRows = await db.select().from(opportunities)
+    .where(eq(opportunities.isDemo, isDemo)).limit(500);
+  return {
+    agents: agents.sort((a, b) =>
+      AGENT_DEFINITIONS.findIndex((d) => d.key === a.agentKey) -
+      AGENT_DEFINITIONS.findIndex((d) => d.key === b.agentKey)),
+    tasks, events: events.slice(0, 300), contracts, orders, meetings, notifications,
+    settings: settingsRows[0] || null,
+    businesses: businessRows,
+    minisites: minisiteRows,
+    opportunities: opportunityRows.filter((o) => !o.deletedAt),
+  };
+}
+
+export async function createBusinessIfNew(params: {
+  isDemo: boolean; name: string; category?: string; city?: string;
+  neighborhood?: string; whatsapp?: string; phone?: string; instagram?: string; website?: string;
+}) {
+  const rows = await db.select().from(businesses).where(eq(businesses.isDemo, params.isDemo)).limit(500);
+  const digits = (v?: string | null) => String(v || '').replace(/\D/g, '');
+  const existing = rows.find((b) =>
+    (digits(params.whatsapp || params.phone) && digits(b.whatsapp || b.phone) === digits(params.whatsapp || params.phone)) ||
+    b.name.trim().toLowerCase() === params.name.trim().toLowerCase());
+  if (existing) return { business: existing, duplicate: true };
+  const [created] = await db.insert(businesses).values({
+    name: params.name, category: params.category || 'Comércio local',
+    city: params.city || '', neighborhood: params.neighborhood || '',
+    whatsapp: params.whatsapp || '', phone: params.phone || params.whatsapp || '',
+    instagram: params.instagram || '', website: params.website || '',
+    isDemo: params.isDemo,
+  }).returning();
+  return { business: created, duplicate: false };
+}
