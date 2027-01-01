@@ -1,8 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  signInWithEmailAndPassword,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -92,38 +90,8 @@ function isAdminSessionTokenExpired(token: string, skewSeconds = 30): boolean {
   }
 }
 
-function getFirebaseAuthErrorCode(err: unknown): string {
-  if (err && typeof err === 'object' && 'code' in err) {
-    return String((err as { code?: unknown }).code || '');
-  }
-  return '';
-}
 
-function isProviderDisabledFirebaseError(err: unknown): boolean {
-  const code = getFirebaseAuthErrorCode(err);
-  return (
-    code === 'auth/operation-not-allowed' ||
-    code === 'auth/admin-restricted-operation'
-  );
-}
 
-function mapFirebaseAuthError(err: unknown): string {
-  const code = getFirebaseAuthErrorCode(err);
-  switch (code) {
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-      return 'Credenciais inválidas no Firebase Auth. Verifique se a conta autorizada possui a senha configurada corretamente.';
-    case 'auth/email-already-in-use':
-      return 'Este e-mail já existe no Firebase Auth com outro método ou senha. Redefina a senha no Console do Firebase (Authentication > Users) para concluir o acesso.';
-    case 'auth/too-many-requests':
-      return 'Muitas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.';
-    case 'auth/network-request-failed':
-      return 'Falha de conexão com a autenticação. Verifique sua internet e tente novamente.';
-    default:
-      return err instanceof Error ? err.message : 'Falha na autenticação.';
-  }
-}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -284,79 +252,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSigningIn(true);
       setAuthError(null);
       try {
-        let firebaseTimeout: number | undefined;
-        const firebaseSignIn = signInWithEmailAndPassword(
-          auth,
+        // Fonte de verdade da credencial do administrador: o backend
+        // (/api/auth/login), que confere a senha contra o Secret do
+        // servidor. O Firebase não valida mais a senha do admin, para a
+        // credencial antiga deixar de funcionar após a troca.
+        return await authenticateViaServerSession(
           validation.normalizedEmail,
           password
         );
-        const firebaseTimeoutPromise = new Promise<never>((_, reject) => {
-          firebaseTimeout = window.setTimeout(
-            () => reject({ code: 'auth/network-request-failed' }),
-            5_000
-          );
-        });
-        let cred: Awaited<ReturnType<typeof signInWithEmailAndPassword>>;
-        try {
-          cred = await Promise.race([firebaseSignIn, firebaseTimeoutPromise]);
-        } finally {
-          if (firebaseTimeout !== undefined) window.clearTimeout(firebaseTimeout);
-        }
-        await syncProfile(cred.user);
-        return true;
       } catch (err) {
-        const code = getFirebaseAuthErrorCode(err);
-        if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
-          try {
-            const created = await createUserWithEmailAndPassword(
-              auth,
-              validation.normalizedEmail,
-              password
-            );
-            await syncProfile(created.user);
-            return true;
-          } catch (createErr) {
-            // Uma tentativa de criar uma conta pode falhar porque ela já
-            // existe no Firebase. Isso não invalida a sessão administrativa
-            // própria, que é a fonte de verdade para este painel.
-            try {
-              return await authenticateViaServerSession(
-                validation.normalizedEmail,
-                password
-              );
-            } catch (serverErr) {
-              setAuthError(
-                serverErr instanceof Error
-                  ? serverErr.message
-                  : mapFirebaseAuthError(createErr)
-              );
-              return false;
-            }
-          }
-        }
-
-        // A conta pode existir no Firebase com uma credencial antiga ou com
-        // provedor de e-mail desabilitado. Nesses casos, a credencial do
-        // administrador continua sendo validada pelo endpoint interno; não
-        // interrompemos o login por um estado legado do Firebase.
-        try {
-          return await authenticateViaServerSession(
-            validation.normalizedEmail,
-            password
-          );
-        } catch (serverErr) {
-          setAuthError(
-            serverErr instanceof Error
-              ? serverErr.message
-              : mapFirebaseAuthError(err)
-          );
-          return false;
-        }
+        setAuthError(
+          err instanceof Error ? err.message : 'Falha na autenticação.'
+        );
+        return false;
       } finally {
         setSigningIn(false);
       }
     },
-    [authenticateViaServerSession, syncProfile]
+    [authenticateViaServerSession]
   );
 
   const logout = useCallback(async () => {
