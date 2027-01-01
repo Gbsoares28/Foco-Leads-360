@@ -340,3 +340,98 @@ export function formatBRL(cents: number): string {
 }
 
 export type { PlanId };
+
+// ---- Autonomia: interpretação de tarefa e configuração ----
+export interface ResearchTaskSpec {
+  niche: string; neighborhood: string; city: string; state: string; raw: string;
+}
+
+const TASK_VERBS = /^(pesquisar|pesquisa|buscar|busca|encontrar|qualificar|procurar|levantar|mapear)\s+/i;
+
+export function parseResearchTask(title: string, defaults: { city?: string; state?: string } = {}): ResearchTaskSpec {
+  const raw = String(title || '').trim();
+  let text = raw.replace(TASK_VERBS, '').replace(/\bsem site( próprio)?\b/gi, '').replace(/\s+/g, ' ').trim();
+  let neighborhood = '';
+  // "petshop na Tijuca", "barbearias do Méier", "dentistas em Copacabana, Rio de Janeiro"
+  const m = text.match(/^(.+?)\s+(?:na|no|em|da|do|de)\s+(.+)$/i);
+  if (m && m[1].trim().length >= 3 && m[2].trim().length >= 3) {
+    text = m[1].trim();
+    neighborhood = m[2].replace(/,?\s*(rio de janeiro|rj)$/i, '').trim();
+  }
+  const cityMatch = raw.match(/(rio de janeiro|niterói|niteroi|são paulo|sao paulo)/i);
+  return {
+    niche: text || raw,
+    neighborhood,
+    city: cityMatch ? cityMatch[1] : (defaults.city || 'Rio de Janeiro'),
+    state: defaults.state || 'RJ',
+    raw,
+  };
+}
+
+export interface AutonomySettings {
+  enabled: boolean;
+  autoApproach: boolean;
+  autoCreateMinisite: boolean;
+  autoProposal: boolean;
+  maxPerSearch: number;
+  maxMinisitesPerRun: number;
+  city: string;
+  state: string;
+  agents: Partial<Record<AgentKey, boolean>>;
+}
+
+export const DEFAULT_AUTONOMY: AutonomySettings = {
+  enabled: true,
+  autoApproach: true,
+  autoCreateMinisite: true,
+  autoProposal: true,
+  maxPerSearch: 10,
+  maxMinisitesPerRun: 5,
+  city: 'Rio de Janeiro',
+  state: 'RJ',
+  agents: {},
+};
+
+export function normalizeAutonomy(value: unknown): AutonomySettings {
+  const v = (value && typeof value === 'object' ? value : {}) as Partial<AutonomySettings>;
+  const clamp = (n: unknown, min: number, max: number, fallback: number) => {
+    const num = Number(n);
+    return Number.isFinite(num) ? Math.max(min, Math.min(max, Math.round(num))) : fallback;
+  };
+  return {
+    enabled: v.enabled !== false,
+    autoApproach: v.autoApproach !== false,
+    autoCreateMinisite: v.autoCreateMinisite !== false,
+    autoProposal: v.autoProposal !== false,
+    maxPerSearch: clamp(v.maxPerSearch, 1, 20, DEFAULT_AUTONOMY.maxPerSearch),
+    maxMinisitesPerRun: clamp(v.maxMinisitesPerRun, 0, 10, DEFAULT_AUTONOMY.maxMinisitesPerRun),
+    city: String(v.city || DEFAULT_AUTONOMY.city).slice(0, 80),
+    state: String(v.state || DEFAULT_AUTONOMY.state).slice(0, 4),
+    agents: (v.agents && typeof v.agents === 'object' ? v.agents : {}) as AutonomySettings['agents'],
+  };
+}
+
+export function agentAutonomyOn(autonomy: AutonomySettings, key: AgentKey): boolean {
+  return autonomy.enabled && autonomy.agents[key] !== false;
+}
+
+// Qualificação de resultado de pesquisa: a empresa já veio da busca pelo
+// nicho/região; o critério decisivo é a necessidade atendida pelo LinkFoco.
+export function qualifyResearchResult(place: {
+  website?: string; whatsapp?: string; phone?: string; instagram?: string;
+  leadScore?: number; opportunityReasons?: string[];
+}, criteria: QualificationCriteria): { qualified: boolean; evidence: string[]; need: string } {
+  const evidence: string[] = [...(place.opportunityReasons || [])];
+  let need = '';
+  if (!place.website) { need = 'sem site próprio'; if (!evidence.some((e) => /sem site/i.test(e))) evidence.push('Sem site próprio localizado'); }
+  else if (/wa\.me|whatsapp|linktr\.ee|beacons|bio\.link/i.test(place.website)) {
+    need = 'só WhatsApp/link simples na bio'; evidence.push(`Link atual simples: ${place.website}`);
+  } else {
+    evidence.push(`Já tem site próprio: ${place.website}`);
+  }
+  if (place.whatsapp || place.phone) evidence.push('Contato comercial disponível');
+  if (place.instagram) evidence.push(`Instagram: ${place.instagram}`);
+  if (typeof place.leadScore === 'number') evidence.push(`Nota de oportunidade da Pesquisa: ${place.leadScore}/100`);
+  const needOk = Boolean(need) && (!criteria.needs.length || criteria.needs.some((n) => norm(n) === norm(need) || norm(need).includes(norm(n).split(' ')[0])));
+  return { qualified: needOk, evidence, need };
+}

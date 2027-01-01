@@ -5,7 +5,7 @@ import {
   opsAgents, opsContracts, opsEvents, opsMeetings, opsNotifications,
   opsOrders, opsSettings, opsTasks,
 } from './schema.ts';
-import { AGENT_DEFINITIONS, DEFAULT_COMMERCIAL_SHEET, DEFAULT_CRITERIA } from '../lib/central-operacoes.ts';
+import { AGENT_DEFINITIONS, DEFAULT_AUTONOMY, DEFAULT_COMMERCIAL_SHEET, DEFAULT_CRITERIA } from '../lib/central-operacoes.ts';
 
 type Row = {
   id: number; isDemo: boolean; businessId: number | null; agentKey: string | null;
@@ -123,6 +123,8 @@ export async function ensureCentralSeed(isDemo: boolean) {
         criteria: DEFAULT_CRITERIA,
         commercialSheet: DEFAULT_COMMERCIAL_SHEET,
         renewalLeadDays: 7,
+        autonomy: DEFAULT_AUTONOMY,
+        scheduler: { enabled: true, lastRunAt: null, lastResult: '' },
       },
     });
   }
