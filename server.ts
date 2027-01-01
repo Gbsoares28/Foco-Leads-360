@@ -81,7 +81,15 @@ import {
   type SocialPayload,
   type SocialScope,
 } from './src/db/social-repositories.ts';
-import { parseNaturalSearch } from './src/lib/social-intelligence.ts';
+import { parseNaturalSearch, type LeadInput, type ServiceProfile } from './src/lib/social-intelligence.ts';
+import {
+  manualCandidate,
+  normalizeUsername as normalizePeopleUsername,
+  rankPeopleCandidates,
+  sanitizeWebCandidate,
+  type PeopleCandidate,
+  type PeopleSearchInput,
+} from './src/lib/people-search.ts';
 import {
   candidateUrlsForDetection,
   classifySocialUrl,
@@ -5412,6 +5420,196 @@ app.post('/api/social/ai/approach', requireAuth, async (req: AuthRequest, res) =
 
 // CRUD genérico por entidade (whitelist no repositório). As rotas
 // específicas acima vêm antes para não caírem em /:entity.
+
+// ---- Busca de pessoas físicas (Social Selling) ----
+// Experiência da aba Buscar, alvo diferente: pessoas comuns de perfil
+// aberto com interesse/necessidade ligada ao serviço, para engajamento
+// orgânico. Fontes autorizadas apenas: (a) pesquisa web pública indexada
+// via Gemini + Google Search grounding, aceitando só perfil com URL de
+// fonte e evidência textual; (b) @ informados pelo operador; (c) leads já
+// na base com manifestações. Sem scraping do Instagram e sem simular a
+// busca por interesse que a Meta não oferece oficialmente. A nota 0-100
+// é o Lead Scoring existente (índice de potencial, não probabilidade).
+
+async function searchPeopleOnWeb(
+  input: PeopleSearchInput,
+): Promise<{ candidates: PeopleCandidate[]; limitation?: string }> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return {
+      candidates: [],
+      limitation:
+        'Pesquisa web pública indisponível: GEMINI_API_KEY não configurada no backend. Foram usados só @ manuais e a base existente.',
+    };
+  }
+  const place = [input.subNeighborhood, input.neighborhood, input.city].filter(Boolean).join(', ');
+  const prompt = `Pesquise na internet perfis PÚBLICOS e indexados do Instagram de PESSOAS FÍSICAS (pessoas comuns, não empresas, não lojas, não prestadores do mesmo serviço) que demonstrem interesse ou necessidade ligada a este serviço: ${input.service}
+${input.bioKeywords.length ? `Palavras que podem aparecer no nome/bio: ${input.bioKeywords.join(', ')}` : ''}
+${input.hashtags.length ? `Hashtags de interesse: ${input.hashtags.map((t) => (t.startsWith('#') ? t : `#${t}`)).join(' ')}` : ''}
+${place ? `Região de atendimento: ${place}` : ''}
+
+Responda SOMENTE com JSON válido neste formato, sem texto fora do JSON:
+{"profiles":[{"username":"usuario","displayName":"Nome","sourceUrl":"https://...","evidenceText":"trecho público indexado que mostra o interesse","bioText":"trecho da bio pública indexada","hashtags":["#tag"],"region":"bairro/cidade"}]}
+
+Regras obrigatórias:
+- Inclua um perfil SOMENTE se ele aparecer nos resultados da busca, com sourceUrl sendo a URL exata da página pública onde a evidência foi encontrada.
+- evidenceText/bioText devem ser trechos reais dos resultados; nunca invente bio, nome, região ou manifestação, e nunca complete de memória.
+- Não inclua empresas, lojas, clínicas, pet shops nem prestadores do serviço procurado.
+- No máximo ${input.limit} perfis. Se não encontrar nada confiável, responda {"profiles":[]}.`;
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  let lastError: unknown = null;
+  for (const model of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+    try {
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: { tools: [{ googleSearch: {} }], temperature: 0.1 },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Tempo esgotado na pesquisa de pessoas.')), 35000),
+        ),
+      ]);
+      const text = String(response.text || '');
+      const start = text.indexOf('{');
+      const end = text.lastIndexOf('}');
+      if (start < 0 || end <= start) return { candidates: [] };
+      const parsed = JSON.parse(text.slice(start, end + 1)) as { profiles?: unknown[] };
+      const candidates = (Array.isArray(parsed.profiles) ? parsed.profiles : [])
+        .map((raw) => sanitizeWebCandidate(raw, input))
+        .filter((c): c is PeopleCandidate => c !== null);
+      return { candidates };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  console.error('Pesquisa de pessoas (Gemini) falhou:', lastError);
+  return {
+    candidates: [],
+    limitation:
+      'Pesquisa web pública indisponível agora (Gemini/Google Search). Foram usados só @ manuais e a base existente.',
+  };
+}
+
+app.post('/api/social/people/search', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!socialRateLimit(req, res, 'social-people-search', 10, 10 * 60 * 1000)) return;
+    const list = z.array(z.string().trim().max(80)).max(30).optional().default([]);
+    const schema = z.object({
+      service: z.string().trim().min(2).max(160),
+      bioKeywords: list,
+      hashtags: list,
+      city: z.string().trim().max(120).optional().default(''),
+      neighborhood: z.string().trim().max(120).optional().default(''),
+      subNeighborhood: z.string().trim().max(120).optional().default(''),
+      manualHandles: z.array(z.string().trim().max(120)).max(50).optional().default([]),
+      limit: z.coerce.number().int().min(1).max(30).optional().default(20),
+      isDemo: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Informe o serviço procurado para buscar pessoas.',
+      });
+    }
+    const input: PeopleSearchInput = parsed.data;
+    const isDemo = socialIsDemoFrom(req, parsed.data.isDemo);
+    const scope = { isDemo, createdBy: req.profile?.id ?? null };
+
+    const [leadsPage, servicesPage, blockPage] = await Promise.all([
+      listSocialRecords('leads', scope, { limit: 200, offset: 0 }),
+      listSocialRecords('services', scope, { limit: 200, offset: 0 }),
+      listSocialRecords('blocklist', scope, { limit: 200, offset: 0 }),
+    ]);
+    const existingLeads = (leadsPage.items || []) as unknown as LeadInput[];
+    const services = (servicesPage.items || []) as unknown as ServiceProfile[];
+    const blockedUsernames = (blockPage.items || [])
+      .map((item) => String((item as Record<string, unknown>).username || ''))
+      .filter(Boolean);
+
+    const candidates: PeopleCandidate[] = [];
+    // (c) Base existente: quem já manifestou interesse compatível.
+    const terms = [...input.bioKeywords, ...input.hashtags, input.service]
+      .map((t) => t.toLowerCase().replace(/^#/, ''))
+      .filter((t) => t.length >= 3);
+    for (const lead of existingLeads) {
+      const username = normalizePeopleUsername(lead.username || '');
+      if (!username) continue;
+      const text = JSON.stringify(lead).toLowerCase();
+      if (terms.length && !terms.some((t) => text.includes(t))) continue;
+      candidates.push({
+        username,
+        displayName: lead.displayName || `@${username}`,
+        profileUrl: lead.instagramUrl || `https://www.instagram.com/${username}/`,
+        origin: 'base_existente',
+        evidenceText: lead.evidences?.find((e) => e.text)?.text,
+        matchedBioKeywords: [],
+        matchedHashtags: [],
+        region: lead.region,
+        personCheck: 'pessoa_provavel',
+      });
+    }
+    // (b) @ manuais do operador.
+    for (const handle of input.manualHandles) {
+      const candidate = manualCandidate(handle, input);
+      if (candidate) candidates.push(candidate);
+    }
+    // (a) Pesquisa web pública indexada, com fonte por perfil.
+    const web = await searchPeopleOnWeb(input);
+    candidates.push(...web.candidates);
+
+    const results = rankPeopleCandidates({
+      candidates,
+      input,
+      services,
+      existingLeads,
+      blockedUsernames,
+    });
+
+    // Salva a busca e o resumo dos resultados (sem dado sensível novo).
+    let savedSearchId: number | null = null;
+    try {
+      const saved = await createSocialRecord('searches', scope, {
+        name: `Pessoas · ${input.service}`.slice(0, 120),
+        query: input.service,
+        filters: { ...input, tipo: 'pessoas_fisicas' },
+        results: results.map((r) => ({
+          username: r.candidate.username,
+          priorityScore: r.priorityScore,
+          classification: r.classification,
+          origin: r.candidate.origin,
+        })),
+        searchedAt: new Date().toISOString(),
+      });
+      savedSearchId = saved.id;
+    } catch (err) {
+      console.error('Não foi possível salvar a busca de pessoas:', err);
+    }
+    await recordSocialAudit({
+      actorId: req.profile?.id ?? null,
+      action: 'social.people.search',
+      entity: 'searches',
+      entityId: savedSearchId ?? undefined,
+      metadata: { isDemo, results: results.length, webCandidates: web.candidates.length },
+    });
+
+    res.json({
+      results,
+      total: results.length,
+      savedSearchId,
+      limitation:
+        web.limitation ||
+        'Perfis vêm de páginas públicas indexadas, @ informados por você e da sua base. A Meta não oferece busca oficial de perfis pessoais por interesse; confirme ao abrir se o perfil é de pessoa física e está aberto.',
+      note: 'Nota 0–100 = índice de potencial de fechar o serviço (Lead Scoring por evidências), não probabilidade estatística.',
+    });
+  } catch (error: unknown) {
+    res.status(500).json({ error: safeServerError(error, 'Erro ao buscar pessoas.') });
+  }
+});
+
 app.get('/api/social/:entity', optionalAuthOrDemo, async (req: AuthRequest, res) => {
   try {
     const entity = socialEntityOr404(req, res);

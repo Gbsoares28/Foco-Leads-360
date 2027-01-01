@@ -6,6 +6,10 @@ import {
   DEFAULT_MODEL, KNOWN_REGIONS_RJ,
   type LeadInput, type ServiceProfile, type ScoringModel, type ContentItem,
 } from '../lib/social-intelligence';
+import {
+  manualCandidate, priorityLabel, rankPeopleCandidates,
+  type PeopleCandidate, type PeopleSearchInput, type RankedPerson,
+} from '../lib/people-search';
 
 const STAGES = ['lead_encontrado','em_analise','qualificado','relacionamento_iniciado','conversa_iniciada','interesse_confirmado','atendimento_agendado','proposta_enviada','negociacao','contratado','pos_venda','perdido','nao_deseja_contato'];
 const stageLabel = (s: string) => s.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -49,6 +53,11 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
   const [svcForm, setSvcForm] = useState({ name: '', description: '', url: '' });
   const [campForm, setCampForm] = useState({ name: '', objective: '', minScore: 50, frequency: 'semanal' });
   const [libForm, setLibForm] = useState({ title: '', url: '', format: 'reel', topics: '' });
+  const [peopleForm, setPeopleForm] = useState({ service: 'adestramento de cães', bioKeywords: 'mãe de pet, tutor, cachorro', hashtags: '#adestramento #passeiocomcachorro #maedepet', city: 'Rio de Janeiro', neighborhood: 'Tijuca', subNeighborhood: '', manualHandles: '', limit: 20 });
+  const [peopleResults, setPeopleResults] = useState<RankedPerson[]>([]);
+  const [peopleLoading, setPeopleLoading] = useState(false);
+  const [peopleError, setPeopleError] = useState('');
+  const [peopleSearched, setPeopleSearched] = useState(false);
 
   const load = useCallback(async () => {
     if (demo) {
@@ -126,6 +135,74 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
     const r = await apiFetch<{ counts?: Record<string, number> }>('/api/social/leads/import', { method: 'POST', body: JSON.stringify({ items: rows, source: 'importacao_manual' }) });
     setNotice(`Importação concluída: ${JSON.stringify(r.counts || {})}. Duplicados e bloqueados foram ignorados.`); load();
   }
+
+  function peopleInput(): PeopleSearchInput {
+    return {
+      service: peopleForm.service.trim(),
+      bioKeywords: split(peopleForm.bioKeywords),
+      hashtags: split(peopleForm.hashtags.replace(/#/g, ' #')),
+      city: peopleForm.city.trim(),
+      neighborhood: peopleForm.neighborhood.trim(),
+      subNeighborhood: peopleForm.subNeighborhood.trim(),
+      manualHandles: split(peopleForm.manualHandles),
+      limit: peopleForm.limit,
+    };
+  }
+  async function searchPeople() {
+    const input = peopleInput();
+    if (!input.service) { setPeopleError('Informe o serviço procurado.'); return; }
+    setPeopleLoading(true); setPeopleError(''); setPeopleSearched(true);
+    try {
+      if (demo) {
+        // Demonstração: só leads sintéticos identificados, ranqueados localmente.
+        const candidates: PeopleCandidate[] = leads
+          .filter((l) => l.username)
+          .map((l) => ({
+            username: String(l.username).replace(/^@/, ''),
+            displayName: l.displayName,
+            profileUrl: l.instagramUrl || `https://www.instagram.com/${String(l.username).replace(/^@/, '')}/`,
+            origin: 'base_existente' as const,
+            evidenceText: l.evidences?.find((e) => e.text)?.text,
+            matchedBioKeywords: [], matchedHashtags: [],
+            region: l.region, personCheck: 'pessoa_provavel' as const,
+          }));
+        for (const h of input.manualHandles) { const c = manualCandidate(h, input); if (c) candidates.push(c); }
+        setPeopleResults(rankPeopleCandidates({ candidates, input, services, model, existingLeads: leads }));
+        setNotice('Demonstração: resultados sintéticos identificados, só para validar a busca e a nota. Em Produção, só perfil real com fonte.');
+        return;
+      }
+      const r = await apiFetch<{ results: RankedPerson[]; limitation?: string; note?: string }>(
+        '/api/social/people/search',
+        { method: 'POST', body: JSON.stringify(input) },
+      );
+      setPeopleResults(r.results || []);
+      setNotice([r.note, r.limitation].filter(Boolean).join(' '));
+    } catch (e) {
+      setPeopleResults([]);
+      setPeopleError(e instanceof Error ? e.message : 'Erro ao buscar pessoas. Tente novamente.');
+    } finally { setPeopleLoading(false); }
+  }
+  async function savePerson(person: RankedPerson) {
+    if (person.alreadyInBase) { setNotice(`@${person.candidate.username} já está na sua base — sem duplicar.`); return; }
+    if (demo) {
+      setLeads([{ ...person.lead, synthetic: true, isDemo: true }, ...leads]);
+      setNotice('Demonstração: pessoa adicionada só nesta tela.');
+      return;
+    }
+    const r = await apiFetch<{ counts?: Record<string, number> }>('/api/social/leads/import', {
+      method: 'POST',
+      body: JSON.stringify({ items: [person.lead], source: 'busca_pessoas' }),
+    });
+    setNotice(`@${person.candidate.username} salvo no Lead Explorer/CRM: ${JSON.stringify(r.counts || {})}.`);
+    load();
+  }
+  function engagePerson(person: RankedPerson) {
+    if (!leads.some((l) => l.id === person.lead.id)) {
+      setLeads([{ ...person.lead, synthetic: demo || person.lead.synthetic, isDemo: demo || person.lead.isDemo }, ...leads]);
+    }
+    setSelectedId(person.lead.id);
+    setTab('Lead Explorer');
+  }
   async function moveStage(lead: LeadInput, stage: string) {
     setLeads(leads.map((l) => l.id === lead.id ? { ...l, stage } : l));
     if (!demo && /^\d+$/.test(lead.id)) await apiFetch(`/api/social/leads/${lead.id}`, { method: 'PATCH', body: JSON.stringify({ payload: { stage } }) });
@@ -176,6 +253,74 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
             <b>Objetivo:</b> encontrar <b>pessoas físicas</b> (perfil aberto, não empresas) que demonstraram interesse ou necessidade ligada ao serviço que você presta, para engajar de forma orgânica e gerar aproximação antes de qualquer oferta.
             <br /><b>Como alimentar a base:</b> importe quem comentou ou respondeu story nos seus canais, quem chamou na DM, leads de formulários/landing pages e contatos do WhatsApp/CRM — com a manifestação de interesse de cada pessoa. A IA classifica, pontua e sugere a aproximação.
             <br /><b>Limitação honesta:</b> a API oficial do Instagram não busca perfis pessoais por interesse/comentário/curtida e não fazemos scraping; por isso a busca trabalha sobre as manifestações legítimas que você importa e sobre interações autorizadas com o seu perfil.
+          </div>
+
+          <div className={card + ' lg:col-span-2'}>
+            <h2 className="font-semibold">Buscar pessoas interessadas no serviço</h2>
+            <p className="text-xs text-slate-500">Como na aba Buscar, mas o alvo são <b>pessoas físicas de perfil aberto</b> com maior potencial de contratar o serviço — análise por palavras da bio, hashtags e região. Fontes: páginas públicas indexadas com fonte, @ que você informar e sua base. Sem scraping do Instagram.</p>
+            <div className="grid md:grid-cols-3 gap-3 mt-3">
+              <label className="text-xs">Serviço / segmento procurado<input className={inp + ' mt-1'} placeholder="Ex: adestramento de cães" value={peopleForm.service} onChange={(e) => setPeopleForm({ ...peopleForm, service: e.target.value })} /></label>
+              <label className="text-xs">Palavras da bio / nome<input className={inp + ' mt-1'} placeholder="Ex: mãe de pet, tutor, cachorro" value={peopleForm.bioKeywords} onChange={(e) => setPeopleForm({ ...peopleForm, bioKeywords: e.target.value })} /></label>
+              <label className="text-xs">Hashtags de interesse<input className={inp + ' mt-1'} placeholder="#adestramento #maedepet" value={peopleForm.hashtags} onChange={(e) => setPeopleForm({ ...peopleForm, hashtags: e.target.value })} /></label>
+              <label className="text-xs">Cidade<input className={inp + ' mt-1'} placeholder="Ex: Rio de Janeiro" value={peopleForm.city} onChange={(e) => setPeopleForm({ ...peopleForm, city: e.target.value })} /></label>
+              <label className="text-xs">Bairro (opcional)<input className={inp + ' mt-1'} placeholder="Ex: Tijuca" value={peopleForm.neighborhood} onChange={(e) => setPeopleForm({ ...peopleForm, neighborhood: e.target.value })} /></label>
+              <label className="text-xs">Sub-bairro (opcional)<input className={inp + ' mt-1'} placeholder="Ex: Praça Saens Peña" value={peopleForm.subNeighborhood} onChange={(e) => setPeopleForm({ ...peopleForm, subNeighborhood: e.target.value })} /></label>
+              <label className="text-xs md:col-span-2">@ manuais (opcional, um por linha)<textarea className={inp + ' mt-1'} rows={2} placeholder={'@pessoa1\n@pessoa2'} value={peopleForm.manualHandles} onChange={(e) => setPeopleForm({ ...peopleForm, manualHandles: e.target.value })} /></label>
+              <label className="text-xs">Máximo de perfis
+                <select className={inp + ' mt-1'} value={peopleForm.limit} onChange={(e) => setPeopleForm({ ...peopleForm, limit: Number(e.target.value) })}>
+                  <option value={10}>10</option><option value={20}>20</option><option value={30}>30</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 mt-3">
+              <button className={btn} disabled={peopleLoading} onClick={searchPeople}>{peopleLoading ? 'Buscando pessoas…' : 'Buscar pessoas'}</button>
+              <span className="text-xs text-slate-500">Cada busca usa 1 consulta de IA com fonte (limite de 10 a cada 10 min). Nota 0–100 = potencial de fechar, por evidências.</span>
+            </div>
+            {peopleError && <div className="rounded-xl bg-red-50 border border-red-200 text-red-900 px-4 py-3 text-sm mt-3">{peopleError}</div>}
+            {peopleSearched && !peopleLoading && !peopleError && peopleResults.length === 0 && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm mt-3">
+                Nenhum perfil com evidência pública foi encontrado para esses critérios. Tente palavras de bio/hashtags mais amplas, outra região, ou informe @ manuais de pessoas que já interagiram com você. Nada é inventado: sem fonte, sem resultado.
+              </div>
+            )}
+            {peopleResults.length > 0 && (
+              <div className="grid md:grid-cols-2 gap-3 mt-4">
+                {peopleResults.map((person) => (
+                  <article key={person.candidate.username} className="rounded-2xl border border-slate-200 p-4 bg-white shadow-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <a className="font-bold text-blue-700 hover:underline" href={person.candidate.profileUrl} target="_blank" rel="noreferrer">{person.candidate.displayName}</a>
+                        <div className="text-xs text-slate-600">@{person.candidate.username} · {person.candidate.region || 'região não confirmada'} · {person.candidate.origin === 'web_publica' ? 'página pública indexada' : person.candidate.origin === 'manual' ? 'informado por você' : 'já na sua base'}</div>
+                      </div>
+                      <div className="text-center shrink-0">
+                        <div className="text-3xl font-extrabold text-blue-700">{person.priorityScore}</div>
+                        <div className="text-[11px] text-slate-500">potencial de fechar<br />{priorityLabel(person.classification)} · confiança {person.confidenceScore}</div>
+                      </div>
+                    </div>
+                    <div className="h-2 bg-slate-100 rounded-full mt-2"><div className="h-2 bg-blue-600 rounded-full" style={{ width: `${person.priorityScore}%` }} /></div>
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {person.candidate.matchedBioKeywords.map((k) => <span key={k} className="text-[11px] bg-blue-50 text-blue-800 rounded-full px-2 py-0.5">bio: {k}</span>)}
+                      {person.candidate.matchedHashtags.map((t) => <span key={t} className="text-[11px] bg-violet-50 text-violet-800 rounded-full px-2 py-0.5">{t}</span>)}
+                      {person.candidate.personCheck === 'confirmar_ao_abrir' && <span className="text-[11px] bg-amber-100 text-amber-900 rounded-full px-2 py-0.5">confirmar pessoa/perfil aberto ao abrir</span>}
+                      {person.alreadyInBase && <span className="text-[11px] bg-emerald-50 text-emerald-800 rounded-full px-2 py-0.5">já na base</span>}
+                      {demo && <span className="text-[11px] bg-amber-100 rounded-full px-2 py-0.5">sintético · demonstração</span>}
+                    </div>
+                    {(person.candidate.bioText || person.candidate.evidenceText) && (
+                      <p className="text-xs text-slate-700 mt-2">“{person.candidate.bioText || person.candidate.evidenceText}”</p>
+                    )}
+                    <p className="text-xs text-slate-500 mt-1">Serviço compatível: {person.bestServiceName || '—'}{person.candidate.sourceUrl && <> · <a className="text-blue-700 underline" href={person.candidate.sourceUrl} target="_blank" rel="noreferrer">ver fonte</a></>}</p>
+                    <details className="mt-2">
+                      <summary className="text-xs font-semibold cursor-pointer">Por que esta nota</summary>
+                      <ul className="text-xs space-y-1 mt-1">{person.explanation.map((x, i) => <li key={i}>• {x}</li>)}</ul>
+                    </details>
+                    <div className="flex flex-wrap gap-2 mt-3">
+                      <a className={btn} href={person.candidate.profileUrl} target="_blank" rel="noreferrer">Abrir perfil</a>
+                      <button className={btn2} onClick={() => savePerson(person)}>Salvar no Explorer/CRM</button>
+                      <button className={btn2} onClick={() => engagePerson(person)}>Plano de engajamento</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </div>
           <div className={card}>
             <h2 className="font-semibold">Busca por linguagem natural</h2>
