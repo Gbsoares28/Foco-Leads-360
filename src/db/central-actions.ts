@@ -4,14 +4,21 @@ import {
   listCentral, logCentralEvent, updateCentral, type CentralRecord,
 } from './central-repositories.ts';
 import {
-  addPeriod, agentDefinition, buildApproach, deriveContractStatus, formatBRL,
-  ownerMeetingNotification, planLabel, planPriceCents, publishReadiness,
-  qualifyBusiness, shouldNotifyOwner, validatePaymentConfirmation,
+  agentDefinition, buildApproach, deriveContractStatus, formatBRL,
+  ownerMeetingNotification, planLabel, planPriceCents,
+  qualifyBusiness, shouldNotifyOwner,
   type AgentKey, type Periodicity,
 } from '../lib/central-operacoes.ts';
 import { normalizePlanId } from '../lib/plans.ts';
 import { checkRenewals, executeTask, processPendingTasks } from './central-engine.ts';
 import { normalizeAutonomy } from '../lib/central-operacoes.ts';
+import {
+  attemptPublish, checkOrderPayment, confirmOrderPayment, createOrderCheckout,
+  infinitepayConfigured, whatsappConfigured, whatsappMissing,
+} from './central-pagamentos-whatsapp.ts';
+import {
+  meetingConflicts, normalizeAgenda, validateInfinitepayAmount,
+} from '../lib/central-integracoes.ts';
 import crypto from 'crypto';
 
 interface Deps {
@@ -32,10 +39,10 @@ export function centralIntegrations() {
   return [
     { id: 'pesquisa-google', name: 'Pesquisa Google Places', status: has('GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY') ? 'conectada' : 'bloqueada', detail: 'Arthur pesquisa empresas na aba Buscar e qualifica na Central.', missing: has('GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY') ? '' : 'Chave do Google Places no backend.' },
     { id: 'gemini', name: 'Gemini (IA)', status: has('GEMINI_API_KEY') ? 'conectada' : 'bloqueada', detail: 'Criação de minisites e textos (Jocélia usa o criador atual).', missing: has('GEMINI_API_KEY') ? '' : 'GEMINI_API_KEY nos Secrets do backend.' },
-    { id: 'whatsapp', name: 'WhatsApp', status: 'em_teste', detail: 'Sem WhatsApp Business Platform conectada no painel: Aurora/Monique preparam a mensagem e o envio é manual por wa.me, registrado na Central. Nenhum envio é simulado.', missing: 'WhatsApp Business Platform oficial conectada e autorizada para envio automático.' },
-    { id: 'google-calendar', name: 'Google Calendar / Meet', status: has('GOOGLE_CALENDAR_ACCESS_TOKEN', 'GOOGLE_CALENDAR_ID') ? 'conectada' : 'bloqueada', detail: 'Ana Clara registra a reunião na Central com os mesmos dados; sem a integração, não cria evento nem link do Meet automaticamente.', missing: 'Conta Google Calendar conectada ao backend (OAuth) para disponibilidade, evento e Meet.' },
-    { id: 'infinitepay', name: 'InfinitePay Checkout Integrado', status: has('INFINITEPAY_HANDLE') ? 'em_teste' : 'bloqueada', detail: 'A página comercial usa o handle; no painel, Priscila cria o pedido e confirma só com registro oficial (referência/valor). Sem confirmação oficial, fica pendente com o motivo.', missing: has('INFINITEPAY_HANDLE') ? 'Webhook/consulta oficial ligados ao painel para confirmação automática.' : 'INFINITEPAY_HANDLE nos Secrets do backend + webhook/consulta oficial.' },
-    { id: 'publicacao', name: 'Publicação LinkFoco', status: 'conectada', detail: 'Luis publica pelo processo atual (snapshot em linkfoco.vercel.app/:slug) com aceite + versão aprovada + pagamento confirmado.', missing: '' },
+    { id: 'whatsapp', name: 'WhatsApp autônomo com IA', status: whatsappConfigured() ? 'conectada' : 'bloqueada', detail: whatsappConfigured() ? 'IA conversa sozinha no WhatsApp da operação LinkFoco dentro da janela de 24h (webhook /api/webhooks/whatsapp): apresentação, prévia, planos, agendamento na agenda da plataforma e link de pagamento, com repasses Aurora/Monique/Ana Clara/Priscila e pausa quando você assume. Sem envio em massa nem fora da janela sem modelo aprovado.' : 'Motor pronto (webhook /api/webhooks/whatsapp, IA com contexto da empresa, repasses, pausa manual e opt-out), aguardando as credenciais da WhatsApp Business Platform nos Secrets do backend. Nenhuma conversa é simulada; enquanto isso, a abordagem manual por wa.me continua.', missing: whatsappConfigured() ? (whatsappMissing().length ? `Recomendado completar nos Secrets: ${whatsappMissing().join(', ')} (assinatura/verificação do webhook).` : '') : `Criar nos Secrets do backend: ${whatsappMissing().join(', ')} — e apontar o webhook da Meta para https://linkfoco.vercel.app/api/webhooks/whatsapp (campo messages).` },
+    { id: 'agenda', name: 'Agenda da plataforma (Ana Clara)', status: 'conectada', detail: 'Agenda autônoma e independente dentro do LinkFoco: disponibilidade configurável, reunião online/presencial, reagendar/cancelar e lembrete interno. Google Meet é só uma opção de videochamada — o link é colado/enviado antes do horário, sem depender de conta Google. Aviso a você só de reunião que exige sua participação.', missing: '' },
+    { id: 'infinitepay', name: 'InfinitePay Checkout Integrado', status: infinitepayConfigured() ? 'conectada' : 'bloqueada', detail: infinitepayConfigured() ? 'Priscila gera o checkout oficial com preço do servidor; o webhook (/api/webhooks/infinitepay) confirma pela consulta oficial com referência e valor validados, ativa/renova o plano e libera a publicação do Luiz. Aviso repetido não duplica; divergência vai para revisão.' : 'Motor ligado (checkout, webhook /api/webhooks/infinitepay e consulta oficial com validação de referência/valor), aguardando o handle nos Secrets do backend.', missing: infinitepayConfigured() ? '' : 'INFINITEPAY_HANDLE nos Secrets do backend (handle da conta que recebe; INFINITEPAY_API_KEY é opcional).' },
+    { id: 'publicacao', name: 'Publicação LinkFoco', status: 'conectada', detail: 'Luiz publica pelo processo atual (snapshot em linkfoco.vercel.app/:slug) com aceite + versão aprovada + pagamento confirmado.', missing: '' },
     { id: 'banco', name: 'Banco de dados', status: has('SQL_HOST', 'SQL_DB_NAME') ? 'conectada' : 'bloqueada', detail: 'Empresas, minisites, CRM e Central no mesmo Postgres, sem custo novo.', missing: has('SQL_HOST', 'SQL_DB_NAME') ? '' : 'Credenciais do banco no backend.' },
     { id: 'painel-fechado', name: 'Execução com painel fechado (agendador)', status: has('CENTRAL_CRON_SECRET') ? 'conectada' : 'bloqueada', detail: 'Vercel Cron chama o backend periodicamente (plano gratuito: 1x ao dia) para processar tarefas pendentes, repasses e vencimentos. Na delegação e ao abrir a Central, a execução é imediata. Não é tempo real com tudo fechado.', missing: has('CENTRAL_CRON_SECRET') ? '' : 'Criar CENTRAL_CRON_SECRET (mesmo valor) nos Secrets do AI Studio e nas variáveis de ambiente da Vercel.' },
   ];
@@ -139,6 +146,8 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
             renewalLeadDays: Math.max(1, Math.min(90, num(body.renewalLeadDays) || 7)),
             autonomy: normalizeAutonomy(body.autonomy ?? settings.autonomy),
             scheduler: { ...(settings.scheduler as object || {}), enabled: body.schedulerEnabled === undefined ? (settings.scheduler as { enabled?: boolean } | undefined)?.enabled !== false : body.schedulerEnabled === true },
+            agenda: normalizeAgenda(body.agenda ?? settings.agenda),
+            whatsappAi: { enabled: body.whatsappAiEnabled === undefined ? ((settings.whatsappAi as { enabled?: boolean } | undefined)?.enabled !== false) : body.whatsappAiEnabled === true },
           } });
           await logCentralEvent({ isDemo, agentKey: 'alice', action: 'Configurações da Central atualizadas', result: 'Critérios de qualificação, ficha comercial e antecedência de renovação salvos.' });
           break;
@@ -215,27 +224,32 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           const order = await insertCentral('orders', { isDemo, businessId, agentKey: 'priscila', status: 'pendente', payload: {
             businessName: business.name, contractId: contract.id, kind: 'primeira_contratacao',
             amountCents, transactionRef: null, method: '', paidAt: null,
-            pendingReason: 'Aguardando confirmação oficial do pagamento (InfinitePay/webhook não ligados ao painel).',
+            contactPhone: String(business.whatsapp || business.phone || ''),
+            pendingReason: 'Aguardando pagamento no checkout InfinitePay.',
           } });
           await logCentralEvent({ isDemo, businessId, agentKey: 'monique', fromAgent: 'monique', toAgent: 'alice', stage: 'aceite', action: 'Aceite registrado', result: `${business.name} aceitou ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}). Alice registrou o contrato; Jocélia produz e Priscila cobra (pedido #${order.id}). Sem aviso ao dono (venda por mensagem).` });
           await setAgent(isDemo, 'monique', { lastResult: `Aceite: ${business.name} — ${planLabel(planId)} ${periodicity}`, nextStep: 'Jocélia produz; Priscila cobra' }, 'concluido');
           await setAgent(isDemo, 'alice', { currentTask: `Contrato ${business.name}`, businessName: business.name, nextStep: 'Aguardando primeiro pagamento', lastResult: `${planLabel(planId)} ${periodicity} · ${formatBRL(amountCents)}` }, 'aguardando_pagamento');
           await setAgent(isDemo, 'jocelia', { currentTask: `Montar página de ${business.name}`, businessName: business.name, nextStep: 'Gerar prévia privada para aprovação' }, 'executando');
-          await setAgent(isDemo, 'priscila', { currentTask: `Cobrança ${business.name} (${formatBRL(amountCents)})`, businessName: business.name, nextStep: 'Confirmar com registro oficial', lastResult: `Pedido #${order.id} pendente` }, 'aguardando_pagamento');
-          return res.json({ ok: true, message: `Aceite registrado. Contrato e pedido #${order.id} criados; Jocélia e Priscila acionadas.` });
+          await setAgent(isDemo, 'priscila', { currentTask: `Cobrança ${business.name} (${formatBRL(amountCents)})`, businessName: business.name, nextStep: 'Checkout InfinitePay gerado; aguardando pagamento', lastResult: `Pedido #${order.id} pendente` }, 'aguardando_pagamento');
+          const checkout = isDemo ? { ok: false, checkoutUrl: undefined, message: 'Demonstração: nenhum checkout real é gerado.' } : await createOrderCheckout(isDemo, order);
+          return res.json({ ok: true, message: `Aceite registrado. Contrato e pedido #${order.id} criados; Jocélia e Priscila acionadas. ${checkout.message}`, checkoutUrl: checkout.checkoutUrl });
         }
         case 'reuniao-criar': {
           const startsAt = str(body.startsAt, 60);
           if (!startsAt || Number.isNaN(new Date(startsAt).getTime())) return res.status(400).json({ error: 'Informe data e horário válidos.' });
           const mode = body.mode === 'presencial' ? 'presencial' : 'online';
-          const conflict = state.meetings.find((m) => m.status === 'confirmada' && String(m.startsAt) === startsAt);
-          if (conflict) return res.status(409).json({ error: 'Já existe reunião confirmada neste horário; confira a agenda antes de criar outra.' });
+          const agenda = normalizeAgenda(settings.agenda);
+          const durationMinutes = Math.max(15, Math.min(240, num(body.durationMinutes) || agenda.slotMinutes));
+          if (meetingConflicts({ startsAt, durationMinutes, existing: state.meetings.map((m) => ({ startsAt: String(m.startsAt), durationMinutes: num(m.durationMinutes) || 60, status: String(m.status) })) })) {
+            return res.status(409).json({ error: 'Horário ocupado na agenda da plataforma; escolha outro horário.' });
+          }
           const meeting = await insertCentral('meetings', { isDemo, businessId, agentKey: 'ana-clara', status: 'confirmada', payload: {
-            businessName, reason: str(body.reason, 500), startsAt, mode,
+            businessName, reason: str(body.reason, 500), startsAt, durationMinutes, mode,
             meetLink: str(body.meetLink, 500), address: str(body.address, 500),
             contactName: str(body.contactName, 200), requiresOwner: body.requiresOwner === true,
-            calendarEventId: null, summary: str(body.summary, 1000),
-            calendarNote: 'Google Calendar não conectado: evento registrado só na Central, sem Meet automático.',
+            summary: str(body.summary, 1000),
+            calendarNote: 'Agenda própria da plataforma; link da videochamada (ex.: Google Meet) enviado antes do horário quando online.',
           } });
           await logCentralEvent({ isDemo, businessId, agentKey: 'ana-clara', fromAgent: 'monique', toAgent: 'ana-clara', stage: 'reuniao', action: 'Reunião agendada', result: `${businessName} — ${str(body.reason, 200)} em ${new Date(startsAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (${mode}).` });
           if (shouldNotifyOwner({ requiresOwner: body.requiresOwner === true, status: 'confirmada' }, 'confirmada')) {
@@ -271,13 +285,13 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           await logCentralEvent({ isDemo, businessId, agentKey: 'jocelia', stage: approved ? 'aprovacao' : 'producao',
             action: approved ? 'Versão aprovada registrada' : 'Prévia privada gerada',
             result: approved
-              ? `${businessName}: versão aprovada ${str(body.version, 120) || '(minisite #' + minisiteId + ')'} registrada. Luis avisado pelo fluxo interno.`
+              ? `${businessName}: versão aprovada ${str(body.version, 120) || '(minisite #' + minisiteId + ')'} registrada. Luiz avisado pelo fluxo interno.`
               : `${businessName}: prévia privada /demo/${str(body.slug, 120)} pronta para aprovação.`,
             metadata: { minisiteId, approvedVersion: approved ? str(body.version, 120) || `minisite-${minisiteId}` : null } });
           if (approved) {
             const contract = state.contracts.find((c) => c.businessId === businessId && c.status !== 'cancelado');
             if (contract && !contract.minisiteId && minisiteId) await updateCentral('contracts', contract.id, isDemo, { payload: { minisiteId } });
-            await setAgent(isDemo, 'jocelia', { lastResult: `Versão aprovada: ${businessName}`, nextStep: 'Luis publica quando o pagamento confirmar' }, 'concluido');
+            await setAgent(isDemo, 'jocelia', { lastResult: `Versão aprovada: ${businessName}`, nextStep: 'Luiz publica quando o pagamento confirmar' }, 'concluido');
             await setAgent(isDemo, 'luis', { currentTask: `Publicar ${businessName} quando liberar`, businessName, nextStep: 'Conferir aceite + versão aprovada + pagamento' }, 'aguardando_pagamento');
           } else {
             await setAgent(isDemo, 'jocelia', { currentTask: `Prévia de ${businessName}`, businessName, nextStep: 'Aguardando aprovação do cliente' }, 'aguardando_resposta');
@@ -288,73 +302,91 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           const contract = await getCentral('contracts', num(body.contractId), isDemo);
           if (!contract) return res.status(404).json({ error: 'Contrato não encontrado.' });
           const open = state.orders.find((o) => num(o.contractId) === contract.id && o.status === 'pendente');
-          if (open) return res.json({ ok: true, message: `Já existe cobrança pendente válida (pedido #${open.id}); reaproveitada sem duplicar.` });
+          if (open) {
+            const existingCheckout = isDemo ? { checkoutUrl: undefined, message: '' } : await createOrderCheckout(isDemo, open);
+            return res.json({ ok: true, message: `Já existe cobrança pendente válida (pedido #${open.id}); reaproveitada sem duplicar. ${existingCheckout.message}`, checkoutUrl: existingCheckout.checkoutUrl });
+          }
           const order = await insertCentral('orders', { isDemo, businessId: contract.businessId, agentKey: 'priscila', status: 'pendente', payload: {
             businessName: contract.businessName, contractId: contract.id, kind: 'renovacao',
             amountCents: num(contract.amountCents), transactionRef: null, method: '', paidAt: null,
-            pendingReason: 'Cobrança de renovação preparada; aguardando confirmação oficial do recebimento.',
+            contactPhone: String(contract.contact || ''),
+            pendingReason: 'Cobrança de renovação preparada; aguardando pagamento no checkout InfinitePay.',
           } });
           await logCentralEvent({ isDemo, businessId: contract.businessId, agentKey: 'priscila', fromAgent: 'alice', toAgent: 'priscila', stage: 'renovacao', action: 'Cobrança de renovação preparada', result: `${contract.businessName}: pedido #${order.id} de ${formatBRL(num(contract.amountCents))} (${contract.planLabel} ${contract.periodicity}). Sem lembrete externo ao dono.` });
-          await setAgent(isDemo, 'priscila', { currentTask: `Renovação ${contract.businessName}`, businessName: String(contract.businessName), nextStep: 'Confirmar recebimento com registro oficial' }, 'aguardando_pagamento');
-          return res.json({ ok: true, message: `Cobrança de renovação preparada (pedido #${order.id}) e encaminhada para Priscila.` });
+          await setAgent(isDemo, 'priscila', { currentTask: `Renovação ${contract.businessName}`, businessName: String(contract.businessName), nextStep: 'Checkout InfinitePay gerado; aguardando pagamento' }, 'aguardando_pagamento');
+          const renewalCheckout = isDemo ? { ok: false, checkoutUrl: undefined, message: 'Demonstração: nenhum checkout real é gerado.' } : await createOrderCheckout(isDemo, order);
+          return res.json({ ok: true, message: `Cobrança de renovação preparada (pedido #${order.id}) e encaminhada para Priscila. ${renewalCheckout.message}`, checkoutUrl: renewalCheckout.checkoutUrl });
+        }
+        case 'gerar-checkout': {
+          const order = await getCentral('orders', num(body.orderId), isDemo);
+          if (!order) return res.status(404).json({ error: 'Pedido não encontrado.' });
+          if (order.status === 'confirmado') return res.json({ ok: true, message: 'Pedido já confirmado; nenhum novo checkout é gerado.' });
+          if (isDemo) return res.json({ ok: true, message: 'Demonstração: nenhum checkout real é gerado.' });
+          const checkout = await createOrderCheckout(isDemo, order);
+          return res.json({ ok: checkout.ok, message: checkout.message, checkoutUrl: checkout.checkoutUrl });
+        }
+        case 'verificar-pagamento': {
+          const order = await getCentral('orders', num(body.orderId), isDemo);
+          if (!order) return res.status(404).json({ error: 'Pedido não encontrado.' });
+          if (order.status === 'confirmado') return res.json({ ok: true, message: 'Pedido já confirmado; nada foi duplicado.' });
+          if (!order.orderNsu) return res.status(409).json({ error: 'Pedido ainda sem checkout InfinitePay. Gere o link primeiro.' });
+          const check = await checkOrderPayment(order, {
+            transactionNsu: str(body.transactionNsu, 160) || String(order.transactionNsu || '') || undefined,
+            slug: str(body.slug, 160) || String(order.invoiceSlug || '') || undefined,
+          });
+          const amount = validateInfinitepayAmount(num(order.amountCents), check);
+          if (!amount.valid) {
+            if (check.paid) {
+              const divergent = await confirmOrderPayment({
+                isDemo, order, amountCents: check.paidAmount ?? check.amount ?? 0,
+                transactionRef: str(body.transactionNsu, 160) || String(order.orderNsu),
+                method: check.captureMethod || 'InfinitePay', deps, actorId: req.profile?.id ?? null,
+              });
+              return res.status(422).json({ error: divergent.message });
+            }
+            return res.json({ ok: true, message: `Consulta oficial: ${amount.reason}` });
+          }
+          const confirmed = await confirmOrderPayment({
+            isDemo, order, amountCents: num(order.amountCents),
+            transactionRef: str(body.transactionNsu, 160) || String(order.transactionNsu || order.orderNsu),
+            method: check.captureMethod ? `InfinitePay ${check.captureMethod}` : 'InfinitePay',
+            deps, actorId: req.profile?.id ?? null,
+          });
+          return res.json({ ok: confirmed.ok, message: confirmed.message });
         }
         case 'confirmar-pagamento': {
           const order = await getCentral('orders', num(body.orderId), isDemo);
           if (!order) return res.status(404).json({ error: 'Pedido não encontrado.' });
-          const existingRefs = state.orders.map((o) => String(o.transactionRef || '')).filter(Boolean);
-          const check = validatePaymentConfirmation({ order: { amountCents: num(order.amountCents), status: String(order.status) }, amountCents: num(body.amountCents), transactionRef: str(body.transactionRef, 200), existingRefs });
-          if (!check.ok) return res.status(422).json({ error: check.reason });
-          if (check.duplicate) return res.json({ ok: true, message: check.reason });
-          const paidAt = str(body.paidAt, 60) || new Date().toISOString();
-          await updateCentral('orders', order.id, isDemo, { status: 'confirmado', payload: { transactionRef: str(body.transactionRef, 200), method: str(body.method, 60) || 'registro oficial', paidAt, pendingReason: '' } });
-          const contract = await getCentral('contracts', num(order.contractId), isDemo);
-          let contractNote = '';
-          if (contract) {
-            const periodicity = (contract.periodicity === 'anual' ? 'anual' : 'mensal') as Periodicity;
-            const base = contract.nextDueAt && new Date(String(contract.nextDueAt)) > new Date(paidAt)
-              ? new Date(String(contract.nextDueAt)) : new Date(paidAt);
-            const nextDueAt = addPeriod(base, periodicity).toISOString();
-            const isFirst = !contract.firstPaidAt;
-            await updateCentral('contracts', contract.id, isDemo, { status: 'ativo', payload: {
-              firstPaidAt: contract.firstPaidAt || paidAt, lastPaymentAt: paidAt, nextDueAt,
-            } });
-            contractNote = isFirst
-              ? `Plano ativado; vigência até ${new Date(nextDueAt).toLocaleDateString('pt-BR')}.`
-              : `Renovação registrada com histórico preservado; próximo vencimento ${new Date(nextDueAt).toLocaleDateString('pt-BR')}.`;
-          }
-          await logCentralEvent({ isDemo, businessId: order.businessId, agentKey: 'priscila', fromAgent: 'priscila', toAgent: 'alice', stage: 'cobranca', action: 'Pagamento confirmado', result: `${order.businessName}: ${formatBRL(num(order.amountCents))} via ${str(body.method, 60) || 'registro oficial'}, referência ${str(body.transactionRef, 200)}, em ${new Date(paidAt).toLocaleDateString('pt-BR')}. ${contractNote}` });
-          await setAgent(isDemo, 'priscila', { lastResult: `Pagamento confirmado: ${order.businessName}`, nextStep: 'Alice atualizou o contrato' }, 'concluido');
-          await setAgent(isDemo, 'alice', { lastResult: contractNote, nextStep: 'Acompanhar vencimento' }, 'concluido');
-          if (order.kind === 'primeira_contratacao') {
-            await setAgent(isDemo, 'luis', { currentTask: `Verificar publicação de ${order.businessName}`, businessName: String(order.businessName), nextStep: 'Publicar se a versão estiver aprovada' }, 'executando');
-          }
-          return res.json({ ok: true, message: `Pagamento confirmado. ${contractNote}` });
+          const confirmed = await confirmOrderPayment({
+            isDemo, order, amountCents: num(body.amountCents),
+            transactionRef: str(body.transactionRef, 200),
+            method: str(body.method, 60) || 'registro oficial',
+            paidAt: str(body.paidAt, 60) || undefined,
+            deps, actorId: req.profile?.id ?? null,
+          });
+          if (!confirmed.ok) return res.status(422).json({ error: confirmed.message });
+          return res.json({ ok: true, message: confirmed.message });
         }
         case 'publicar': {
-          const contract = state.contracts.find((c) => c.businessId === businessId && c.status !== 'cancelado');
-          const minisite = state.minisites.find((m) => m.businessId === businessId && (num(contract?.minisiteId) ? m.id === num(contract?.minisiteId) : true));
-          const approved = state.events.some((e) => e.businessId === businessId && e.action === 'Versão aprovada registrada');
-          const paid = state.orders.some((o) => o.businessId === businessId && o.status === 'confirmado');
-          const already = state.events.some((e) => e.businessId === businessId && e.action === 'Página publicada e entregue');
-          const readiness = publishReadiness({ hasAcceptance: Boolean(contract), hasApprovedVersion: approved, hasConfirmedPayment: paid, alreadyPublished: already });
-          if (!minisite) return res.status(404).json({ error: 'Nenhum minisite vinculado a esta empresa. Jocélia precisa montar a página primeiro.' });
-          if (already) return res.json({ ok: true, message: 'Página já publicada e entregue; nada foi duplicado.' });
-          if (!readiness.ready) {
-            await setAgent(isDemo, 'luis', { currentTask: `Publicação de ${businessName} aguardando`, businessName, nextStep: `Falta: ${readiness.missing.join(', ')}` }, 'bloqueado');
-            return res.status(409).json({ error: `Publicação bloqueada. Falta: ${readiness.missing.join(', ')}.` });
-          }
-          if (!isDemo) await deps.publishMinisiteSnapshot({ minisiteId: minisite.id, actorId: req.profile!.id });
-          const lookup = isDemo ? { kind: 'demonstracao' } : await deps.resolvePublicMinisiteLookup(minisite.slug, false);
-          const url = `https://linkfoco.vercel.app/${minisite.slug}`;
-          const business = state.businesses.find((b) => b.id === businessId);
-          const digits = String(business?.whatsapp || business?.phone || '').replace(/\D/g, '');
-          const deliveryText = `Olá! A página LinkFoco de vocês está no ar: ${url} — testem os botões de WhatsApp, serviços e localização e me contem o que acharam.`;
-          const waLink = digits ? `https://wa.me/${digits.startsWith('55') ? digits : `55${digits}`}?text=${encodeURIComponent(deliveryText)}` : '';
-          await logCentralEvent({ isDemo, businessId, agentKey: 'luis', stage: 'entregue', action: 'Página publicada e entregue',
-            result: `${businessName}: ${url} ${isDemo ? '(demonstração — nada publicado de verdade)' : lookup.kind === 'not_found' ? 'publicada; conferência pública ainda propagando' : 'URL conferida abrindo'}. Entrega preparada pelo canal disponível${waLink ? ' (wa.me)' : ''}; endereço registrado no CRM.`,
-            metadata: { url, waLink } });
-          await setAgent(isDemo, 'luis', { lastResult: `Publicado: ${url}`, nextStep: 'Entregar o link ao cliente', currentTask: '' }, 'concluido');
-          return res.json({ ok: true, message: `Página publicada: ${url}`, url, waLink });
+          if (!businessId) return res.status(400).json({ error: 'Informe a empresa.' });
+          const message = await attemptPublish(isDemo, businessId, businessName, deps, req.profile?.id ?? null);
+          const blocked = /aguardando|Falta|precisa/.test(message) && !message.startsWith('Página');
+          return res.status(blocked ? 409 : 200).json({ ok: !blocked, message, ...(blocked ? { error: message } : {}) });
+        }
+        case 'whatsapp-conversa': {
+          const conversation = await getCentral('conversations', num(body.conversationId), isDemo);
+          if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
+          const pause = body.pause === true;
+          await updateCentral('conversations', conversation.id, isDemo, {
+            status: pause ? 'pausada' : 'ativa',
+            payload: { paused: pause, optedOut: body.clearOptOut === true ? false : conversation.optedOut === true },
+          });
+          await logCentralEvent({
+            isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento',
+            action: pause ? 'IA pausada — Gabriel assumiu a conversa' : 'IA retomou a conversa',
+            result: `${conversation.businessName || conversation.phone}: ${pause ? 'respostas automáticas pausadas imediatamente; mensagens novas ficam registradas sem resposta da IA.' : 'IA volta a responder dentro da janela de 24h.'}`,
+          });
+          return res.json({ ok: true, message: pause ? 'IA pausada nesta conversa. Você assumiu o atendimento.' : 'IA retomou esta conversa.' });
         }
         case 'cancelar-contrato': {
           const contract = await getCentral('contracts', num(body.contractId), isDemo);

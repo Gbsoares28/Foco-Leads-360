@@ -182,7 +182,7 @@ async function pipelineQualified(params: {
       const sheet = (state.settings?.commercialSheet || {}) as Record<string, string>;
       await logCentralEvent({ isDemo, businessId: business.id, agentKey: 'monique', fromAgent: 'jocelia', toAgent: 'monique', stage: 'atendimento',
         action: 'Proposta preparada automaticamente',
-        result: `${business.name}: ficha pronta para o fechamento. ${str(sheet.plansText, 300)} ${out.previewUrl ? `Prévia para mostrar: ${out.previewUrl}.` : ''} Aguardando resposta do lead; aceite registra contrato (Alice), cobrança (Priscila) e publicação (Luis).` });
+        result: `${business.name}: ficha pronta para o fechamento. ${str(sheet.plansText, 300)} ${out.previewUrl ? `Prévia para mostrar: ${out.previewUrl}.` : ''} Aguardando resposta do lead; aceite registra contrato (Alice), cobrança (Priscila) e publicação (Luiz).` });
       await setAgent(isDemo, 'monique', { currentTask: `Proposta pronta: ${business.name}`, businessName: business.name, nextStep: 'Aguardando resposta do lead' }, 'aguardando_resposta');
     }
   }

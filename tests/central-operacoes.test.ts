@@ -11,7 +11,7 @@ import { extractPublicMinisiteSlugFromPath, isReservedSlug } from '../src/lib/sl
 test('oito agentes com função e permissões próprias', () => {
   assert.equal(AGENT_DEFINITIONS.length, 8);
   assert.deepEqual(AGENT_DEFINITIONS.map((a) => a.defaultName),
-    ['Arthur', 'Aurora', 'Monique', 'Ana Clara', 'Jocélia', 'Priscila', 'Alice', 'Luis']);
+    ['Arthur', 'Aurora', 'Monique', 'Ana Clara', 'Jocélia', 'Priscila', 'Alice', 'Luiz']);
   for (const a of AGENT_DEFINITIONS) assert.ok(a.permissions.length >= 2, a.key);
 });
 

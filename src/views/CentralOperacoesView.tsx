@@ -16,6 +16,7 @@ type Rec = Record<string, any>;
 interface CentralState {
   agents: Rec[]; tasks: Rec[]; events: Rec[]; contracts: Rec[]; orders: Rec[];
   meetings: Rec[]; notifications: Rec[]; settings: Rec | null;
+  conversations?: Rec[]; messages?: Rec[];
   businesses: Rec[]; minisites: Rec[]; opportunities: Rec[]; integrations: Rec[]; isDemo: boolean;
 }
 
@@ -72,6 +73,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
       if (res.agents) setState(res); else await load();
       if (res.message) setNotice(res.message);
       if (res.waLink) window.open(res.waLink, '_blank', 'noopener');
+      if (res.checkoutUrl) window.open(res.checkoutUrl, '_blank', 'noopener');
       return res;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erro na ação.');
@@ -324,10 +326,10 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
                 <input type="datetime-local" className={inputCls} value={forms.meetingAt || ''} onChange={(e) => set('meetingAt', e.target.value)} />
                 <input className={inputCls} placeholder="Motivo da reunião" value={forms.meetingReason || ''} onChange={(e) => set('meetingReason', e.target.value)} />
                 <select className={inputCls} value={forms.meetingMode || 'online'} onChange={(e) => set('meetingMode', e.target.value)}>
-                  <option value="online">Online (Meet quando conectado)</option><option value="presencial">Presencial</option>
+                  <option value="online">Online (videochamada)</option><option value="presencial">Presencial</option>
                 </select>
                 <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={forms.meetingOwner === '1'} onChange={(e) => set('meetingOwner', e.target.checked ? '1' : '')} /> Exige minha participação (me avisar)</label>
-                <input className={inputCls} placeholder="Endereço (presencial) ou link do Meet" value={forms.meetingWhere || ''} onChange={(e) => set('meetingWhere', e.target.value)} />
+                <input className={inputCls} placeholder="Endereço (presencial) ou link da videochamada (ex.: Google Meet, opcional)" value={forms.meetingWhere || ''} onChange={(e) => set('meetingWhere', e.target.value)} />
                 <button className={btnCls} disabled={busy || !forms.meetingAt} onClick={() => act({ action: 'reuniao-criar', businessId: b.id, businessName: b.name, startsAt: new Date(forms.meetingAt).toISOString(), reason: forms.meetingReason || 'Apresentação da proposta LinkFoco', mode: forms.meetingMode || 'online', requiresOwner: forms.meetingOwner === '1', address: forms.meetingMode === 'presencial' ? forms.meetingWhere : '', meetLink: forms.meetingMode !== 'presencial' ? forms.meetingWhere : '' })}>
                   <CalendarClock className="w-4 h-4" /> Ana Clara: agendar
                 </button>
@@ -344,12 +346,18 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
               <div className="flex flex-wrap gap-2 mt-4">
                 <button className={ghostCls} disabled={busy || !minisite} onClick={() => act({ action: 'previa-aprovacao', businessId: b.id, businessName: b.name, minisiteId: minisite?.id, slug: minisite?.slug, approved: false })}>Jocélia: prévia pronta{minisite ? ` (/demo/${minisite.slug})` : ' (sem minisite)'}</button>
                 <button className={ghostCls} disabled={busy || !minisite} onClick={() => act({ action: 'previa-aprovacao', businessId: b.id, businessName: b.name, minisiteId: minisite?.id, slug: minisite?.slug, approved: true, version: `minisite-${minisite?.id}` })}>Registrar versão aprovada</button>
-                <button className={btnCls} disabled={busy} onClick={() => act({ action: 'publicar', businessId: b.id, businessName: b.name })}>Luis: publicar e entregar</button>
+                <button className={btnCls} disabled={busy} onClick={() => act({ action: 'publicar', businessId: b.id, businessName: b.name })}>Luiz: publicar e entregar</button>
               </div>
               {order && (
                 <div className="mt-4 bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
                   <p className="text-sm font-bold text-emerald-900">Priscila — pedido #{order.id} pendente · {formatBRL(Number(order.amountCents))}</p>
                   <p className="text-xs text-emerald-800">{order.pendingReason}</p>
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {order.checkoutUrl
+                      ? <a className={btnCls} href={order.checkoutUrl} target="_blank" rel="noopener noreferrer">Abrir checkout InfinitePay</a>
+                      : <button className={btnCls} disabled={busy} onClick={() => act({ action: 'gerar-checkout', orderId: order.id })}>Priscila: gerar checkout InfinitePay</button>}
+                    <button className={ghostCls} disabled={busy || !order.orderNsu} onClick={() => act({ action: 'verificar-pagamento', orderId: order.id })}>Verificar pagamento (consulta oficial)</button>
+                  </div>
                   <div className="grid sm:grid-cols-3 gap-2 mt-2">
                     <input className={inputCls} placeholder="Referência oficial da transação" value={forms.txRef || ''} onChange={(e) => set('txRef', e.target.value)} />
                     <select className={inputCls} value={forms.txMethod || 'Pix'} onChange={(e) => set('txMethod', e.target.value)}>
@@ -420,6 +428,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
           <p key={o.id} className="text-[13px] bg-slate-50 rounded-xl px-3 py-2">
             Pedido #{o.id} · {o.businessName} · {o.kind === 'renovacao' ? 'renovação' : 'primeira contratação'} · {formatBRL(Number(o.amountCents))} · <strong>{o.status}</strong>
             {o.transactionRef ? ` · ref. ${o.transactionRef} · ${o.method} · ${fmtDate(o.paidAt)}` : ` · ${o.pendingReason || ''}`}
+            {o.checkoutUrl && o.status !== 'confirmado' ? <> · <a className="text-[#0B5FFF] font-semibold" href={o.checkoutUrl} target="_blank" rel="noopener noreferrer">checkout InfinitePay</a></> : null}
           </p>
         ))}
       </div>
@@ -505,6 +514,25 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
           {(settings.scheduler || {}).lastResult ? ` · ${(settings.scheduler || {}).lastResult}` : ''} · próxima: diária às 09h (horário de Brasília), se o segredo estiver configurado.
         </p>
       </div>
+      <div className="bg-white rounded-3xl border border-slate-200 p-4 lg:col-span-2">
+        <h3 className="font-bold text-[#0B1F3A]">Agenda da plataforma (Ana Clara) e WhatsApp com IA</h3>
+        <p className="text-xs text-slate-500">Agenda autônoma dentro do LinkFoco, sem Google Calendar: a Ana Clara oferece estes horários na conversa e no painel. Google Meet é só uma opção de videochamada — o link é enviado antes do horário.</p>
+        <div className="grid sm:grid-cols-4 gap-2 mt-3">
+          <label className="text-xs font-semibold text-slate-600">Início (hora)
+            <input type="number" min={0} max={23} className={inputCls} defaultValue={(settings.agenda || {}).startHour ?? 9} onChange={(e) => set('agenda-startHour', e.target.value)} /></label>
+          <label className="text-xs font-semibold text-slate-600">Fim (hora)
+            <input type="number" min={1} max={24} className={inputCls} defaultValue={(settings.agenda || {}).endHour ?? 18} onChange={(e) => set('agenda-endHour', e.target.value)} /></label>
+          <label className="text-xs font-semibold text-slate-600">Duração da reunião (min)
+            <input type="number" min={15} max={240} step={15} className={inputCls} defaultValue={(settings.agenda || {}).slotMinutes ?? 60} onChange={(e) => set('agenda-slotMinutes', e.target.value)} /></label>
+          <label className="text-xs font-semibold text-slate-600">Dias (0=dom … 6=sáb, separados por vírgula)
+            <input className={inputCls} defaultValue={((settings.agenda || {}).weekdays || [1,2,3,4,5,6]).join(',')} onChange={(e) => set('agenda-weekdays', e.target.value)} /></label>
+        </div>
+        <label className="flex items-center gap-2 mt-3 text-sm text-slate-700">
+          <input type="checkbox" checked={forms.whatsappAiEnabled !== undefined ? forms.whatsappAiEnabled === '1' : (settings.whatsappAi || {}).enabled !== false}
+            onChange={(e) => set('whatsappAiEnabled', e.target.checked ? '1' : '0')} />
+          IA conversando sozinha no WhatsApp da operação (janela de 24h, pausa manual por conversa, opt-out respeitado)
+        </label>
+      </div>
       <button className={btnCls} disabled={busy} onClick={() => act({
         action: 'salvar-configuracoes',
         schedulerEnabled: forms.schedulerEnabled !== undefined ? forms.schedulerEnabled === '1' : (settings.scheduler || {}).enabled !== false,
@@ -531,12 +559,55 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
           conditions: forms['sheet-conditions'] ?? (settings.commercialSheet || {}).conditions,
         },
         renewalLeadDays: Number(forms.leadDays) || renewalLeadDays,
+        whatsappAiEnabled: forms.whatsappAiEnabled !== undefined ? forms.whatsappAiEnabled === '1' : (settings.whatsappAi || {}).enabled !== false,
+        agenda: {
+          ...(settings.agenda || {}),
+          startHour: Number(forms['agenda-startHour']) || (settings.agenda || {}).startHour || 9,
+          endHour: Number(forms['agenda-endHour']) || (settings.agenda || {}).endHour || 18,
+          slotMinutes: Number(forms['agenda-slotMinutes']) || (settings.agenda || {}).slotMinutes || 60,
+          weekdays: (forms['agenda-weekdays'] ?? ((settings.agenda || {}).weekdays || [1,2,3,4,5,6]).join(',')).split(',').map((d) => Number(d.trim())).filter((d) => d >= 0 && d <= 6),
+        },
       })}>Salvar configurações</button>
+    </div>
+  );
+
+  const whatsappView = (
+    <div className="bg-white rounded-3xl border border-slate-200 p-4">
+      <h3 className="font-bold text-lg text-[#0B1F3A]">WhatsApp autônomo com IA</h3>
+      <p className="text-xs text-slate-500">A IA conversa dentro da janela de 24h com contexto da empresa (prévia, planos, agenda da plataforma e link de pagamento), repassando entre Aurora, Monique, Ana Clara e Priscila. Pause uma conversa para assumir você mesmo; opt-out encerra o contato. Sem envio em massa nem fora da janela sem modelo aprovado.</p>
+      <div className="mt-3 space-y-3">
+        {(state?.conversations || []).map((c) => {
+          const history = (state?.messages || []).filter((m) => Number(m.conversationId) === c.id).slice(-6).reverse();
+          return (
+            <div key={c.id} className="border border-slate-100 rounded-2xl p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-sm text-[#0B1F3A]">{c.businessName || c.contactName || c.phone}</strong>
+                <span className="text-xs text-slate-500">{c.phone} · agente: {c.agentKey} · {c.optedOut ? 'opt-out' : c.paused ? 'IA pausada (você assumiu)' : 'IA ativa'}</span>
+                <span className="flex-1" />
+                {c.paused
+                  ? <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'whatsapp-conversa', conversationId: c.id, pause: false })}>Retomar IA</button>
+                  : <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'whatsapp-conversa', conversationId: c.id, pause: true })}>Pausar IA e assumir</button>}
+              </div>
+              <div className="mt-2 space-y-1">
+                {history.map((m) => (
+                  <p key={m.id} className={`text-[13px] rounded-xl px-3 py-1.5 ${m.direction === 'in' ? 'bg-slate-50' : 'bg-emerald-50'}`}>
+                    <strong>{m.direction === 'in' ? 'Cliente' : `Equipe (${m.agentKey})`}:</strong> {m.text}
+                    <span className="text-slate-400"> · {fmtDate(m.at || m.createdAt)} · {m.status}</span>
+                  </p>
+                ))}
+                {!history.length && <p className="text-sm text-slate-400">Sem mensagens ainda.</p>}
+              </div>
+            </div>
+          );
+        })}
+        {!(state?.conversations || []).length && <p className="text-sm text-slate-400">Nenhuma conversa ainda. Quando um cliente chamar no WhatsApp da operação, a conversa aparece aqui com o histórico completo.</p>}
+      </div>
     </div>
   );
 
   const tabs = [
     ['escritorio', 'Escritório'], ['empresas', 'Empresas e fluxo'],
+    ['whatsapp', 'WhatsApp com IA'],
     ['renovacoes', 'Renovações e cobranças'], ['integracoes', 'Integrações'],
     ['configuracoes', 'Configurações'],
   ] as const;
@@ -572,6 +643,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
       <div className="mt-4">
         {tab === 'escritorio' && (viewMode === 'escritorio' ? office : list)}
         {tab === 'empresas' && companies}
+        {tab === 'whatsapp' && whatsappView}
         {tab === 'renovacoes' && renewalsView}
         {tab === 'integracoes' && integrations}
         {tab === 'configuracoes' && settingsView}

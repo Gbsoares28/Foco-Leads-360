@@ -442,6 +442,11 @@ export const opsNotifications = pgTable('ops_notifications', { ...centralCommonC
   (t) => [index('idx_ops_notifications_scope').on(t.isDemo, t.createdAt)]);
 export const opsSettings = pgTable('ops_settings', { ...centralCommonColumns },
   (t) => [index('idx_ops_settings_scope').on(t.isDemo)]);
+// Conversas do WhatsApp da operação LinkFoco (IA autônoma) e histórico.
+export const opsConversations = pgTable('ops_conversations', { ...centralCommonColumns },
+  (t) => [index('idx_ops_conversations_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsMessages = pgTable('ops_messages', { ...centralCommonColumns },
+  (t) => [index('idx_ops_messages_scope').on(t.isDemo, t.businessId, t.createdAt)]);
 
 // Relations
 export const businessesRelations = relations(businesses, ({ many, one }) => ({

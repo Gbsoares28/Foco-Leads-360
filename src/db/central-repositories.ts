@@ -2,10 +2,11 @@ import { and, asc, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   businesses, minisites, opportunities,
-  opsAgents, opsContracts, opsEvents, opsMeetings, opsNotifications,
+  opsAgents, opsContracts, opsConversations, opsEvents, opsMeetings, opsMessages, opsNotifications,
   opsOrders, opsSettings, opsTasks,
 } from './schema.ts';
 import { AGENT_DEFINITIONS, DEFAULT_AUTONOMY, DEFAULT_COMMERCIAL_SHEET, DEFAULT_CRITERIA } from '../lib/central-operacoes.ts';
+import { DEFAULT_AGENDA, displayAgentName } from '../lib/central-integracoes.ts';
 
 type Row = {
   id: number; isDemo: boolean; businessId: number | null; agentKey: string | null;
@@ -33,6 +34,7 @@ const TABLES = {
   agents: opsAgents, tasks: opsTasks, events: opsEvents,
   contracts: opsContracts, orders: opsOrders, meetings: opsMeetings,
   notifications: opsNotifications, settings: opsSettings,
+  conversations: opsConversations, messages: opsMessages,
 } as const;
 export type CentralTable = keyof typeof TABLES;
 
@@ -115,6 +117,13 @@ export async function ensureCentralSeed(isDemo: boolean) {
       });
     }
   }
+  // Nome atual do agente de publicação é Luiz (com Z): corrige o cadastro
+  // antigo sem tocar em função/permissões/histórico. Renomear pelo painel
+  // para outro nome continua valendo.
+  const luiz = agents.find((a) => a.agentKey === 'luis');
+  if (luiz && String(luiz.name || '') === 'Luis') {
+    await updateCentral('agents', luiz.id, isDemo, { payload: { name: 'Luiz' } });
+  }
   const settings = await listCentral('settings', isDemo);
   if (!settings.length) {
     await insertCentral('settings', {
@@ -125,6 +134,8 @@ export async function ensureCentralSeed(isDemo: boolean) {
         renewalLeadDays: 7,
         autonomy: DEFAULT_AUTONOMY,
         scheduler: { enabled: true, lastRunAt: null, lastResult: '' },
+        agenda: DEFAULT_AGENDA,
+        whatsappAi: { enabled: true },
       },
     });
   }
@@ -142,11 +153,13 @@ export async function ensureCentralSeed(isDemo: boolean) {
 
 export async function getCentralState(isDemo: boolean) {
   await ensureCentralSeed(isDemo);
-  const [agents, tasks, events, contracts, orders, meetings, notifications, settingsRows] = await Promise.all([
+  const [agents, tasks, events, contracts, orders, meetings, notifications, settingsRows, conversations, messages] = await Promise.all([
     listCentral('agents', isDemo), listCentral('tasks', isDemo),
     listCentral('events', isDemo), listCentral('contracts', isDemo),
     listCentral('orders', isDemo), listCentral('meetings', isDemo),
     listCentral('notifications', isDemo), listCentral('settings', isDemo),
+    listCentral('conversations', isDemo).catch(() => []),
+    listCentral('messages', isDemo).catch(() => []),
   ]);
   const businessRows = await db.select().from(businesses)
     .where(eq(businesses.isDemo, isDemo)).orderBy(asc(businesses.name)).limit(500);
@@ -157,10 +170,11 @@ export async function getCentralState(isDemo: boolean) {
   const opportunityRows = await db.select().from(opportunities)
     .where(eq(opportunities.isDemo, isDemo)).limit(500);
   return {
-    agents: agents.sort((a, b) =>
+    agents: agents.map((a) => ({ ...a, name: displayAgentName(String(a.agentKey), String(a.name || '')) })).sort((a, b) =>
       AGENT_DEFINITIONS.findIndex((d) => d.key === a.agentKey) -
       AGENT_DEFINITIONS.findIndex((d) => d.key === b.agentKey)),
     tasks, events: events.slice(0, 300), contracts, orders, meetings, notifications,
+    conversations, messages: messages.slice(0, 300),
     settings: settingsRows[0] || null,
     businesses: businessRows,
     minisites: minisiteRows,
