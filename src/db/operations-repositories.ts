@@ -1,4 +1,4 @@
-import { asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   businesses,
@@ -76,32 +76,61 @@ const OPERATIONS_DDL = [
 ];
 let ensured = false;
 let ensuring: Promise<void> | null = null;
+export let operationsTablesBlocked = '';
+const OPERATIONS_TABLES = ['clients', 'tasks', 'proposals', 'projects', 'financial_entries'];
 export async function ensureOperationsTables() {
   if (ensured) return;
   if (!ensuring) {
     ensuring = (async () => {
-      for (const statement of OPERATIONS_DDL) {
-        await db.execute(sql.raw(statement));
+      // As tabelas estão no schema e são provisionadas pelo drizzle-kit
+      // (SQL_ADMIN_*). O runtime (SQL_USER) NÃO tem permissão de DDL:
+      // rodar CREATE/ALTER aqui derrubava todas as abas operacionais com
+      // "problema interno no banco de dados" (mesma causa do erro social).
+      // Primeiro conferir o que existe; DDL só se faltar tabela, e falha
+      // de permissão vira bloqueio sinalizado, não erro total da aba.
+      try {
+        const result = await db.execute(sql`
+          select table_name from information_schema.tables
+          where table_schema = 'public' and table_name in ('clients','tasks','proposals','projects','financial_entries')
+        `);
+        const found = new Set(((result as { rows?: Array<Record<string, unknown>> }).rows || []).map((r) => String(r.table_name)));
+        if (OPERATIONS_TABLES.every((t) => found.has(t))) {
+          ensured = true;
+          operationsTablesBlocked = '';
+          return;
+        }
+        for (const statement of OPERATIONS_DDL) {
+          await db.execute(sql.raw(statement));
+        }
+        ensured = true;
+        operationsTablesBlocked = '';
+      } catch (error) {
+        operationsTablesBlocked = 'Tabelas operacionais aguardando provisionamento no backend (republicar no AI Studio).';
+        console.error('[operacoes] ensure bloqueado', error instanceof Error ? error.message.slice(0, 200) : error);
+        ensured = true; // não repetir DDL a cada abertura de aba (Fluxos travava em "Carregando...")
       }
-      ensured = true;
     })().finally(() => { ensuring = null; });
   }
   await ensuring;
+}
+
+async function safeRows<T>(query: Promise<T[]>): Promise<T[]> {
+  try { return await query; } catch { return []; }
 }
 
 export async function listOperations(isDemo: boolean) {
   await ensureOperationsTables();
   const [proposalRows, taskRows, clientRows, projectRows, financialRows, businessRows, minisiteRows, leadRows, profileRows] =
     await Promise.all([
-      db.select().from(proposals).where(eq(proposals.isDemo, isDemo)).orderBy(desc(proposals.createdAt)).limit(200),
-      db.select().from(tasks).where(eq(tasks.isDemo, isDemo)).orderBy(asc(tasks.dueAt), desc(tasks.createdAt)).limit(300),
-      db.select().from(clients).where(eq(clients.isDemo, isDemo)).orderBy(desc(clients.createdAt)).limit(200),
-      db.select().from(projects).where(eq(projects.isDemo, isDemo)).orderBy(desc(projects.createdAt)).limit(200),
-      db.select().from(financialEntries).where(eq(financialEntries.isDemo, isDemo)).orderBy(asc(financialEntries.dueDate)).limit(300),
-      db.select().from(businesses).where(eq(businesses.isDemo, isDemo)).orderBy(desc(businesses.createdAt)).limit(300),
-      db.select().from(minisites).where(eq(minisites.isDemo, isDemo)).orderBy(desc(minisites.createdAt)).limit(300),
-      db.select().from(opportunities).where(eq(opportunities.isDemo, isDemo)).orderBy(desc(opportunities.updatedAt)).limit(300),
-      db.select({ id: profiles.id, name: profiles.fullName, email: profiles.email, role: profiles.role, active: profiles.active }).from(profiles).limit(100),
+      safeRows(db.select().from(proposals).where(eq(proposals.isDemo, isDemo)).orderBy(desc(proposals.createdAt)).limit(200)),
+      safeRows(db.select().from(tasks).where(eq(tasks.isDemo, isDemo)).orderBy(asc(tasks.dueAt), desc(tasks.createdAt)).limit(300)),
+      safeRows(db.select().from(clients).where(eq(clients.isDemo, isDemo)).orderBy(desc(clients.createdAt)).limit(200)),
+      safeRows(db.select().from(projects).where(eq(projects.isDemo, isDemo)).orderBy(desc(projects.createdAt)).limit(200)),
+      safeRows(db.select().from(financialEntries).where(eq(financialEntries.isDemo, isDemo)).orderBy(asc(financialEntries.dueDate)).limit(300)),
+      safeRows(db.select().from(businesses).where(eq(businesses.isDemo, isDemo)).orderBy(desc(businesses.createdAt)).limit(300)),
+      safeRows(db.select().from(minisites).where(eq(minisites.isDemo, isDemo)).orderBy(desc(minisites.createdAt)).limit(300)),
+      safeRows(db.select().from(opportunities).where(eq(opportunities.isDemo, isDemo)).orderBy(desc(opportunities.updatedAt)).limit(300)),
+      safeRows(db.select({ id: profiles.id, name: profiles.fullName, email: profiles.email, role: profiles.role, active: profiles.active }).from(profiles).limit(100)),
     ]);
   return {
     proposals: proposalRows,
@@ -116,6 +145,7 @@ export async function listOperations(isDemo: boolean) {
     })),
     leads: leadRows,
     team: profileRows,
+    blocked: operationsTablesBlocked,
   };
 }
 
@@ -133,6 +163,7 @@ export async function createOperation(entity: string, data: Record<string, unkno
       return row;
     }
     case 'tarefas': {
+      if (!String(data.title || '').trim()) throw new Error('Informe o título do compromisso/tarefa.');
       const [row] = await db.insert(tasks).values({
         businessId: (data.businessId as number) || null,
         opportunityId: (data.opportunityId as number) || null,
@@ -144,6 +175,11 @@ export async function createOperation(entity: string, data: Record<string, unkno
       return row;
     }
     case 'clientes': {
+      if (!Number(data.businessId)) throw new Error('Selecione a empresa para converter em cliente.');
+      const existing = await db.select().from(clients)
+        .where(eq(clients.businessId, Number(data.businessId))).limit(5);
+      const sameScope = existing.find((c) => c.isDemo === isDemo);
+      if (sameScope) return sameScope;
       const [row] = await db.insert(clients).values({
         businessId: Number(data.businessId),
         status: String(data.status || 'ativo'),
@@ -152,6 +188,8 @@ export async function createOperation(entity: string, data: Record<string, unkno
       return row;
     }
     case 'projetos': {
+      if (!Number(data.clientId)) throw new Error('Selecione o cliente do projeto (cadastre em Clientes antes).');
+      if (!String(data.name || '').trim()) throw new Error('Informe o nome do projeto.');
       const [row] = await db.insert(projects).values({
         clientId: Number(data.clientId),
         name: String(data.name || 'Projeto'),
@@ -161,6 +199,8 @@ export async function createOperation(entity: string, data: Record<string, unkno
       return row;
     }
     case 'cobrancas': {
+      if (!String(data.description || '').trim()) throw new Error('Informe a descrição da cobrança.');
+      if (Number(data.amount) < 0) throw new Error('Valor da cobrança não pode ser negativo.');
       const [row] = await db.insert(financialEntries).values({
         clientId: (data.clientId as number) || null,
         description: String(data.description || 'Cobrança'),
@@ -176,29 +216,29 @@ export async function createOperation(entity: string, data: Record<string, unkno
   }
 }
 
-export async function updateOperation(entity: string, id: number, data: Record<string, unknown>) {
+export async function updateOperation(entity: string, id: number, data: Record<string, unknown>, isDemo?: boolean) {
   await ensureOperationsTables();
   const patch: Record<string, unknown> = {};
   if (typeof data.status === 'string') patch.status = data.status;
   if (entity === 'propostas') {
     if (data.content) patch.content = data.content;
     if (data.totalValue !== undefined) patch.totalValue = Number(data.totalValue) || 0;
-    const [row] = await db.update(proposals).set(patch).where(eq(proposals.id, id)).returning();
+    const [row] = await db.update(proposals).set(patch).where(isDemo === undefined ? eq(proposals.id, id) : and(eq(proposals.id, id), eq(proposals.isDemo, isDemo))).returning();
     return row || null;
   }
   if (entity === 'tarefas') {
     if (data.title) patch.title = String(data.title);
     if (data.dueAt !== undefined) patch.dueAt = data.dueAt ? new Date(String(data.dueAt)) : null;
-    const [row] = await db.update(tasks).set(patch).where(eq(tasks.id, id)).returning();
+    const [row] = await db.update(tasks).set(patch).where(isDemo === undefined ? eq(tasks.id, id) : and(eq(tasks.id, id), eq(tasks.isDemo, isDemo))).returning();
     return row || null;
   }
   if (entity === 'clientes') {
-    const [row] = await db.update(clients).set(patch).where(eq(clients.id, id)).returning();
+    const [row] = await db.update(clients).set(patch).where(isDemo === undefined ? eq(clients.id, id) : and(eq(clients.id, id), eq(clients.isDemo, isDemo))).returning();
     return row || null;
   }
   if (entity === 'projetos') {
     if (data.name) patch.name = String(data.name);
-    const [row] = await db.update(projects).set(patch).where(eq(projects.id, id)).returning();
+    const [row] = await db.update(projects).set(patch).where(isDemo === undefined ? eq(projects.id, id) : and(eq(projects.id, id), eq(projects.isDemo, isDemo))).returning();
     return row || null;
   }
   if (entity === 'cobrancas') {
@@ -206,16 +246,20 @@ export async function updateOperation(entity: string, id: number, data: Record<s
     if (data.amount !== undefined) patch.amount = Number(data.amount) || 0;
     if (data.dueDate !== undefined) patch.dueDate = data.dueDate ? new Date(String(data.dueDate)) : null;
     if (data.status === 'pago') patch.paidAt = new Date();
-    const [row] = await db.update(financialEntries).set(patch).where(eq(financialEntries.id, id)).returning();
+    const [row] = await db.update(financialEntries).set(patch).where(isDemo === undefined ? eq(financialEntries.id, id) : and(eq(financialEntries.id, id), eq(financialEntries.isDemo, isDemo))).returning();
     return row || null;
   }
   return null;
 }
 
-export async function deleteOperation(entity: string, id: number) {
+export async function deleteOperation(entity: string, id: number, isDemo?: boolean) {
   await ensureOperationsTables();
   const table = { propostas: proposals, tarefas: tasks, clientes: clients, projetos: projects, cobrancas: financialEntries }[entity];
   if (!table) return false;
+  if (isDemo !== undefined) {
+    const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
+    if (!rows.length || rows[0].isDemo !== isDemo) return false;
+  }
   const deleted = await db.delete(table).where(eq(table.id, id)).returning({ id: table.id });
   return deleted.length > 0;
 }

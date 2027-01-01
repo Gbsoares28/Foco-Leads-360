@@ -118,3 +118,16 @@ test('tabelas da Central declaradas no schema (provisionamento)', () => {
     assert.match(schema, new RegExp(`'${table}'`), table);
   }
 });
+
+test('abas operacionais: ensure confere information_schema antes de qualquer DDL', () => {
+  const repo = readFileSync(new URL('../src/db/operations-repositories.ts', import.meta.url), 'utf8');
+  const ensure = repo.slice(repo.indexOf('export async function ensureOperationsTables'));
+  assert.ok(ensure.indexOf('information_schema') < ensure.indexOf('OPERATIONS_DDL) {'));
+  assert.match(repo, /operationsTablesBlocked/);
+  assert.match(repo, /safeRows/);
+  // tabelas operacionais declaradas no schema
+  const schema = readFileSync(new URL('../src/db/schema.ts', import.meta.url), 'utf8');
+  for (const t of ['clients', 'tasks', 'proposals', 'projects', 'financial_entries']) {
+    assert.match(schema, new RegExp(`'${t}'`), t);
+  }
+});
