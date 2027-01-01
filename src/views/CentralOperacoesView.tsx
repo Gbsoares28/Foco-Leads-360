@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Bell, Building2, CalendarClock, CheckCircle2, List, Pause, Play, Plug, RefreshCw, Send, Users, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -7,6 +7,10 @@ import {
 } from '../lib/central-operacoes';
 import { PLANS } from '../lib/plans';
 import { EscritorioVivo } from '../components/EscritorioVivo';
+
+// Cena 3D (Three.js) carregada sob demanda para não pesar o painel;
+// se WebGL falhar, volta para o escritório vivo em CSS.
+const Escritorio3D = lazy(() => import('../components/Escritorio3D').then((m) => ({ default: m.Escritorio3D })));
 
 type Rec = Record<string, any>;
 interface CentralState {
@@ -36,6 +40,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
   const [state, setState] = useState<CentralState | null>(null);
   const [tab, setTab] = useState(initialTab);
   const [viewMode, setViewMode] = useState<'escritorio' | 'lista'>('escritorio');
+  const [webglFailed, setWebglFailed] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<Rec | null>(null);
   const [selectedBusiness, setSelectedBusiness] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -159,8 +164,15 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
 
   const office = (
     <div>
-      {/* Escritório vivo: agentes blocky 3D trabalhando e circulando */}
-      <EscritorioVivo agents={agents} events={state?.events || []} demo={effectiveDemo} onSelect={setSelectedAgent} />
+      {/* Escritório 3D: agentes trabalhando e circulando, status real */}
+      {webglFailed ? (
+        <EscritorioVivo agents={agents} events={state?.events || []} demo={effectiveDemo} onSelect={setSelectedAgent} />
+      ) : (
+        <Suspense fallback={<EscritorioVivo agents={agents} events={state?.events || []} demo={effectiveDemo} onSelect={setSelectedAgent} />}>
+          <Escritorio3D agents={agents} events={state?.events || []} demo={effectiveDemo}
+            onSelect={setSelectedAgent} onError={() => setWebglFailed(true)} />
+        </Suspense>
+      )}
       <div className="relative overflow-hidden rounded-[28px] border border-blue-100 mt-0" style={{ background: 'linear-gradient(180deg,#F7E8C8,#F3DFAE)' }}>
         <div className="relative p-4 sm:p-5 pt-3">
           {/* faixa inferior de agentes */}
