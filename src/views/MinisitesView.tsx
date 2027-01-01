@@ -962,10 +962,30 @@ export function MinisitesView({
                       <span>Atualizado em {updatedStr}</span>
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-1.5">
+                    <a
+                      href={item.status === 'publicado' ? publicUrl : `/demo/${itemSlug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0B5FFF] hover:bg-[#0A4FD6] text-xs font-semibold text-white whitespace-nowrap"
+                      title={item.status === 'publicado' ? 'Abrir o site publicado em nova aba' : 'Abrir a prévia do projeto em nova aba'}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>{item.status === 'publicado' ? 'Abrir site' : 'Abrir prévia'}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/minisites/${item.id}/editar`)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#0B5FFF] text-[#0B5FFF] hover:bg-blue-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      title="Editar este projeto no editor"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Editar projeto</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => itemSlug && handleCopyAddress(itemSlug, item.status)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer whitespace-nowrap"
                     >
                       {copiedSlug === itemSlug ? (
                         <>
@@ -979,14 +999,15 @@ export function MinisitesView({
                         </>
                       )}
                     </button>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <select
                       value={item.status}
                       onChange={(e) => handleStatusChange(item, e.target.value)}
                       aria-label={`Status de ${item.title}`}
-                      className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 cursor-pointer"
+                      className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 cursor-pointer min-w-0 flex-1 basis-40"
                     >
                       <option value="rascunho">Rascunho</option>
                       <option value="demonstracao">Demonstração</option>
@@ -1013,14 +1034,14 @@ export function MinisitesView({
                           type="button"
                           disabled={deletingId === item.id}
                           onClick={() => handleDeleteMinisite(item.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                         >
                           <span>{deletingId === item.id ? 'Excluindo…' : 'Confirmar'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="px-2 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-600 cursor-pointer"
+                          className="px-2 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-600 cursor-pointer whitespace-nowrap"
                         >
                           Cancelar
                         </button>
@@ -1029,7 +1050,7 @@ export function MinisitesView({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(item.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-xs font-medium text-red-600 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-xs font-medium text-red-600 cursor-pointer whitespace-nowrap shrink-0"
                         title="Excluir minisite"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

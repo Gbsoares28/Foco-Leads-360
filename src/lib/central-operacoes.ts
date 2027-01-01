@@ -60,21 +60,21 @@ export const AGENT_DEFINITIONS: AgentDefinition[] = [
     key: 'ana-clara', defaultName: 'Ana Clara', role: 'Agenda e reuniões',
     desk: 'Estação de agenda', color: '#0891B2',
     permissions: ['agendar/remarcar/cancelar reuniões', 'notificar o dono só de reunião que exija a participação dele'],
-    defaultInstructions: 'Agendar reuniões confirmando disponibilidade; online com link do Meet quando a integração existir, visita com endereço e contato no local. Guardar o ID do evento. Avisar o dono apenas de reunião confirmada que exija a participação dele e de mudanças/cancelamentos.',
+    defaultInstructions: 'Agendar na agenda própria da plataforma (disponibilidade configurada na Central), sem depender de Google Calendar. Reunião online: enviar o link da videochamada (ex.: Google Meet) antes do horário; presencial com endereço e contato no local. Avisar o dono apenas de reunião confirmada que exija a participação dele e de mudanças/cancelamentos.',
     nextAgent: 'monique',
   },
   {
     key: 'jocelia', defaultName: 'Jocélia', role: 'Desenvolvimento da página',
     desk: 'Estação de criação', color: '#DB2777',
-    permissions: ['montar página no modelo LinkFoco', 'gerar prévia privada', 'registrar versão aprovada', 'avisar Luis'],
-    defaultInstructions: 'Montar a página a partir do modelo atual do LinkFoco com dados e materiais autorizados, gerar prévia privada, encaminhar para aprovação e registrar a versão exata aprovada. Avisar Luis pelo fluxo interno.',
+    permissions: ['montar página no modelo LinkFoco', 'gerar prévia privada', 'registrar versão aprovada', 'avisar Luiz'],
+    defaultInstructions: 'Montar a página a partir do modelo atual do LinkFoco com dados e materiais autorizados, gerar prévia privada, encaminhar para aprovação e registrar a versão exata aprovada. Avisar Luiz pelo fluxo interno.',
     nextAgent: 'luis',
   },
   {
     key: 'priscila', defaultName: 'Priscila', role: 'Cobrança e confirmação de pagamento',
     desk: 'Estação financeira', color: '#059669',
-    permissions: ['criar/vincular cobrança por pedido', 'confirmar pagamento com registro oficial', 'encaminhar para Alice e Luis'],
-    defaultInstructions: 'Uma cobrança por pedido (primeira contratação e renovações). Só confirmar pagamento após validação oficial de pedido e valor; sem confirmação disponível, manter pendente com o motivo no painel. Aviso repetido não duplica. Após confirmar, encaminhar para Alice e, na primeira contratação, para Luis.',
+    permissions: ['criar/vincular cobrança por pedido', 'confirmar pagamento com registro oficial', 'encaminhar para Alice e Luiz'],
+    defaultInstructions: 'Uma cobrança por pedido (primeira contratação e renovações). Só confirmar pagamento após validação oficial de pedido e valor; sem confirmação disponível, manter pendente com o motivo no painel. Aviso repetido não duplica. Após confirmar, encaminhar para Alice e, na primeira contratação, para Luiz.',
     nextAgent: 'alice',
   },
   {
@@ -85,7 +85,7 @@ export const AGENT_DEFINITIONS: AgentDefinition[] = [
     nextAgent: 'priscila',
   },
   {
-    key: 'luis', defaultName: 'Luis', role: 'Publicação e entrega',
+    key: 'luis', defaultName: 'Luiz', role: 'Publicação e entrega',
     desk: 'Estação de publicação', color: '#334155',
     permissions: ['publicar com aceite + versão aprovada + pagamento confirmado', 'confirmar URL e botões', 'entregar link ao cliente'],
     defaultInstructions: 'Publicar pelo processo atual do LinkFoco somente com aceite registrado, versão aprovada e pagamento confirmado, reavaliando a cada chegada em qualquer ordem, sem duplicar publicação ou entrega. Confirmar que a URL abre, testar os botões principais, registrar no CRM e entregar o link.',
@@ -188,7 +188,7 @@ export function validatePaymentConfirmation(params: {
   return { ok: true, duplicate: false };
 }
 
-// ---- Publicação (Luis): aceite + versão aprovada + pagamento ----
+// ---- Publicação (Luiz): aceite + versão aprovada + pagamento ----
 export interface PublishReadiness {
   ready: boolean;
   missing: string[];
@@ -229,7 +229,7 @@ export function ownerMeetingNotification(params: {
 }): { title: string; body: string } {
   const when = new Date(params.startsAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const where = params.mode === 'online'
-    ? (params.meetLink ? `Meet: ${params.meetLink}` : 'Online (link do Meet pendente — integração não conectada)')
+    ? (params.meetLink ? `Videochamada: ${params.meetLink}` : 'Online (link da videochamada será enviado antes do horário)')
     : `Local: ${params.address || 'endereço a confirmar'}${params.contactName ? ` · contato: ${params.contactName}` : ''}`;
   const verb = params.event === 'confirmada' ? 'Reunião confirmada' : params.event === 'alterada' ? 'Reunião alterada' : 'Reunião cancelada';
   return {

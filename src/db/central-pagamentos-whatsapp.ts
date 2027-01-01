@@ -1,0 +1,641 @@
+// Pagamentos InfinitePay + WhatsApp autônomo com IA da operação LinkFoco.
+// Segredos só em variáveis de ambiente do backend (Secrets do AI Studio):
+//   INFINITEPAY_HANDLE (obrigatório p/ checkout), INFINITEPAY_API_KEY (opcional)
+//   WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_VERIFY_TOKEN,
+//   WHATSAPP_APP_SECRET (assinatura do webhook), WHATSAPP_GRAPH_VERSION (opcional)
+// Sem credencial, nada é simulado: o estado aparece na aba Integrações.
+import type express from 'express';
+import crypto from 'crypto';
+import { GoogleGenAI } from '@google/genai';
+import {
+  getCentral, getCentralState, insertCentral, listCentral, logCentralEvent,
+  updateCentral, type CentralRecord,
+} from './central-repositories.ts';
+import {
+  addPeriod, formatBRL, ownerMeetingNotification, planLabel, planPriceCents,
+  publishReadiness, shouldNotifyOwner, validatePaymentConfirmation,
+  type Periodicity,
+} from '../lib/central-operacoes.ts';
+import { normalizePlanId } from '../lib/plans.ts';
+import {
+  INFINITEPAY_CHECK_URL, INFINITEPAY_LINKS_URL, INTENT_AGENT, agendaSlots,
+  buildInfinitepayCheckoutPayload, detectIntent, formatSlotBR, isOptOutMessage,
+  meetingConflicts, normalizeAgenda, normalizeInfinitepayHandle,
+  parseInfinitepayCheck, parseInfinitepayWebhook, parseWhatsAppWebhook,
+  validateInfinitepayAmount, whatsappWindowOpen,
+} from '../lib/central-integracoes.ts';
+
+export interface PublishDeps {
+  publishMinisiteSnapshot: (p: { minisiteId: number; actorId: number }) => Promise<unknown>;
+  resolvePublicMinisiteLookup: (slug: string, inc: boolean) => Promise<{ kind: string }>;
+  safeServerError: (e: unknown, fallback: string) => string;
+}
+
+const str = (v: unknown, max = 2000) => String(v ?? '').trim().slice(0, max);
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+const PUBLIC_BASE = 'https://linkfoco.vercel.app';
+
+export function infinitepayConfigured(): boolean {
+  return Boolean(normalizeInfinitepayHandle(process.env.INFINITEPAY_HANDLE || ''));
+}
+export function whatsappConfigured(): boolean {
+  return Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim() && process.env.WHATSAPP_PHONE_NUMBER_ID?.trim());
+}
+export function whatsappMissing(): string[] {
+  const missing: string[] = [];
+  if (!process.env.WHATSAPP_ACCESS_TOKEN?.trim()) missing.push('WHATSAPP_ACCESS_TOKEN');
+  if (!process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()) missing.push('WHATSAPP_PHONE_NUMBER_ID');
+  if (!process.env.WHATSAPP_VERIFY_TOKEN?.trim()) missing.push('WHATSAPP_VERIFY_TOKEN');
+  if (!process.env.WHATSAPP_APP_SECRET?.trim()) missing.push('WHATSAPP_APP_SECRET');
+  return missing;
+}
+
+async function setAgent(isDemo: boolean, key: string, patch: Record<string, unknown>, status?: string) {
+  const agents = await listCentral('agents', isDemo);
+  const agent = agents.find((a) => a.agentKey === key);
+  if (!agent) return null;
+  if ((agent as CentralRecord).paused === true && status && status !== 'pausado') return agent;
+  return updateCentral('agents', agent.id, isDemo, {
+    status: status ?? String(agent.status || 'disponivel'), payload: patch,
+  });
+}
+
+// ---------- InfinitePay: checkout, consulta e confirmação ----------
+export async function createOrderCheckout(isDemo: boolean, order: CentralRecord):
+  Promise<{ ok: boolean; checkoutUrl?: string; message: string }> {
+  if (order.checkoutUrl) {
+    return { ok: true, checkoutUrl: String(order.checkoutUrl), message: 'Link de pagamento já gerado para este pedido (reaproveitado, sem duplicar).' };
+  }
+  const handle = normalizeInfinitepayHandle(process.env.INFINITEPAY_HANDLE || '');
+  if (!handle) {
+    const message = 'Checkout não gerado: falta INFINITEPAY_HANDLE nos Secrets do backend.';
+    await updateCentral('orders', order.id, isDemo, { payload: { pendingReason: message } });
+    return { ok: false, message };
+  }
+  const orderNsu = String(order.orderNsu || `lfc-pedido-${order.id}-${crypto.randomUUID()}`);
+  const payload = buildInfinitepayCheckoutPayload({
+    handle,
+    orderNsu,
+    description: `LinkFoco — ${String(order.businessName || 'assinatura')} (${order.kind === 'renovacao' ? 'renovação' : 'primeira contratação'})`,
+    amountCents: num(order.amountCents),
+    webhookUrl: `${PUBLIC_BASE}/api/webhooks/infinitepay`,
+    redirectUrl: `${PUBLIC_BASE}/central-operacoes?pagamento=retorno`,
+    customer: { name: String(order.businessName || ''), phone: String(order.contactPhone || '') },
+  });
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (process.env.INFINITEPAY_API_KEY?.trim()) headers['X-Api-Key'] = process.env.INFINITEPAY_API_KEY.trim();
+  try {
+    const response = await fetch(INFINITEPAY_LINKS_URL, {
+      method: 'POST', headers, body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawUrl = String(data.url ?? data.checkout_url ?? '');
+    let checkoutUrl = '';
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'https:' && (parsed.hostname === 'infinitepay.io' || parsed.hostname.endsWith('.infinitepay.io'))) {
+        checkoutUrl = rawUrl;
+      }
+    } catch { /* URL inválida */ }
+    if (!response.ok || !checkoutUrl) {
+      const message = `InfinitePay não gerou o link agora (HTTP ${response.status}). Priscila mantém o pedido pendente e pode tentar de novo.`;
+      await updateCentral('orders', order.id, isDemo, { payload: { orderNsu, pendingReason: message } });
+      await logCentralEvent({ isDemo, businessId: order.businessId, agentKey: 'priscila', stage: 'cobranca', action: 'Checkout InfinitePay falhou', result: `${order.businessName}: ${message}` });
+      return { ok: false, message };
+    }
+    await updateCentral('orders', order.id, isDemo, {
+      payload: {
+        orderNsu, checkoutUrl, checkoutCreatedAt: new Date().toISOString(),
+        pendingReason: 'Link de pagamento InfinitePay gerado; aguardando pagamento e confirmação oficial automática (webhook + consulta).',
+      },
+    });
+    await logCentralEvent({ isDemo, businessId: order.businessId, agentKey: 'priscila', stage: 'cobranca', action: 'Link de pagamento InfinitePay gerado', result: `${order.businessName}: pedido #${order.id} de ${formatBRL(num(order.amountCents))} com checkout oficial (preço do servidor). Confirmação automática por webhook/consulta.` });
+    await setAgent(isDemo, 'priscila', { currentTask: `Cobrança ${order.businessName}`, businessName: String(order.businessName), nextStep: 'Aguardando pagamento no checkout InfinitePay' }, 'aguardando_pagamento');
+    return { ok: true, checkoutUrl, message: 'Link de pagamento InfinitePay gerado pela Priscila.' };
+  } catch {
+    const message = 'Falha de rede ao gerar o checkout InfinitePay; pedido mantido pendente para nova tentativa.';
+    await updateCentral('orders', order.id, isDemo, { payload: { orderNsu, pendingReason: message } });
+    return { ok: false, message };
+  }
+}
+
+export async function checkOrderPayment(order: CentralRecord, refs: { transactionNsu?: string; slug?: string }) {
+  const handle = normalizeInfinitepayHandle(process.env.INFINITEPAY_HANDLE || '');
+  if (!handle || !order.orderNsu) return { ok: false, paid: false } as ReturnType<typeof parseInfinitepayCheck>;
+  const body: Record<string, string> = { handle, order_nsu: String(order.orderNsu) };
+  if (refs.transactionNsu) body.transaction_nsu = refs.transactionNsu;
+  if (refs.slug) body.slug = refs.slug;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (process.env.INFINITEPAY_API_KEY?.trim()) headers['X-Api-Key'] = process.env.INFINITEPAY_API_KEY.trim();
+  const response = await fetch(INFINITEPAY_CHECK_URL, {
+    method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) return { ok: false, paid: false } as ReturnType<typeof parseInfinitepayCheck>;
+  return parseInfinitepayCheck((await response.json().catch(() => ({}))) as Record<string, unknown>);
+}
+
+// Confirma (idempotente), ativa/renova o plano e tenta liberar a publicação.
+export async function confirmOrderPayment(params: {
+  isDemo: boolean; order: CentralRecord; amountCents: number;
+  transactionRef: string; method: string; paidAt?: string;
+  deps?: PublishDeps; actorId?: number | null;
+}): Promise<{ ok: boolean; duplicate?: boolean; message: string }> {
+  const { isDemo, order } = params;
+  const orders = await listCentral('orders', isDemo);
+  const existingRefs = orders.map((o) => String(o.transactionRef || '')).filter(Boolean);
+  const check = validatePaymentConfirmation({
+    order: { amountCents: num(order.amountCents), status: String(order.status) },
+    amountCents: params.amountCents, transactionRef: params.transactionRef, existingRefs,
+  });
+  if (!check.ok) {
+    await updateCentral('orders', order.id, isDemo, {
+      status: 'revisao', payload: { pendingReason: `Revisão necessária: ${check.reason}` },
+    });
+    await logCentralEvent({ isDemo, businessId: order.businessId, agentKey: 'priscila', stage: 'cobranca', action: 'Pagamento divergente — revisão', result: `${order.businessName}: ${check.reason}` });
+    await setAgent(isDemo, 'priscila', { currentTask: `Revisar pagamento ${order.businessName}`, businessName: String(order.businessName), nextStep: check.reason }, 'bloqueado');
+    return { ok: false, message: check.reason };
+  }
+  if (check.duplicate) return { ok: true, duplicate: true, message: check.reason };
+  const paidAt = params.paidAt || new Date().toISOString();
+  await updateCentral('orders', order.id, isDemo, {
+    status: 'confirmado',
+    payload: { transactionRef: params.transactionRef, method: params.method, paidAt, pendingReason: '' },
+  });
+  const contract = await getCentral('contracts', num(order.contractId), isDemo);
+  let contractNote = '';
+  if (contract) {
+    const periodicity = (contract.periodicity === 'anual' ? 'anual' : 'mensal') as Periodicity;
+    const base = contract.nextDueAt && new Date(String(contract.nextDueAt)) > new Date(paidAt)
+      ? new Date(String(contract.nextDueAt)) : new Date(paidAt);
+    const nextDueAt = addPeriod(base, periodicity).toISOString();
+    const isFirst = !contract.firstPaidAt;
+    await updateCentral('contracts', contract.id, isDemo, {
+      status: 'ativo',
+      payload: { firstPaidAt: contract.firstPaidAt || paidAt, lastPaymentAt: paidAt, nextDueAt },
+    });
+    contractNote = isFirst
+      ? `Plano ativado; vigência até ${new Date(nextDueAt).toLocaleDateString('pt-BR')}.`
+      : `Renovação registrada com histórico preservado; próximo vencimento ${new Date(nextDueAt).toLocaleDateString('pt-BR')}.`;
+  }
+  await logCentralEvent({
+    isDemo, businessId: order.businessId, agentKey: 'priscila', fromAgent: 'priscila', toAgent: 'alice',
+    stage: 'cobranca', action: 'Pagamento confirmado',
+    result: `${order.businessName}: ${formatBRL(num(order.amountCents))} via ${params.method}, referência ${params.transactionRef}. ${contractNote}`,
+  });
+  await setAgent(isDemo, 'priscila', { lastResult: `Pagamento confirmado: ${order.businessName}`, nextStep: 'Alice atualizou o contrato' }, 'concluido');
+  await setAgent(isDemo, 'alice', { lastResult: contractNote, nextStep: 'Acompanhar vencimento' }, 'concluido');
+  let publishNote = '';
+  if (order.kind === 'primeira_contratacao' && order.businessId) {
+    publishNote = await attemptPublish(isDemo, order.businessId, String(order.businessName), params.deps, params.actorId);
+  }
+  return { ok: true, message: `Pagamento confirmado. ${contractNote} ${publishNote}`.trim() };
+}
+
+// Luiz publica somente com aceite + versão aprovada + pagamento confirmado.
+export async function attemptPublish(
+  isDemo: boolean, businessId: number, businessName: string,
+  deps?: PublishDeps, actorId?: number | null,
+): Promise<string> {
+  const state = await getCentralState(isDemo);
+  const contract = state.contracts.find((c) => c.businessId === businessId && c.status !== 'cancelado');
+  const minisite = state.minisites.find((m) => m.businessId === businessId
+    && (num(contract?.minisiteId) ? m.id === num(contract?.minisiteId) : true));
+  const approved = state.events.some((e) => e.businessId === businessId && e.action === 'Versão aprovada registrada');
+  const paid = state.orders.some((o) => o.businessId === businessId && o.status === 'confirmado');
+  const already = state.events.some((e) => e.businessId === businessId && e.action === 'Página publicada e entregue');
+  const readiness = publishReadiness({
+    hasAcceptance: Boolean(contract), hasApprovedVersion: approved,
+    hasConfirmedPayment: paid, alreadyPublished: already,
+  });
+  if (already) return 'Página já publicada e entregue; nada foi duplicado.';
+  if (!minisite) {
+    await setAgent(isDemo, 'luis', { currentTask: `Publicação de ${businessName} aguardando página`, businessName, nextStep: 'Jocélia precisa montar a página' }, 'bloqueado');
+    return 'Publicação liberada no pagamento, aguardando a página da Jocélia.';
+  }
+  if (!readiness.ready) {
+    await setAgent(isDemo, 'luis', { currentTask: `Publicação de ${businessName} aguardando`, businessName, nextStep: `Falta: ${readiness.missing.join(', ')}` }, 'bloqueado');
+    return `Publicação aguardando: ${readiness.missing.join(', ')}.`;
+  }
+  if (!isDemo) {
+    if (!deps || !actorId) {
+      await setAgent(isDemo, 'luis', { currentTask: `Publicar ${businessName}`, businessName, nextStep: 'Tudo liberado: publicar pelo botão da Central' }, 'executando');
+      return 'Aceite, versão aprovada e pagamento confirmados: publicação liberada para o Luiz.';
+    }
+    await deps.publishMinisiteSnapshot({ minisiteId: minisite.id, actorId });
+  }
+  const url = `${PUBLIC_BASE}/${minisite.slug}`;
+  await logCentralEvent({
+    isDemo, businessId, agentKey: 'luis', stage: 'entregue', action: 'Página publicada e entregue',
+    result: `${businessName}: ${url} ${isDemo ? '(demonstração — nada publicado de verdade)' : 'publicada automaticamente após aceite + versão aprovada + pagamento confirmado'}.`,
+    metadata: { url },
+  });
+  await setAgent(isDemo, 'luis', { lastResult: `Publicado: ${url}`, nextStep: 'Entregar o link ao cliente', currentTask: '' }, 'concluido');
+  return `Página publicada pelo Luiz: ${url}`;
+}
+
+// ---------- WhatsApp: envio, IA e conversa ----------
+async function sendWhatsAppText(to: string, text: string): Promise<{ ok: boolean; wamid?: string; error?: string }> {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  if (!token || !phoneNumberId) return { ok: false, error: 'WhatsApp não configurado no backend.' };
+  const version = process.env.WHATSAPP_GRAPH_VERSION?.trim() || 'v21.0';
+  try {
+    const response = await fetch(`https://graph.facebook.com/${version}/${phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp', recipient_type: 'individual',
+        to: digits(to), type: 'text', text: { preview_url: true, body: text.slice(0, 4000) },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const messages = Array.isArray(data.messages) ? data.messages as Array<Record<string, unknown>> : [];
+    if (!response.ok) {
+      const err = (data.error || {}) as Record<string, unknown>;
+      return { ok: false, error: `Meta recusou o envio (HTTP ${response.status}${err.code ? `, código ${err.code}` : ''}).` };
+    }
+    return { ok: true, wamid: String(messages[0]?.id || '') };
+  } catch {
+    return { ok: false, error: 'Falha de rede ao enviar pelo WhatsApp.' };
+  }
+}
+
+async function aiReply(prompt: string): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return '';
+  try {
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.1-flash-lite',
+      contents: prompt,
+    });
+    return String(response.text || '').trim().slice(0, 1500);
+  } catch {
+    return '';
+  }
+}
+
+interface ConversationContext {
+  business: CentralRecord | null;
+  minisite: CentralRecord | null;
+  contract: CentralRecord | null;
+  order: CentralRecord | null;
+  sheet: Record<string, unknown>;
+  agenda: ReturnType<typeof normalizeAgenda>;
+  meetings: CentralRecord[];
+  history: CentralRecord[];
+}
+
+async function buildReply(params: {
+  isDemo: boolean; conversation: CentralRecord; inboundText: string; ctx: ConversationContext;
+}): Promise<{ text: string; agentKey: string; action?: string }> {
+  const { ctx } = params;
+  const intent = detectIntent(params.inboundText);
+  const agentKey = INTENT_AGENT[intent];
+  const businessName = String(ctx.business?.name || params.conversation.contactName || 'sua empresa');
+  const previewUrl = ctx.minisite ? `${PUBLIC_BASE}/demo/${ctx.minisite.slug}` : '';
+  const plansText = String(ctx.sheet.plansText || '');
+  const slots = agendaSlots({
+    agenda: ctx.agenda,
+    busy: ctx.meetings.filter((m) => m.status === 'confirmada')
+      .map((m) => ({ startsAt: String(m.startsAt), durationMinutes: num(m.durationMinutes) || 60 })),
+    limit: 3,
+  });
+
+  // Ações determinísticas primeiro (aceite/pagamento/agendamento/opt-out):
+  // a IA conversa, mas quem registra contrato/cobrança/reunião é o motor.
+  if (intent === 'optout') {
+    return { agentKey, action: 'optout', text: 'Entendido, vou encerrar o contato por aqui. Se um dia quiser retomar, é só chamar. Obrigado pelo retorno!' };
+  }
+  if (intent === 'humano') {
+    return { agentKey, action: 'humano', text: 'Claro! Vou pausar o atendimento automático e chamar o Gabriel para continuar com você por aqui.' };
+  }
+  if (intent === 'aceite' && ctx.business && !ctx.contract) {
+    const planId = normalizePlanId(/pro/i.test(params.inboundText) ? 'pro' : /essencial/i.test(params.inboundText) ? 'essencial' : 'negocio');
+    const periodicity: Periodicity = /anual|ano/i.test(params.inboundText) ? 'anual' : 'mensal';
+    const amountCents = planPriceCents(planId, periodicity);
+    const contract = await insertCentral('contracts', {
+      isDemo: params.isDemo, businessId: ctx.business.id, agentKey: 'alice',
+      status: 'aguardando_primeiro_pagamento',
+      payload: {
+        businessName, contact: String(params.conversation.phone || ''),
+        planId, planLabel: planLabel(planId), periodicity, amountCents,
+        acceptedAt: new Date().toISOString(), firstPaidAt: null, nextDueAt: null,
+        lastPaymentAt: null, cancelledAt: null,
+        minisiteId: ctx.minisite?.id ?? null, notes: 'Aceite registrado pela conversa de WhatsApp.',
+      },
+    });
+    const order = await insertCentral('orders', {
+      isDemo: params.isDemo, businessId: ctx.business.id, agentKey: 'priscila', status: 'pendente',
+      payload: {
+        businessName, contractId: contract.id, kind: 'primeira_contratacao', amountCents,
+        transactionRef: null, method: '', paidAt: null,
+        contactPhone: String(params.conversation.phone || ''),
+        pendingReason: 'Aguardando pagamento no checkout InfinitePay.',
+      },
+    });
+    const checkout = await createOrderCheckout(params.isDemo, order);
+    await logCentralEvent({
+      isDemo: params.isDemo, businessId: ctx.business.id, agentKey: 'monique',
+      fromAgent: 'monique', toAgent: 'alice', stage: 'aceite', action: 'Aceite pelo WhatsApp',
+      result: `${businessName} aceitou ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}) na conversa. Alice registrou o contrato; Priscila gerou a cobrança (pedido #${order.id}). Sem aviso ao dono.`,
+    });
+    return {
+      agentKey: 'priscila', action: 'aceite',
+      text: checkout.checkoutUrl
+        ? `Perfeito, ${businessName}! Registrei o aceite do plano ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}). Para concluir, é só pagar neste link oficial da InfinitePay (Pix com 5% de desconto ou cartão em até 12x): ${checkout.checkoutUrl}\nAssim que o pagamento confirmar, sua página entra no ar e te envio o link final por aqui.`
+        : `Perfeito, ${businessName}! Registrei o aceite do plano ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}). ${checkout.message} Te envio o link de pagamento por aqui assim que estiver pronto.`,
+    };
+  }
+  if ((intent === 'pagamento' || intent === 'aceite') && ctx.order) {
+    const checkout = await createOrderCheckout(params.isDemo, ctx.order);
+    return {
+      agentKey: 'priscila', action: 'pagamento',
+      text: checkout.checkoutUrl
+        ? `Aqui está o link oficial de pagamento do pedido de ${formatBRL(num(ctx.order.amountCents))} (Pix com 5% de desconto ou cartão em até 12x): ${checkout.checkoutUrl}\nPagou, me avisa aqui que confirmo na hora.`
+        : `Seu pedido de ${formatBRL(num(ctx.order.amountCents))} está registrado. ${checkout.message}`,
+    };
+  }
+  if (intent === 'agendar') {
+    const chosen = slots.find((slot) => {
+      const label = formatSlotBR(slot).toLowerCase();
+      const hour = new Date(slot).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit' });
+      return params.inboundText.includes(hour.replace('h', '')) || label.split(' ')[0] !== ''
+        && params.inboundText.toLowerCase().includes(label.split(',')[0]);
+    });
+    const explicit = /\b(confirmo|pode ser|esse|essa|primeiro|segundo|terceiro|1|2|3)\b/i.test(params.inboundText)
+      ? slots[/segundo|2/.test(params.inboundText) ? 1 : /terceiro|3/.test(params.inboundText) ? 2 : 0]
+      : chosen;
+    if (explicit && ctx.business) {
+      const conflict = meetingConflicts({
+        startsAt: explicit, durationMinutes: ctx.agenda.slotMinutes,
+        existing: ctx.meetings.map((m) => ({ startsAt: String(m.startsAt), durationMinutes: num(m.durationMinutes) || 60, status: String(m.status) })),
+      });
+      if (!conflict) {
+        const meeting = await insertCentral('meetings', {
+          isDemo: params.isDemo, businessId: ctx.business.id, agentKey: 'ana-clara', status: 'confirmada',
+          payload: {
+            businessName, reason: 'Apresentação da proposta LinkFoco (agendada pelo WhatsApp)',
+            startsAt: explicit, durationMinutes: ctx.agenda.slotMinutes, mode: 'online',
+            meetLink: '', address: '', contactName: String(params.conversation.contactName || ''),
+            requiresOwner: false, summary: 'Reunião online pela agenda da plataforma; link de vídeo enviado antes do horário.',
+            source: 'whatsapp',
+          },
+        });
+        await logCentralEvent({
+          isDemo: params.isDemo, businessId: ctx.business.id, agentKey: 'ana-clara',
+          fromAgent: 'monique', toAgent: 'ana-clara', stage: 'reuniao', action: 'Reunião agendada pelo WhatsApp',
+          result: `${businessName} — ${formatSlotBR(explicit)} (online, agenda da plataforma).`,
+        });
+        void meeting;
+        return {
+          agentKey: 'ana-clara', action: 'agendado',
+          text: `Agendado! Nossa conversa online ficou para ${formatSlotBR(explicit)} (horário de Brasília). Te envio o link da videochamada por aqui antes do horário. Se precisar remarcar, é só me chamar.`,
+        };
+      }
+    }
+    return {
+      agentKey: 'ana-clara', action: 'agendar-opcoes',
+      text: slots.length
+        ? `Posso agendar uma conversa online rápida para apresentar a página e tirar dúvidas. Tenho estes horários (Brasília):\n${slots.map((s, i) => `${i + 1}) ${formatSlotBR(s)}`).join('\n')}\nResponda com o número do horário que prefere.`
+        : 'No momento não tenho horários livres nos próximos dias. Me diga um dia e horário que funcionam para você que eu confirmo por aqui.',
+    };
+  }
+
+  const historyText = ctx.history.slice(-8)
+    .map((m) => `${m.direction === 'in' ? 'Cliente' : 'Equipe'}: ${String(m.text || '').slice(0, 300)}`)
+    .join('\n');
+  const facts = [
+    `Empresa: ${businessName}`,
+    previewUrl ? `Prévia privada da página: ${previewUrl}` : 'Prévia ainda não gerada.',
+    plansText ? `Planos: ${plansText}` : '',
+    ctx.sheet.scope ? `Escopo: ${String(ctx.sheet.scope)}` : '',
+    ctx.sheet.deadlines ? `Prazos: ${String(ctx.sheet.deadlines)}` : '',
+    ctx.sheet.conditions ? `Condições: ${String(ctx.sheet.conditions)}` : '',
+    ctx.contract ? `Contrato: ${String(ctx.contract.planLabel)} ${String(ctx.contract.periodicity)} — ${formatBRL(num(ctx.contract.amountCents))}` : 'Sem contrato ainda.',
+  ].filter(Boolean).join('\n');
+  const aiText = await aiReply(
+    `Você é da equipe comercial da LinkFoco (Feed em Foco 360), conversando no WhatsApp com um negócio local. ` +
+    `Responda em português brasileiro, cordial, curto (máx. 4 frases), sem inventar preço/prazo/link fora dos fatos. ` +
+    `Objetivo: apresentar a prévia, responder a dúvida e conduzir para aceite ou reunião. ` +
+    `Se pedirem para parar, despeça-se. Nunca peça senha/cartão.\n\nFatos:\n${facts}\n\nHistórico:\n${historyText}\n\nMensagem do cliente: ${params.inboundText}\n\nResposta:`,
+  );
+  if (aiText) return { agentKey, text: aiText };
+  // Fallback determinístico quando a IA não responde — nunca silêncio.
+  if (intent === 'preco') {
+    return { agentKey, text: `Os planos são: ${plansText || 'Essencial R$ 34,90/mês, Negócio R$ 59,90/mês e Pro R$ 99,90/mês (anual = 10 meses)'}. Pix tem 5% de desconto e cartão vai em até 12x.${previewUrl ? ` Dá uma olhada na prévia da página de vocês: ${previewUrl}` : ''} Quer que eu agende uma conversa rápida ou prefere fechar por aqui?` };
+  }
+  if (intent === 'previa' && previewUrl) {
+    return { agentKey, text: `Montei uma prévia gratuita da página de vocês: ${previewUrl}\nEla reúne WhatsApp, serviços, fotos e avaliações num link só. O que achou? Se quiser, te passo os planos ou agendo uma conversa rápida.` };
+  }
+  return {
+    agentKey,
+    text: `Olá! Sou da Feed em Foco 360, do LinkFoco. ${previewUrl ? `Montei uma prévia gratuita da página de vocês: ${previewUrl} ` : ''}Posso te passar os planos, agendar uma conversa rápida ou tirar qualquer dúvida por aqui. Como prefere?`,
+  };
+}
+
+export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
+  wamid: string; from: string; text: string; type: string; contactName: string;
+}): Promise<{ handled: boolean; reason: string }> {
+  const state = await getCentralState(isDemo);
+  const settings = (state.settings || {}) as CentralRecord;
+  const phone = digits(inbound.from);
+  const business = state.businesses.find((b) => {
+    const candidate = digits(b.whatsapp || b.phone);
+    return candidate && (candidate === phone || candidate.endsWith(phone.slice(-10)) || phone.endsWith(candidate.slice(-10)));
+  }) || null;
+  let conversation = state.conversations.find((c) => digits(c.phone) === phone) || null;
+  if (!conversation) {
+    conversation = await insertCentral('conversations', {
+      isDemo, businessId: business?.id ?? null, agentKey: 'monique', status: 'ativa',
+      payload: {
+        phone, contactName: inbound.contactName || '', businessName: business?.name || '',
+        paused: false, optedOut: false, lastInboundAt: null, windowExpiresAt: null,
+      },
+    });
+  }
+  // Dedupe por wamid: reentrega do webhook não responde duas vezes.
+  if (inbound.wamid && state.messages.some((m) => String(m.wamid) === inbound.wamid)) {
+    return { handled: false, reason: 'Mensagem já processada (reentrega do webhook).' };
+  }
+  const nowIso = new Date().toISOString();
+  await insertCentral('messages', {
+    isDemo, businessId: business?.id ?? conversation.businessId, agentKey: String(conversation.agentKey || 'monique'),
+    status: 'recebida',
+    payload: {
+      conversationId: conversation.id, direction: 'in', wamid: inbound.wamid,
+      phone, text: inbound.text || `[${inbound.type}]`, at: nowIso,
+    },
+  });
+  await updateCentral('conversations', conversation.id, isDemo, {
+    businessId: business?.id ?? conversation.businessId,
+    payload: {
+      lastInboundAt: nowIso,
+      windowExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      contactName: inbound.contactName || conversation.contactName || '',
+      businessName: business?.name || conversation.businessName || '',
+      lastMessage: inbound.text.slice(0, 300),
+    },
+  });
+  const aiEnabled = ((settings.whatsappAi || {}) as { enabled?: boolean }).enabled !== false;
+  if (conversation.optedOut === true && !isOptOutMessage(inbound.text)) {
+    return { handled: false, reason: 'Contato em opt-out: nenhuma resposta automática.' };
+  }
+  if (conversation.paused === true) {
+    await logCentralEvent({
+      isDemo, businessId: business?.id ?? conversation.businessId, agentKey: 'monique', stage: 'atendimento',
+      action: 'Mensagem recebida com IA pausada',
+      result: `${business?.name || phone}: "${inbound.text.slice(0, 200)}" — Gabriel assumiu a conversa; IA não respondeu.`,
+    });
+    return { handled: false, reason: 'Conversa pausada (Gabriel assumiu).' };
+  }
+  if (!aiEnabled) return { handled: false, reason: 'IA do WhatsApp desligada nas configurações.' };
+  if (!whatsappWindowOpen(nowIso)) return { handled: false, reason: 'Fora da janela de 24h.' };
+
+  const minisite = business ? state.minisites.find((m) => m.businessId === business.id) || null : null;
+  const contract = business ? state.contracts.find((c) => c.businessId === business.id && c.status !== 'cancelado') || null : null;
+  const order = business ? state.orders.find((o) => o.businessId === business.id && o.status === 'pendente') || null : null;
+  const reply = await buildReply({
+    isDemo, conversation, inboundText: inbound.text,
+    ctx: {
+      business: business as CentralRecord | null, minisite: minisite as CentralRecord | null, contract, order,
+      sheet: (settings.commercialSheet || {}) as Record<string, unknown>,
+      agenda: normalizeAgenda(settings.agenda),
+      meetings: state.meetings,
+      history: state.messages.filter((m) => num(m.conversationId) === conversation!.id),
+    },
+  });
+  const sent = await sendWhatsAppText(phone, reply.text);
+  await insertCentral('messages', {
+    isDemo, businessId: business?.id ?? conversation.businessId, agentKey: reply.agentKey,
+    status: sent.ok ? 'enviada' : 'falhou',
+    payload: {
+      conversationId: conversation.id, direction: 'out', wamid: sent.wamid || '',
+      phone, text: reply.text, at: new Date().toISOString(), error: sent.error || '',
+    },
+  });
+  const patch: Record<string, unknown> = { lastReplyAt: new Date().toISOString(), lastMessage: reply.text.slice(0, 300) };
+  if (reply.action === 'optout') {
+    patch.optedOut = true;
+    await logCentralEvent({
+      isDemo, businessId: business?.id ?? conversation.businessId, agentKey: 'aurora', stage: 'encerrado',
+      action: 'Opt-out registrado', result: `${business?.name || phone} pediu para encerrar o contato pelo WhatsApp. Nenhuma nova abordagem será feita.`,
+    });
+  }
+  if (reply.action === 'humano') patch.paused = true;
+  await updateCentral('conversations', conversation.id, isDemo, {
+    agentKey: reply.agentKey, status: reply.action === 'optout' ? 'encerrada' : 'ativa', payload: patch,
+  });
+  await logCentralEvent({
+    isDemo, businessId: business?.id ?? conversation.businessId, agentKey: reply.agentKey,
+    stage: 'atendimento', action: sent.ok ? 'IA respondeu no WhatsApp' : 'Resposta da IA não enviada',
+    result: `${business?.name || phone}: cliente disse "${inbound.text.slice(0, 160)}" → ${sent.ok ? `resposta enviada (${reply.agentKey})` : sent.error}`,
+  });
+  await setAgent(isDemo, reply.agentKey, {
+    currentTask: `WhatsApp: ${business?.name || phone}`, businessName: String(business?.name || ''),
+    lastResult: reply.text.slice(0, 300), nextStep: 'Aguardando resposta no WhatsApp',
+  }, 'aguardando_resposta');
+  return { handled: sent.ok, reason: sent.ok ? 'Resposta enviada.' : (sent.error || 'Falha no envio.') };
+}
+
+// ---------- Rotas públicas (webhooks) ----------
+type Req = express.Request & { rawBody?: Buffer };
+
+export function registerCentralWebhookRoutes(app: express.Express, deps: PublishDeps) {
+  // InfinitePay: sem assinatura oficial — a confirmação é SEMPRE pela
+  // consulta payment_check com referência + valor validados no servidor.
+  app.post('/api/webhooks/infinitepay', async (req: Req, res) => {
+    try {
+      const parsed = parseInfinitepayWebhook((req.body || {}) as Record<string, unknown>);
+      if (!parsed.orderNsu) return res.status(200).json({ received: true, confirmed: false });
+      const orders = await listCentral('orders', false);
+      const order = orders.find((o) => String(o.orderNsu || '') === parsed.orderNsu);
+      if (!order) return res.status(200).json({ received: true, confirmed: false });
+      if (/refund|cancel/.test(parsed.event)) {
+        await updateCentral('orders', order.id, false, {
+          status: 'revisao',
+          payload: { pendingReason: `Evento InfinitePay "${parsed.event}" recebido; revisão necessária antes de qualquer baixa.` },
+        });
+        await logCentralEvent({
+          isDemo: false, businessId: order.businessId, agentKey: 'priscila', stage: 'cobranca',
+          action: 'Evento InfinitePay para revisão',
+          result: `${order.businessName}: evento ${parsed.event} no pedido #${order.id}; nada foi baixado automaticamente.`,
+        });
+        return res.status(200).json({ received: true, confirmed: false, review: true });
+      }
+      const check = await checkOrderPayment(order, {
+        transactionNsu: parsed.transactionNsu || undefined, slug: parsed.slug || undefined,
+      });
+      const amount = validateInfinitepayAmount(num(order.amountCents), check);
+      if (!amount.valid) {
+        if (check.paid) {
+          await confirmOrderPayment({
+            isDemo: false, order, amountCents: check.paidAmount ?? check.amount ?? 0,
+            transactionRef: parsed.transactionNsu || parsed.slug || parsed.orderNsu,
+            method: check.captureMethod || 'InfinitePay', deps,
+          });
+        }
+        return res.status(200).json({ received: true, confirmed: false, reason: amount.reason });
+      }
+      const result = await confirmOrderPayment({
+        isDemo: false, order, amountCents: num(order.amountCents),
+        transactionRef: parsed.transactionNsu || parsed.slug || parsed.orderNsu,
+        method: check.captureMethod ? `InfinitePay ${check.captureMethod}` : 'InfinitePay',
+        deps,
+      });
+      return res.status(200).json({ received: true, confirmed: result.ok, duplicate: result.duplicate === true });
+    } catch (error) {
+      // 200 para a InfinitePay não reenviar em loop; o erro fica no log.
+      console.error('webhook infinitepay', deps.safeServerError(error, 'erro'));
+      return res.status(200).json({ received: true, confirmed: false });
+    }
+  });
+
+  // WhatsApp Cloud API: verificação (GET) + mensagens/status (POST assinado).
+  app.get('/api/webhooks/whatsapp', (req, res) => {
+    const mode = String(req.query['hub.mode'] || '');
+    const token = String(req.query['hub.verify_token'] || '');
+    const challenge = String(req.query['hub.challenge'] || '');
+    const expected = process.env.WHATSAPP_VERIFY_TOKEN?.trim() || '';
+    if (mode === 'subscribe' && expected && token === expected) {
+      return res.status(200).type('text/plain').send(challenge);
+    }
+    return res.status(403).json({ error: 'Verificação do webhook recusada.' });
+  });
+
+  app.post('/api/webhooks/whatsapp', async (req: Req, res) => {
+    const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
+    if (appSecret) {
+      const signature = String(req.headers['x-hub-signature-256'] || '');
+      const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(req.rawBody || Buffer.from(JSON.stringify(req.body || {}))).digest('hex')}`;
+      const a = Buffer.from(signature); const b = Buffer.from(expected);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.status(403).json({ error: 'Assinatura do webhook inválida.' });
+      }
+    }
+    // Responde já e processa em seguida (a Meta reenvia se demorar).
+    res.status(200).json({ received: true });
+    try {
+      const { messages, statuses } = parseWhatsAppWebhook((req.body || {}) as Record<string, unknown>);
+      for (const status of statuses) {
+        if (!status.wamid) continue;
+        const all = await listCentral('messages', false).catch(() => []);
+        const msg = all.find((m) => String(m.wamid) === status.wamid);
+        if (msg) await updateCentral('messages', msg.id, false, { status: status.status, payload: { deliveryStatus: status.status } });
+      }
+      for (const message of messages) {
+        if (!message.from) continue;
+        await handleWhatsAppInbound(false, message).catch((error) => {
+          console.error('whatsapp inbound', deps.safeServerError(error, 'erro'));
+        });
+      }
+    } catch (error) {
+      console.error('webhook whatsapp', deps.safeServerError(error, 'erro'));
+    }
+  });
+}
+
+export { shouldNotifyOwner, ownerMeetingNotification };

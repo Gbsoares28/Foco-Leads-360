@@ -70,6 +70,7 @@ import {
   updateOperation,
 } from './src/db/operations-repositories.ts';
 import { registerCentralRoutes } from './src/db/central-actions.ts';
+import { registerCentralWebhookRoutes, infinitepayConfigured, whatsappConfigured } from './src/db/central-pagamentos-whatsapp.ts';
 import {
   candidateUrlsForDetection,
   classifySocialUrl,
@@ -552,10 +553,14 @@ app.use(
   })
 );
 app.use((req, res, next) => {
+  // rawBody preservado para validar a assinatura do webhook do WhatsApp.
+  const verify = (request: express.Request & { rawBody?: Buffer }, _res: express.Response, buf: Buffer) => {
+    request.rawBody = buf;
+  };
   if (req.path === '/api/uploads') {
-    return express.json({ limit: '42mb' })(req, res, next);
+    return express.json({ limit: '42mb', verify })(req, res, next);
   }
-  return express.json({ limit: '2mb' })(req, res, next);
+  return express.json({ limit: '2mb', verify })(req, res, next);
 });
 
 const createBusinessSchema = z.object({
@@ -4798,6 +4803,13 @@ registerCentralRoutes(app, {
   resolvePublicMinisiteLookup,
   safeServerError,
 });
+// Webhooks públicos: InfinitePay (confirmação pela consulta oficial) e
+// WhatsApp Cloud API (assinatura X-Hub-Signature-256 quando configurada).
+registerCentralWebhookRoutes(app, {
+  publishMinisiteSnapshot,
+  resolvePublicMinisiteLookup,
+  safeServerError,
+});
 
 app.get('/api/integracoes/status', optionalAuthOrDemo, async (_req: AuthRequest, res) => {
   const has = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()));
@@ -4808,7 +4820,9 @@ app.get('/api/integracoes/status', optionalAuthOrDemo, async (_req: AuthRequest,
       { id: 'meta-instagram', name: 'Meta / Instagram', connected: has('META_INSTAGRAM_ACCESS_TOKEN', 'META_INSTAGRAM_BUSINESS_ACCOUNT_ID'), detail: 'Importação de perfis comerciais e acervo de mídia.' },
       { id: 'firebase', name: 'Firebase Auth', connected: has('AUTH_TOKEN_SECRET', 'SESSION_SECRET'), detail: 'Login da equipe no painel.' },
       { id: 'banco', name: 'Banco de dados', connected: has('SQL_HOST', 'SQL_DB_NAME'), detail: 'Empresas, minisites, CRM e operações.' },
-      { id: 'whatsapp', name: 'WhatsApp', connected: false, detail: 'Envio individual por link wa.me a partir do CRM/minisites; API oficial ainda não conectada.' },
+      { id: 'whatsapp', name: 'WhatsApp autônomo com IA', connected: whatsappConfigured(), detail: whatsappConfigured() ? 'IA conversando no WhatsApp da operação LinkFoco dentro da janela de 24h, com pausa manual e opt-out.' : 'Motor pronto; faltam as credenciais da WhatsApp Business Platform nos Secrets do backend (WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET).' },
+      { id: 'infinitepay', name: 'InfinitePay Checkout Integrado', connected: infinitepayConfigured(), detail: infinitepayConfigured() ? 'Checkout, webhook e confirmação automática ligados à Central.' : 'Motor ligado; falta INFINITEPAY_HANDLE nos Secrets do backend.' },
+      { id: 'agenda', name: 'Agenda da plataforma', connected: true, detail: 'Agenda autônoma da Ana Clara dentro do LinkFoco, sem depender de Google Calendar.' },
     ],
   });
 });

@@ -179,7 +179,7 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
         fluxos: 'Aurora e Monique executam as cadências; cada passo vira tarefa com data para a Ana Clara acompanhar.',
         agenda: 'Ana Clara é a responsável pela agenda. Reuniões que exigem sua participação são registradas na Central de Operações, onde você é avisado.',
         clientes: 'Alice mantém o cadastro único por empresa; contratos, planos e vencimentos ficam em Renovações e cobranças.',
-        projetos: 'Jocélia produz a página e Luis publica e entrega — acompanhe cada empresa na Central de Operações.',
+        projetos: 'Jocélia produz a página e Luiz publica e entrega — acompanhe cada empresa na Central de Operações.',
         cobrancas: 'Priscila cuida das cobranças e Alice dos planos/vencimentos. Renovações dos planos LinkFoco ficam em Renovações e cobranças.',
         relatorios: '', equipe: '', integracoes: '',
       } as Record<string, string>)[module] && (
@@ -190,7 +190,7 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
             fluxos: 'Aurora e Monique executam as cadências; cada passo vira tarefa com data para a Ana Clara acompanhar.',
             agenda: 'Ana Clara é a responsável pela agenda. Reuniões que exigem sua participação são registradas na Central de Operações, onde você é avisado.',
             clientes: 'Alice mantém o cadastro único por empresa; contratos, planos e vencimentos ficam em Renovações e cobranças.',
-            projetos: 'Jocélia produz a página e Luis publica e entrega — acompanhe cada empresa na Central de Operações.',
+            projetos: 'Jocélia produz a página e Luiz publica e entrega — acompanhe cada empresa na Central de Operações.',
             cobrancas: 'Priscila cuida das cobranças e Alice dos planos/vencimentos. Renovações dos planos LinkFoco ficam em Renovações e cobranças.',
           } as Record<string, string>)[module]}</p>
           <button type="button" className={btnCls} onClick={() => onNavigate(module === 'cobrancas' ? '/renovacoes' : '/central-operacoes')}>

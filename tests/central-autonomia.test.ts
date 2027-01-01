@@ -42,7 +42,9 @@ test('motor executa, repassa e mantém travas (código-fonte)', () => {
   assert.match(actions, /executeTask\(\{ isDemo, actorId: req\.profile/);
   assert.match(actions, /processPendingTasks\(\{ isDemo, actorId: req\.profile/);
   // publicação continua exigindo aceite + versão aprovada + pagamento
-  assert.match(actions, /publishReadiness/);
+  const pagamentos = readFileSync(new URL('../src/db/central-pagamentos-whatsapp.ts', import.meta.url), 'utf8');
+  assert.match(pagamentos, /publishReadiness/);
+  assert.match(actions, /attemptPublish/);
 });
 
 test('agendador protegido por segredo, idempotente e registrado', () => {
