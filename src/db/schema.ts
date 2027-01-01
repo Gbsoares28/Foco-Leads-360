@@ -332,6 +332,82 @@ export const mediaAssets = pgTable('media_assets', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+// Social Selling Intelligence — tabelas próprias (documento em `payload`
+// jsonb + colunas relacionais de filtro/dedupe). PRECISAM estar no schema:
+// é dele que o banco de produção é provisionado/atualizado (drizzle-kit com
+// SQL_ADMIN_*); o usuário de runtime (SQL_USER) não tem permissão de DDL,
+// então criar tabela em tempo de execução falha em produção. O ensure em
+// social-repositories.ts é só rede de segurança para ambiente local.
+const socialCommonColumns = {
+  id: serial('id').primaryKey(),
+  isDemo: boolean('is_demo').notNull().default(false),
+  createdBy: integer('created_by'),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+};
+
+export const socialServices = pgTable(
+  'social_services',
+  { ...socialCommonColumns },
+  (table) => [index('idx_social_services_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
+);
+
+export const socialLeads = pgTable(
+  'social_leads',
+  {
+    ...socialCommonColumns,
+    username: text('username'),
+    region: text('region'),
+    stage: text('stage'),
+    score: integer('score'),
+    doNotContact: boolean('do_not_contact').notNull().default(false),
+  },
+  (table) => [
+    index('idx_social_leads_scope').on(table.isDemo, table.createdBy, table.updatedAt),
+    index('idx_social_leads_username').on(table.isDemo, table.username),
+    index('idx_social_leads_stage').on(table.isDemo, table.stage),
+    index('idx_social_leads_region').on(table.isDemo, table.region),
+    index('idx_social_leads_score').on(table.isDemo, table.score),
+  ],
+);
+
+export const socialCampaigns = pgTable(
+  'social_campaigns',
+  { ...socialCommonColumns },
+  (table) => [index('idx_social_campaigns_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
+);
+
+export const socialSearches = pgTable(
+  'social_searches',
+  { ...socialCommonColumns },
+  (table) => [index('idx_social_searches_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
+);
+
+export const socialLibraryItems = pgTable(
+  'social_library_items',
+  { ...socialCommonColumns },
+  (table) => [index('idx_social_library_items_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
+);
+
+export const socialScoringModels = pgTable(
+  'social_scoring_models',
+  { ...socialCommonColumns },
+  (table) => [index('idx_social_scoring_models_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
+);
+
+export const socialBlocklist = pgTable(
+  'social_blocklist',
+  { ...socialCommonColumns },
+  (table) => [index('idx_social_blocklist_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
+);
+
+export const socialNotifications = pgTable(
+  'social_notifications',
+  { ...socialCommonColumns },
+  (table) => [index('idx_social_notifications_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
+);
+
 // Relations
 export const businessesRelations = relations(businesses, ({ many, one }) => ({
   minisites: many(minisites),

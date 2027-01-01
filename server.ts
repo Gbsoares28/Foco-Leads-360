@@ -91,6 +91,10 @@ import {
   type PeopleSearchInput,
 } from './src/lib/people-search.ts';
 import {
+  sanitizePeopleTerms,
+  suggestPeopleTermsLocal,
+} from './src/lib/people-terms.ts';
+import {
   candidateUrlsForDetection,
   classifySocialUrl,
   extractSocialLinks,
@@ -205,7 +209,20 @@ import { planFeatures } from './src/lib/plans.ts';
 // Erro interno nunca vaza SQL/stack para a tela: log no servidor e
 // mensagem clara em pt-BR para o operador.
 function safeServerError(error: unknown, fallback: string): string {
-  console.error('[foco-leads-360]', error);
+  // Log de diagnóstico sem PII/params: código e objeto do Postgres bastam
+  // para distinguir permissão (42501), tabela ausente (42P01), coluna
+  // ausente (42703), deadlock (40P01) etc. Nada disso vai para o cliente.
+  const pg = error as { code?: unknown; table?: unknown; column?: unknown; constraint?: unknown };
+  console.error(
+    '[foco-leads-360] erro interno',
+    JSON.stringify({
+      code: typeof pg?.code === 'string' ? pg.code : undefined,
+      table: typeof pg?.table === 'string' ? pg.table : undefined,
+      column: typeof pg?.column === 'string' ? pg.column : undefined,
+      constraint: typeof pg?.constraint === 'string' ? pg.constraint : undefined,
+      message: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+    }),
+  );
   const message = error instanceof Error ? error.message : '';
   if (/failed query|create table|insert into|update .* set|delete from|params:|syntax error|relation .* does not exist/i.test(message)) {
     return 'Não foi possível concluir agora por um problema interno no banco de dados. Nenhum dado foi perdido — tente novamente em instantes.';
@@ -5176,6 +5193,56 @@ app.post('/api/social/ai/parse-search', requireAuth, async (req: AuthRequest, re
   }
 });
 
+// Sugere palavras da bio/nome e hashtags de CLIENTE para o ramo digitado
+// em "Serviço / segmento procurado" (autopreenchimento da busca de
+// pessoas). Mapa local responde na hora para nichos conhecidos; a IA
+// cobre o restante. Termos de prestador/concorrente são proibidos no
+// prompt e a resposta passa por sanitizePeopleTerms.
+app.post('/api/social/ai/suggest-people-terms', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!socialRateLimit(req, res, 'social-ai', 20, 10 * 60 * 1000)) return;
+    const schema = z.object({ service: z.string().trim().min(2).max(160) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Informe o serviço/segmento para sugerir palavras e hashtags.' });
+    }
+    const service = parsed.data.service;
+    const local = suggestPeopleTermsLocal(service);
+    const ai = await socialAiJson(
+      `Sugira termos para encontrar, no Instagram, PESSOAS FÍSICAS (clientes comuns, perfil aberto) ` +
+        `com probabilidade de contratar este serviço: ${JSON.stringify(service)}\n` +
+        `Formato: {"bioKeywords":["palavras que o CLIENTE coloca na bio/nome"],"hashtags":["#hashtag que o cliente usa"]}\n` +
+        `Regras: 6 a 10 bioKeywords curtas em português (identidade, momento de vida, interesse ou necessidade do cliente); ` +
+        `6 a 10 hashtags reais que clientes usam. PROIBIDO termo de prestador/concorrente ` +
+        `(nome da profissão, "agenda aberta", nome de técnica vendida). Não invente hashtag inexistente óbvia.\n${SOCIAL_AI_GUARD}`,
+    );
+    const aiTerms = sanitizePeopleTerms(ai);
+    if (aiTerms) {
+      return res.json({ service, ...aiTerms, source: 'ia', fallback: false });
+    }
+    if (local) {
+      return res.json({
+        service,
+        ...local,
+        source: 'local',
+        fallback: true,
+        limitation: 'IA indisponível agora: sugestões do mapa local de nichos. Edite livremente.',
+      });
+    }
+    return res.json({
+      service,
+      bioKeywords: [],
+      hashtags: [],
+      source: 'nenhuma',
+      fallback: true,
+      limitation:
+        'Não consegui sugerir termos para esse ramo agora (IA indisponível e nicho fora do mapa local). Preencha manualmente ou tente de novo.',
+    });
+  } catch (error: unknown) {
+    res.status(500).json({ error: safeServerError(error, 'Erro ao sugerir palavras e hashtags.') });
+  }
+});
+
 // Completa o cadastro de um serviço a partir do que o operador informou.
 app.post('/api/social/ai/fill-service', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -5519,10 +5586,27 @@ app.post('/api/social/people/search', requireAuth, async (req: AuthRequest, res)
     const isDemo = socialIsDemoFrom(req, parsed.data.isDemo);
     const scope = { isDemo, createdBy: req.profile?.id ?? null };
 
+    // A busca NÃO depende da base gravada para responder: se a leitura
+    // falhar (ex.: tabelas sociais ainda não provisionadas), degrada para
+    // @ manuais + pesquisa web e avisa, em vez de erro total. Sem a base,
+    // dedupe/blocklist não são aplicados — o aviso deixa isso explícito.
+    let baseWarning: string | null = null;
+    const emptyPage = { items: [] as never[], total: 0, limit: 200, offset: 0 };
     const [leadsPage, servicesPage, blockPage] = await Promise.all([
-      listSocialRecords('leads', scope, { limit: 200, offset: 0 }),
-      listSocialRecords('services', scope, { limit: 200, offset: 0 }),
-      listSocialRecords('blocklist', scope, { limit: 200, offset: 0 }),
+      listSocialRecords('leads', scope, { limit: 200, offset: 0 }).catch((err) => {
+        console.error('[social] busca de pessoas sem a base de leads:', err);
+        baseWarning = 'Base de leads indisponível agora: resultados sem dedupe contra a base e sem lista de não-contatar.';
+        return emptyPage;
+      }),
+      listSocialRecords('services', scope, { limit: 200, offset: 0 }).catch((err) => {
+        console.error('[social] busca de pessoas sem serviços cadastrados:', err);
+        return emptyPage;
+      }),
+      listSocialRecords('blocklist', scope, { limit: 200, offset: 0 }).catch((err) => {
+        console.error('[social] busca de pessoas sem blocklist:', err);
+        baseWarning = 'Base de leads indisponível agora: resultados sem dedupe contra a base e sem lista de não-contatar.';
+        return emptyPage;
+      }),
     ]);
     const existingLeads = (leadsPage.items || []) as unknown as LeadInput[];
     const services = (servicesPage.items || []) as unknown as ServiceProfile[];
@@ -5601,6 +5685,7 @@ app.post('/api/social/people/search', requireAuth, async (req: AuthRequest, res)
       total: results.length,
       savedSearchId,
       limitation:
+        baseWarning ||
         web.limitation ||
         'Perfis vêm de páginas públicas indexadas, @ informados por você e da sua base. A Meta não oferece busca oficial de perfis pessoais por interesse; confirme ao abrir se o perfil é de pessoa física e está aberto.',
       note: 'Nota 0–100 = índice de potencial de fechar o serviço (Lead Scoring por evidências), não probabilidade estatística.',

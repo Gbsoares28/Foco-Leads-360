@@ -10,6 +10,7 @@ import {
   manualCandidate, priorityLabel, rankPeopleCandidates,
   type PeopleCandidate, type PeopleSearchInput, type RankedPerson,
 } from '../lib/people-search';
+import { suggestPeopleTermsLocal, type PeopleTerms } from '../lib/people-terms';
 
 const STAGES = ['lead_encontrado','em_analise','qualificado','relacionamento_iniciado','conversa_iniciada','interesse_confirmado','atendimento_agendado','proposta_enviada','negociacao','contratado','pos_venda','perdido','nao_deseja_contato'];
 const stageLabel = (s: string) => s.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -58,6 +59,13 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
   const [peopleLoading, setPeopleLoading] = useState(false);
   const [peopleError, setPeopleError] = useState('');
   const [peopleSearched, setPeopleSearched] = useState(false);
+  // Autopreenchimento por ramo: campos editados à mão nunca são
+  // sobrescritos sem o botão explícito; sugestão pendente fica guardada.
+  const [termsEdited, setTermsEdited] = useState(false);
+  const [termsLoading, setTermsLoading] = useState(false);
+  const [termsNotice, setTermsNotice] = useState('');
+  const [pendingTerms, setPendingTerms] = useState<PeopleTerms | null>(null);
+  const [lastTermsService, setLastTermsService] = useState('adestramento de cães');
 
   const load = useCallback(async () => {
     if (demo) {
@@ -147,6 +155,64 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
       manualHandles: split(peopleForm.manualHandles),
       limit: peopleForm.limit,
     };
+  }
+function applyPeopleTerms(terms: PeopleTerms, service: string) {
+    setPeopleForm((f) => ({
+      ...f,
+      bioKeywords: terms.bioKeywords.join(', '),
+      hashtags: terms.hashtags.join(' '),
+    }));
+    setTermsEdited(false);
+    setPendingTerms(null);
+    setLastTermsService(service);
+  }
+
+  // Ao sair do campo de serviço (ou pelo botão): sugere palavras da bio e
+  // hashtags de cliente para o ramo. Mapa local responde na hora; a IA
+  // refina em seguida. Se ele já editou os campos, a sugestão NÃO
+  // sobrescreve: fica pendente para aplicar com um clique.
+  async function suggestTerms(explicit = false) {
+    const service = peopleForm.service.trim();
+    if (service.length < 2) return;
+    if (!explicit && service === lastTermsService) return;
+    const local = suggestPeopleTermsLocal(service);
+    if (local && !termsEdited) {
+      applyPeopleTerms(local, service);
+      setTermsNotice(`Palavras e hashtags ajustadas para “${service}” (mapa local). Editáveis.`);
+    } else if (local && termsEdited && !explicit) {
+      setPendingTerms(local);
+      setTermsNotice('Você editou palavras/hashtags à mão: sugestão nova guardada, sem sobrescrever. Clique em “Aplicar sugestão” para trocar.');
+    }
+    if (demo) return;
+    setTermsLoading(true);
+    try {
+      const r = await apiFetch<{ bioKeywords?: string[]; hashtags?: string[]; source?: string; limitation?: string }>(
+        '/api/social/ai/suggest-people-terms',
+        { method: 'POST', body: JSON.stringify({ service }) },
+      );
+      const terms: PeopleTerms = { bioKeywords: r.bioKeywords || [], hashtags: r.hashtags || [] };
+      if (terms.bioKeywords.length || terms.hashtags.length) {
+        if (termsEdited && !explicit) {
+          setPendingTerms(terms);
+          setTermsNotice('Sugestão da IA pronta, sem sobrescrever sua edição. Clique em “Aplicar sugestão” para trocar.');
+        } else {
+          applyPeopleTerms(terms, service);
+          setTermsNotice(
+            r.source === 'ia'
+              ? `Palavras e hashtags sugeridas pela IA para “${service}”. Editáveis.`
+              : r.limitation || `Palavras e hashtags ajustadas para “${service}”. Editáveis.`,
+          );
+        }
+      } else if (!local) {
+        setTermsNotice(r.limitation || 'Não consegui sugerir termos para esse ramo agora. Preencha manualmente.');
+      }
+    } catch {
+      if (!local) {
+        setTermsNotice('Não consegui sugerir termos agora (IA indisponível e ramo fora do mapa local). Preencha manualmente ou tente de novo.');
+      }
+    } finally {
+      setTermsLoading(false);
+    }
   }
   async function searchPeople() {
     const input = peopleInput();
@@ -249,19 +315,13 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
 
       {tab === 'Smart Search' && (
         <section className="grid lg:grid-cols-2 gap-4">
-          <div className="rounded-xl bg-blue-50 border border-blue-200 text-blue-950 px-4 py-3 text-sm lg:col-span-2">
-            <b>Objetivo:</b> encontrar <b>pessoas físicas</b> (perfil aberto, não empresas) que demonstraram interesse ou necessidade ligada ao serviço que você presta, para engajar de forma orgânica e gerar aproximação antes de qualquer oferta.
-            <br /><b>Como alimentar a base:</b> importe quem comentou ou respondeu story nos seus canais, quem chamou na DM, leads de formulários/landing pages e contatos do WhatsApp/CRM — com a manifestação de interesse de cada pessoa. A IA classifica, pontua e sugere a aproximação.
-            <br /><b>Limitação honesta:</b> a API oficial do Instagram não busca perfis pessoais por interesse/comentário/curtida e não fazemos scraping; por isso a busca trabalha sobre as manifestações legítimas que você importa e sobre interações autorizadas com o seu perfil.
-          </div>
-
           <div className={card + ' lg:col-span-2'}>
             <h2 className="font-semibold">Buscar pessoas interessadas no serviço</h2>
             <p className="text-xs text-slate-500">Como na aba Buscar, mas o alvo são <b>pessoas físicas de perfil aberto</b> com maior potencial de contratar o serviço — análise por palavras da bio, hashtags e região. Fontes: páginas públicas indexadas com fonte, @ que você informar e sua base. Sem scraping do Instagram.</p>
             <div className="grid md:grid-cols-3 gap-3 mt-3">
-              <label className="text-xs">Serviço / segmento procurado<input className={inp + ' mt-1'} placeholder="Ex: adestramento de cães" value={peopleForm.service} onChange={(e) => setPeopleForm({ ...peopleForm, service: e.target.value })} /></label>
-              <label className="text-xs">Palavras da bio / nome<input className={inp + ' mt-1'} placeholder="Ex: mãe de pet, tutor, cachorro" value={peopleForm.bioKeywords} onChange={(e) => setPeopleForm({ ...peopleForm, bioKeywords: e.target.value })} /></label>
-              <label className="text-xs">Hashtags de interesse<input className={inp + ' mt-1'} placeholder="#adestramento #maedepet" value={peopleForm.hashtags} onChange={(e) => setPeopleForm({ ...peopleForm, hashtags: e.target.value })} /></label>
+              <label className="text-xs">Serviço / segmento procurado<input className={inp + ' mt-1'} placeholder="Ex: adestramento de cães" value={peopleForm.service} onChange={(e) => setPeopleForm({ ...peopleForm, service: e.target.value })} onBlur={() => suggestTerms()} /></label>
+              <label className="text-xs">Palavras da bio / nome<input className={inp + ' mt-1'} placeholder="Ex: mãe de pet, tutor, cachorro" value={peopleForm.bioKeywords} onChange={(e) => { setTermsEdited(true); setPeopleForm({ ...peopleForm, bioKeywords: e.target.value }); }} /></label>
+              <label className="text-xs">Hashtags de interesse<input className={inp + ' mt-1'} placeholder="#adestramento #maedepet" value={peopleForm.hashtags} onChange={(e) => { setTermsEdited(true); setPeopleForm({ ...peopleForm, hashtags: e.target.value }); }} /></label>
               <label className="text-xs">Cidade<input className={inp + ' mt-1'} placeholder="Ex: Rio de Janeiro" value={peopleForm.city} onChange={(e) => setPeopleForm({ ...peopleForm, city: e.target.value })} /></label>
               <label className="text-xs">Bairro (opcional)<input className={inp + ' mt-1'} placeholder="Ex: Tijuca" value={peopleForm.neighborhood} onChange={(e) => setPeopleForm({ ...peopleForm, neighborhood: e.target.value })} /></label>
               <label className="text-xs">Sub-bairro (opcional)<input className={inp + ' mt-1'} placeholder="Ex: Praça Saens Peña" value={peopleForm.subNeighborhood} onChange={(e) => setPeopleForm({ ...peopleForm, subNeighborhood: e.target.value })} /></label>
@@ -274,8 +334,11 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
             </div>
             <div className="flex flex-wrap items-center gap-3 mt-3">
               <button className={btn} disabled={peopleLoading} onClick={searchPeople}>{peopleLoading ? 'Buscando pessoas…' : 'Buscar pessoas'}</button>
+              <button className={btn2} disabled={termsLoading} onClick={() => suggestTerms(true)}>{termsLoading ? 'Sugerindo…' : 'Sugerir palavras e hashtags'}</button>
+              {pendingTerms && <button className={btn2} onClick={() => { applyPeopleTerms(pendingTerms, peopleForm.service.trim()); setTermsNotice('Sugestão aplicada. Campos editáveis.'); }}>Aplicar sugestão</button>}
               <span className="text-xs text-slate-500">Cada busca usa 1 consulta de IA com fonte (limite de 10 a cada 10 min). Nota 0–100 = potencial de fechar, por evidências.</span>
             </div>
+            {termsNotice && <p className="text-xs text-slate-500 mt-2">{termsNotice}</p>}
             {peopleError && <div className="rounded-xl bg-red-50 border border-red-200 text-red-900 px-4 py-3 text-sm mt-3">{peopleError}</div>}
             {peopleSearched && !peopleLoading && !peopleError && peopleResults.length === 0 && (
               <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm mt-3">

@@ -83,52 +83,76 @@ const COMMON_COLUMNS = `
       created_at timestamp NOT NULL DEFAULT now(),
       updated_at timestamp NOT NULL DEFAULT now()`;
 
-// Fases do ensure: dentro de cada fase os comandos são independentes e
-// rodam em paralelo (pool de 10); entre fases há dependência
-// (criar -> reparar colunas -> indexar). Cada comando vai separado porque
-// o driver pg recusa múltiplos comandos numa prepared statement.
-const SOCIAL_DDL_PHASES: string[][] = [
-  Object.values(SOCIAL_TABLES).map(
+// DDL de segurança (ambiente local/dev). Em produção as tabelas nascem do
+// schema.ts (provisionamento com SQL_ADMIN_*): o usuário de runtime
+// (SQL_USER) NÃO tem permissão de DDL — foi essa a causa do erro
+// "problema interno no banco de dados" em 2027-01-01, com as tabelas
+// social_* fora do schema e o ensure tentando criá-las a cada chamada.
+// Por isso o ensure primeiro CONFERE o que já existe
+// (information_schema) e só tenta DDL do que falta, um comando por vez
+// (o padrão sequencial de operations-repositories.ts; DDL em paralelo na
+// mesma tabela só gera contenção de lock no pool). Se faltar tabela e o
+// DDL for recusado, o erro sobe com o código do Postgres no log do
+// servidor para diagnóstico, sem vazar detalhe ao cliente.
+export const SOCIAL_DDL_STATEMENTS: string[] = [
+  ...Object.values(SOCIAL_TABLES).map(
     (table) => `CREATE TABLE IF NOT EXISTS public.${table} (${COMMON_COLUMNS}\n    )`,
   ),
-  [
-    // Colunas relacionais de leads (também repara instalação parcial).
-    `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS username text`,
-    `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS region text`,
-    `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS stage text`,
-    `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS score integer`,
-    `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS do_not_contact boolean NOT NULL DEFAULT false`,
-    // Reparo idempotente das colunas comuns em tabelas criadas parcialmente.
-    ...Object.values(SOCIAL_TABLES).flatMap((table) => [
-      `ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS is_demo boolean NOT NULL DEFAULT false`,
-      `ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS created_by integer`,
-      `ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS payload jsonb NOT NULL DEFAULT '{}'::jsonb`,
-      `ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS created_at timestamp NOT NULL DEFAULT now()`,
-      `ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS updated_at timestamp NOT NULL DEFAULT now()`,
-    ]),
-  ],
-  [
-    // Índices: listagem por escopo e dono em todas; filtros de lead à parte.
-    ...Object.values(SOCIAL_TABLES).map(
-      (table) =>
-        `CREATE INDEX IF NOT EXISTS idx_${table}_scope ON public.${table} (is_demo, created_by, updated_at DESC)`,
-    ),
-    `CREATE INDEX IF NOT EXISTS idx_social_leads_username ON public.social_leads (is_demo, username)`,
-    `CREATE INDEX IF NOT EXISTS idx_social_leads_stage ON public.social_leads (is_demo, stage)`,
-    `CREATE INDEX IF NOT EXISTS idx_social_leads_region ON public.social_leads (is_demo, region)`,
-    `CREATE INDEX IF NOT EXISTS idx_social_leads_score ON public.social_leads (is_demo, score DESC)`,
-  ],
+  `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS username text`,
+  `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS region text`,
+  `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS stage text`,
+  `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS score integer`,
+  `ALTER TABLE public.social_leads ADD COLUMN IF NOT EXISTS do_not_contact boolean NOT NULL DEFAULT false`,
+  ...Object.values(SOCIAL_TABLES).map(
+    (table) =>
+      `CREATE INDEX IF NOT EXISTS idx_${table}_scope ON public.${table} (is_demo, created_by, updated_at)`,
+  ),
+  `CREATE INDEX IF NOT EXISTS idx_social_leads_username ON public.social_leads (is_demo, username)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_leads_stage ON public.social_leads (is_demo, stage)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_leads_region ON public.social_leads (is_demo, region)`,
+  `CREATE INDEX IF NOT EXISTS idx_social_leads_score ON public.social_leads (is_demo, score)`,
 ];
 
 let ensured = false;
 let ensuring: Promise<void> | null = null;
 
+function pgErrorCode(error: unknown): string {
+  const code = (error as { code?: unknown })?.code;
+  return typeof code === 'string' ? code : 'sem-codigo';
+}
+
+async function existingSocialTables(): Promise<Set<string>> {
+  const result = (await db.execute(
+    sql`SELECT table_name FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name LIKE 'social_%'`,
+  )) as unknown as { rows?: Array<Record<string, unknown>> };
+  return new Set((result.rows ?? []).map((row) => String(row.table_name)));
+}
+
 export async function ensureSocialTables(): Promise<void> {
   if (ensured) return;
   if (!ensuring) {
     ensuring = (async () => {
-      for (const phase of SOCIAL_DDL_PHASES) {
-        await Promise.all(phase.map((statement) => db.execute(sql.raw(statement))));
+      const existing = await existingSocialTables();
+      const missing = Object.values(SOCIAL_TABLES).filter((table) => !existing.has(table));
+      if (missing.length === 0) {
+        // Produção normal: schema já provisionou tudo; nenhum DDL tentado.
+        ensured = true;
+        return;
+      }
+      console.warn(
+        `[social] tabelas ausentes (${missing.join(', ')}); tentando DDL de segurança. ` +
+          'Em produção, o certo é o schema.ts provisionar via SQL_ADMIN.',
+      );
+      for (const statement of SOCIAL_DDL_STATEMENTS) {
+        try {
+          await db.execute(sql.raw(statement));
+        } catch (error) {
+          console.error(
+            `[social] DDL recusado (codigo ${pgErrorCode(error)}): ${statement.split('\n')[0].slice(0, 120)}`,
+          );
+          throw error;
+        }
       }
       ensured = true;
     })().finally(() => {
