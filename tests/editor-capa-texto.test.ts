@@ -55,3 +55,15 @@ test('texto editável: campo mostra o atual da IA e edição manual é preservad
 });
 
 console.log(`\n${passed} testes passaram`);
+
+test('publicação automática: sem caixa de confirmação de direitos nem bloqueio 422', () => {
+  const list = readFileSync('src/views/MinisitesView.tsx', 'utf8');
+  const creator = readFileSync('src/views/SocialMinisiteCreator.tsx', 'utf8');
+  for (const src of [editor, list, creator]) {
+    assert.ok(!src.includes('Confirmo a autorização de uso da marca'));
+    assert.ok(!src.includes('Origem rede social. Confirmo'));
+  }
+  assert.ok(!editor.includes('rightsConfirmedCheck') && !list.includes('rightsConfirmedById'));
+  assert.ok(!server.includes('RIGHTS_CONFIRMATION_REQUIRED'));
+  assert.ok(server.includes('recordMinisiteRightsConfirmation'), 'auditoria de quem publicou/quando preservada');
+});

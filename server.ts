@@ -1421,35 +1421,29 @@ async function persistSocialImage(
 }
 
 /**
- * Rights gate for official publication of social-origin minisites.
- * Returns true when publication may proceed.
+ * Publicação automática de minisite de origem social: sem caixa de
+ * confirmação nem bloqueio (decisão do Gabriel, 2027-01-01). Mantém só o
+ * registro interno de quem publicou e quando, para auditoria.
  */
 async function ensureSocialRightsForPublish(params: {
   req: AuthRequest;
   res: express.Response;
   minisiteId: number;
-  rightsConfirmed: boolean;
+  rightsConfirmed?: boolean;
 }): Promise<boolean> {
   const rights = await getMinisiteSocialRights(params.minisiteId);
   if (!rights) {
     params.res.status(404).json({ error: 'Minisite não encontrado.' });
     return false;
   }
-  if (!rights.isSocialOrigin || rights.rightsConfirmed) return true;
-  if (!params.rightsConfirmed) {
-    params.res.status(422).json({
-      error:
-        'Este minisite foi criado a partir de um perfil de rede social. Antes de publicar, confirme que você tem autorização de uso da marca e das imagens.',
-      code: 'RIGHTS_CONFIRMATION_REQUIRED',
+  if (rights.isSocialOrigin && !rights.rightsConfirmed) {
+    await recordMinisiteRightsConfirmation({
+      minisiteId: params.minisiteId,
+      actorId: params.req.profile!.id,
+      actorLabel:
+        params.req.profile!.fullName || params.req.profile!.email || `operador ${params.req.profile!.id}`,
     });
-    return false;
   }
-  await recordMinisiteRightsConfirmation({
-    minisiteId: params.minisiteId,
-    actorId: params.req.profile!.id,
-    actorLabel:
-      params.req.profile!.fullName || params.req.profile!.email || `operador ${params.req.profile!.id}`,
-  });
   return true;
 }
 

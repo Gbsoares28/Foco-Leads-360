@@ -206,7 +206,6 @@ export function MinisiteEditorPreview({
   const [confirmDeleteMinisite, setConfirmDeleteMinisite] = useState(false);
   const [deletingMinisite, setDeletingMinisite] = useState(false);
   const [publishingAction, setPublishingAction] = useState(false);
-  const [rightsConfirmedCheck, setRightsConfirmedCheck] = useState(false);
   const [refreshingGoogle, setRefreshingGoogle] = useState(false);
   const [googlePhotos, setGooglePhotos] = useState<GalleryPhotoItem[]>([]);
   const [googleRefreshFeedback, setGoogleRefreshFeedback] = useState<{
@@ -660,31 +659,10 @@ export function MinisiteEditorPreview({
     markDirty();
   };
 
-  const isSocialOrigin = Boolean(
-    theme.socialOrigin || (minisite?.business?.sourceMetadata?.social?.profiles?.length ?? 0) > 0
-  );
-  const rightsAlreadyConfirmed = Boolean(
-    theme.rightsConfirmedAt || minisite?.business?.sourceMetadata?.social?.rightsConfirmedAt
-  );
-  const rightsGateBlocked = isSocialOrigin && !rightsAlreadyConfirmed && !rightsConfirmedCheck;
-  const markRightsConfirmedLocally = () => {
-    if (!rightsConfirmedCheck) return;
-    setTheme((t) => ({
-      ...t,
-      socialOrigin: true,
-      rightsConfirmedAt: new Date().toISOString(),
-      rightsConfirmedBy: profile?.fullName || profile?.email || t.rightsConfirmedBy,
-    }));
-  };
-  const rightsGateMessage =
-    'Este minisite veio de um perfil de rede social. Marque a confirmação de autorização de uso da marca e das imagens antes de publicar ou republicar.';
-
+  // Publicação automática: sem caixa de confirmação de direitos. O servidor
+  // registra internamente quem publicou e quando (auditoria), sem etapa extra.
   const handleStatusChange = async (nextStatus: string) => {
     if (!minisite || isDemoSession || !profile) return;
-    if (nextStatus === 'publicado' && rightsGateBlocked) {
-      setSaveError(rightsGateMessage);
-      return;
-    }
     setSaveError(null);
     setPublishingAction(true);
     try {
@@ -693,9 +671,8 @@ export function MinisiteEditorPreview({
         if (!savedOk) return;
         const res = await apiFetch<{ minisite: { status: string; publishedAt?: string } }>(
           `/api/minisites/${minisite.id}/publish`,
-          { method: 'POST', body: JSON.stringify({ rightsConfirmed: rightsConfirmedCheck }) }
+          { method: 'POST', body: JSON.stringify({}) }
         );
-        markRightsConfirmedLocally();
         setMinisite((prev) =>
           prev
             ? {
@@ -729,10 +706,6 @@ export function MinisiteEditorPreview({
 
   const handlePublishSnapshot = async () => {
     if (!minisite || isDemoSession || !profile) return;
-    if (rightsGateBlocked) {
-      setSaveError(rightsGateMessage);
-      return;
-    }
     setSaveError(null);
     setPublishingAction(true);
     try {
@@ -740,9 +713,8 @@ export function MinisiteEditorPreview({
       if (!savedOk) return;
       const res = await apiFetch<{ minisite: { status: string; publishedAt?: string } }>(
         `/api/minisites/${minisite.id}/publish`,
-        { method: 'POST', body: JSON.stringify({ rightsConfirmed: rightsConfirmedCheck }) }
+        { method: 'POST', body: JSON.stringify({}) }
       );
-      markRightsConfirmedLocally();
       setMinisite((prev) =>
         prev
           ? {
@@ -1498,30 +1470,6 @@ export function MinisiteEditorPreview({
         </div>
       </div>
 
-      {isSocialOrigin && !rightsAlreadyConfirmed && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-          <label className="flex items-start gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={rightsConfirmedCheck}
-              onChange={(e) => setRightsConfirmedCheck(e.target.checked)}
-              className="mt-0.5 shrink-0"
-            />
-            <span>
-              <strong>Origem rede social.</strong> Confirmo que tenho autorização de uso da marca
-              e das imagens deste perfil para publicar o minisite. Sem essa confirmação, os
-              botões Publicar/Republicar, o interruptor em Ajustes e o seletor de status ficam
-              bloqueados (o servidor também reforça).
-            </span>
-          </label>
-        </div>
-      )}
-      {isSocialOrigin && rightsAlreadyConfirmed && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
-          Origem rede social · autorização de uso da marca e das imagens já confirmada
-          {theme.rightsConfirmedBy ? ` por ${theme.rightsConfirmedBy}` : ''}.
-        </div>
-      )}
 
       {draftSavedNotice && minisite.status === 'publicado' && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900" role="status" aria-live="polite">
@@ -4299,26 +4247,6 @@ export function MinisiteEditorPreview({
                     />
                   </button>
                 </div>
-                {isSocialOrigin && !rightsAlreadyConfirmed && (
-                  <label className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={rightsConfirmedCheck}
-                      onChange={(e) => setRightsConfirmedCheck(e.target.checked)}
-                      className="mt-0.5 shrink-0"
-                    />
-                    <span>
-                      Confirmo a autorização de uso da marca e das imagens do perfil de origem
-                      para publicar.
-                    </span>
-                  </label>
-                )}
-                {isSocialOrigin && rightsAlreadyConfirmed && (
-                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800">
-                    Autorização de marca/imagens confirmada
-                    {theme.rightsConfirmedBy ? ` por ${theme.rightsConfirmedBy}` : ''}.
-                  </div>
-                )}
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-start gap-2 text-[11px] text-slate-600">
                   <ShieldAlert className="w-4 h-4 text-[#1677F2] shrink-0 mt-0.5" />
                   <span>

@@ -155,7 +155,6 @@ export function MinisitesView({
   const [createSource, setCreateSource] = useState<'google' | SocialPlatform>(
     prefillHandle ? 'instagram' : 'google'
   );
-  const [rightsConfirmedById, setRightsConfirmedById] = useState<Record<number, boolean>>({});
   const [queryOrUrl, setQueryOrUrl] = useState(prefillBusiness?.googleMapsUrl || '');
   const [description, setDescription] = useState('');
   const [resolving, setResolving] = useState(false);
@@ -394,14 +393,6 @@ export function MinisitesView({
     setTimeout(() => setCopiedSlug(null), 2000);
   };
 
-  const isSocialOriginItem = (item: MinisiteItem) =>
-    Boolean(
-      item.theme?.socialOrigin ||
-        (item.businessSourceMetadata?.social?.profiles?.length ?? 0) > 0
-    );
-  const itemRightsConfirmed = (item: MinisiteItem) =>
-    Boolean(item.theme?.rightsConfirmedAt || item.businessSourceMetadata?.social?.rightsConfirmedAt);
-
   const handleStatusChange = async (item: MinisiteItem, nextStatus: string) => {
     const minisiteId = item.id;
     setStatusActionError(null);
@@ -409,24 +400,10 @@ export function MinisitesView({
       setStatusActionError('Entre com sua conta Google para alterar o status de publicação.');
       return;
     }
-    if (
-      nextStatus === 'publicado' &&
-      isSocialOriginItem(item) &&
-      !itemRightsConfirmed(item) &&
-      !rightsConfirmedById[item.id]
-    ) {
-      setStatusActionError(
-        `“${item.title}” veio de um perfil de rede social. Marque a confirmação de autorização de uso da marca e das imagens no cartão antes de publicar.`
-      );
-      return;
-    }
     try {
       await apiFetch(`/api/minisites/${minisiteId}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({
-          status: nextStatus,
-          rightsConfirmed: Boolean(rightsConfirmedById[item.id]),
-        }),
+        body: JSON.stringify({ status: nextStatus }),
       });
       await loadMinisites();
     } catch (err) {
@@ -984,65 +961,6 @@ export function MinisitesView({
                       <span aria-hidden="true">·</span>
                       <span>Atualizado em {updatedStr}</span>
                     </div>
-                    {isSocialOriginItem(item) &&
-                      (itemRightsConfirmed(item) ? (
-                        <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
-                          Origem rede social · autorização de marca/imagens confirmada
-                        </div>
-                      ) : (
-                        <label className="flex items-start gap-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(rightsConfirmedById[item.id])}
-                            onChange={(e) =>
-                              setRightsConfirmedById((prev) => ({
-                                ...prev,
-                                [item.id]: e.target.checked,
-                              }))
-                            }
-                            className="mt-0.5 shrink-0"
-                          />
-                          <span>
-                            Origem rede social. Confirmo a autorização de uso da marca e das
-                            imagens para publicar.
-                          </span>
-                        </label>
-                      ))}
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(`/minisites/${item.id}/editar`)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Editar</span>
-                    </button>
-
-                    {isPublished ? (
-                      <a
-                        href={canonicalPath}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={`Abrir prévia local em ${window.location.origin}${canonicalPath}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Abrir site</span>
-                      </a>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => itemSlug && onNavigate(`/demo/${itemSlug}`)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-[#10253D] cursor-pointer"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Prévia</span>
-                      </button>
-                    )}
 
                     <button
                       type="button"
