@@ -443,8 +443,7 @@ export function SocialMinisiteCreator({
     <div className="space-y-4">
       <p className="text-xs text-slate-600">
         Transforme um perfil comercial sem site próprio em rascunho de minisite para revisão da
-        equipe. A publicação só acontece depois, com confirmação de autorização de uso da marca e
-        das imagens.
+        equipe. Depois da revisão, a publicação é automática, sem etapa extra.
       </p>
 
       {effectiveDemo && (

@@ -289,6 +289,7 @@ function SectionHeader({
   displayFontStack,
   onPrev,
   onNext,
+  editTargetPrefix,
 }: {
   eyebrow: string;
   title: string;
@@ -300,17 +301,21 @@ function SectionHeader({
   displayFontStack: string;
   onPrev?: () => void;
   onNext?: () => void;
+  /** No editor, cada linha do cabeçalho aponta para o seu campo de texto. */
+  editTargetPrefix?: string;
 }) {
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
         <div
+          data-edit-target={editTargetPrefix ? `${editTargetPrefix}:eyebrow` : undefined}
           className="text-[11px] font-extrabold uppercase tracking-[0.18em]"
           style={{ color: primaryColor }}
         >
           {eyebrow}
         </div>
         <h2
+          data-edit-target={editTargetPrefix ? `${editTargetPrefix}:title` : undefined}
           data-typo="sectionTitle" className="mt-1 text-[28px] leading-[1.05] font-extrabold tracking-tight"
           style={{ color: textColor, fontFamily: displayFontStack }}
         >
@@ -323,7 +328,7 @@ function SectionHeader({
           ) : null}
         </h2>
         {subtitle ? (
-          <p data-typo="sectionSubtitle" className="mt-1.5 text-sm leading-relaxed" style={{ color: mutedTextColor }}>
+          <p data-edit-target={editTargetPrefix ? `${editTargetPrefix}:subtitle` : undefined} data-typo="sectionSubtitle" className="mt-1.5 text-sm leading-relaxed" style={{ color: mutedTextColor }}>
             {subtitle}
           </p>
         ) : null}
@@ -1166,6 +1171,7 @@ export function MinisiteRenderer({
       {tiles.length > 0 && (
         <section data-edit-target="tiles" className={sectionClass} aria-label={sectionTexts.tilesTitle}>
           <SectionHeader
+            editTargetPrefix="tiles-text"
             eyebrow={sectionTexts.tilesEyebrow}
             title={sectionTexts.tilesTitle}
             subtitle={sectionTexts.tilesSubtitle || undefined}

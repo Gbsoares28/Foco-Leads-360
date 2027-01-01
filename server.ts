@@ -769,6 +769,27 @@ app.get('/api/public/maps-config', (_req, res) => {
   });
 });
 
+// Upload direto do painel público: payload grande (vídeo de capa) não cabe
+// no proxy da Vercel, então o navegador envia direto a este backend.
+// CORS restrito às origens do painel e só para esta rota; a autenticação
+// (Bearer) continua obrigatória no POST abaixo.
+const UPLOAD_CORS_ORIGINS = new Set([
+  'https://linkfoco.vercel.app',
+  'https://foco-leads-360.ai.studio',
+]);
+app.use('/api/uploads', (req, res, next) => {
+  const origin = String(req.headers.origin || '');
+  if (UPLOAD_CORS_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  return next();
+});
+
 // Authenticated media upload (logo, capa, galeria)
 app.post(
   '/api/uploads',
@@ -1400,35 +1421,29 @@ async function persistSocialImage(
 }
 
 /**
- * Rights gate for official publication of social-origin minisites.
- * Returns true when publication may proceed.
+ * Publicação automática de minisite de origem social: sem caixa de
+ * confirmação nem bloqueio (decisão do Gabriel, 2027-01-01). Mantém só o
+ * registro interno de quem publicou e quando, para auditoria.
  */
 async function ensureSocialRightsForPublish(params: {
   req: AuthRequest;
   res: express.Response;
   minisiteId: number;
-  rightsConfirmed: boolean;
+  rightsConfirmed?: boolean;
 }): Promise<boolean> {
   const rights = await getMinisiteSocialRights(params.minisiteId);
   if (!rights) {
     params.res.status(404).json({ error: 'Minisite não encontrado.' });
     return false;
   }
-  if (!rights.isSocialOrigin || rights.rightsConfirmed) return true;
-  if (!params.rightsConfirmed) {
-    params.res.status(422).json({
-      error:
-        'Este minisite foi criado a partir de um perfil de rede social. Antes de publicar, confirme que você tem autorização de uso da marca e das imagens.',
-      code: 'RIGHTS_CONFIRMATION_REQUIRED',
+  if (rights.isSocialOrigin && !rights.rightsConfirmed) {
+    await recordMinisiteRightsConfirmation({
+      minisiteId: params.minisiteId,
+      actorId: params.req.profile!.id,
+      actorLabel:
+        params.req.profile!.fullName || params.req.profile!.email || `operador ${params.req.profile!.id}`,
     });
-    return false;
   }
-  await recordMinisiteRightsConfirmation({
-    minisiteId: params.minisiteId,
-    actorId: params.req.profile!.id,
-    actorLabel:
-      params.req.profile!.fullName || params.req.profile!.email || `operador ${params.req.profile!.id}`,
-  });
   return true;
 }
 

@@ -1,10 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signOut,
   type User,
 } from 'firebase/auth';
 import { auth } from '../lib/firebase';
+import { backendUploadUrl, needsDirectUpload } from '../lib/upload-media';
 import {
   isAuthorizedFirebaseAccount,
   validateAdminLoginAttempt,
@@ -40,6 +43,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   apiFetchBlob: (url: string) => Promise<Blob>;
+  apiUploadMedia: (payload: { filename: string; mimeType: string; dataBase64: string }) => Promise<{ url: string; mimeType: string }>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -90,8 +94,38 @@ function isAdminSessionTokenExpired(token: string, skewSeconds = 30): boolean {
   }
 }
 
+function getFirebaseAuthErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err) {
+    return String((err as { code?: unknown }).code || '');
+  }
+  return '';
+}
 
+function isProviderDisabledFirebaseError(err: unknown): boolean {
+  const code = getFirebaseAuthErrorCode(err);
+  return (
+    code === 'auth/operation-not-allowed' ||
+    code === 'auth/admin-restricted-operation'
+  );
+}
 
+function mapFirebaseAuthError(err: unknown): string {
+  const code = getFirebaseAuthErrorCode(err);
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Credenciais inválidas no Firebase Auth. Verifique se a conta autorizada possui a senha configurada corretamente.';
+    case 'auth/email-already-in-use':
+      return 'Este e-mail já existe no Firebase Auth com outro método ou senha. Redefina a senha no Console do Firebase (Authentication > Users) para concluir o acesso.';
+    case 'auth/too-many-requests':
+      return 'Muitas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.';
+    case 'auth/network-request-failed':
+      return 'Falha de conexão com a autenticação. Verifique sua internet e tente novamente.';
+    default:
+      return err instanceof Error ? err.message : 'Falha na autenticação.';
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -252,24 +286,79 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSigningIn(true);
       setAuthError(null);
       try {
-        // Fonte de verdade da credencial do administrador: o backend
-        // (/api/auth/login), que confere a senha contra o Secret do
-        // servidor. O Firebase não valida mais a senha do admin, para a
-        // credencial antiga deixar de funcionar após a troca.
-        return await authenticateViaServerSession(
+        let firebaseTimeout: number | undefined;
+        const firebaseSignIn = signInWithEmailAndPassword(
+          auth,
           validation.normalizedEmail,
           password
         );
+        const firebaseTimeoutPromise = new Promise<never>((_, reject) => {
+          firebaseTimeout = window.setTimeout(
+            () => reject({ code: 'auth/network-request-failed' }),
+            5_000
+          );
+        });
+        let cred: Awaited<ReturnType<typeof signInWithEmailAndPassword>>;
+        try {
+          cred = await Promise.race([firebaseSignIn, firebaseTimeoutPromise]);
+        } finally {
+          if (firebaseTimeout !== undefined) window.clearTimeout(firebaseTimeout);
+        }
+        await syncProfile(cred.user);
+        return true;
       } catch (err) {
-        setAuthError(
-          err instanceof Error ? err.message : 'Falha na autenticação.'
-        );
-        return false;
+        const code = getFirebaseAuthErrorCode(err);
+        if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+          try {
+            const created = await createUserWithEmailAndPassword(
+              auth,
+              validation.normalizedEmail,
+              password
+            );
+            await syncProfile(created.user);
+            return true;
+          } catch (createErr) {
+            // Uma tentativa de criar uma conta pode falhar porque ela já
+            // existe no Firebase. Isso não invalida a sessão administrativa
+            // própria, que é a fonte de verdade para este painel.
+            try {
+              return await authenticateViaServerSession(
+                validation.normalizedEmail,
+                password
+              );
+            } catch (serverErr) {
+              setAuthError(
+                serverErr instanceof Error
+                  ? serverErr.message
+                  : mapFirebaseAuthError(createErr)
+              );
+              return false;
+            }
+          }
+        }
+
+        // A conta pode existir no Firebase com uma credencial antiga ou com
+        // provedor de e-mail desabilitado. Nesses casos, a credencial do
+        // administrador continua sendo validada pelo endpoint interno; não
+        // interrompemos o login por um estado legado do Firebase.
+        try {
+          return await authenticateViaServerSession(
+            validation.normalizedEmail,
+            password
+          );
+        } catch (serverErr) {
+          setAuthError(
+            serverErr instanceof Error
+              ? serverErr.message
+              : mapFirebaseAuthError(err)
+          );
+          return false;
+        }
       } finally {
         setSigningIn(false);
       }
     },
-    [authenticateViaServerSession]
+    [authenticateViaServerSession, syncProfile]
   );
 
   const logout = useCallback(async () => {
@@ -368,6 +457,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, idToken]
   );
 
+  // Upload de mídia: payload grande (vídeo de capa, foto sem redução) não
+  // cabe no proxy da Vercel (~4,5 MB) e ia recusado sem o editor perceber;
+  // nesses casos vai direto ao backend, que libera CORS só para esta rota.
+  const apiUploadMedia = useCallback(
+    async (payload: { filename: string; mimeType: string; dataBase64: string }) => {
+      const body = JSON.stringify(payload);
+      const direct = needsDirectUpload(body.length)
+        ? backendUploadUrl(window.location.hostname)
+        : null;
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 120000);
+      try {
+        return await apiFetch<{ url: string; mimeType: string }>(direct || '/api/uploads', {
+          method: 'POST',
+          body,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw new Error('O envio demorou demais e foi interrompido. Verifique a conexão e tente de novo — nada foi alterado.');
+        }
+        const status = (err as { status?: number })?.status;
+        if (status === 413) {
+          throw new Error('Arquivo grande demais para enviar de uma vez. Reduza a qualidade/tamanho e tente de novo.');
+        }
+        throw err;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
+    [apiFetch]
+  );
+
   const apiFetchBlob = useCallback(
     async (url: string): Promise<Blob> => {
       let activeToken = idToken;
@@ -407,6 +529,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout,
         apiFetch,
         apiFetchBlob,
+        apiUploadMedia,
       }}
     >
       {children}
