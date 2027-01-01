@@ -14,36 +14,36 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F1F5F9] flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-white bg-[linear-gradient(to_right,rgba(11,95,255,.05)_1px,transparent_1px),linear-gradient(to_bottom,rgba(11,95,255,.05)_1px,transparent_1px)] bg-[size:44px_44px] flex flex-col lg:flex-row">
       {/* Coluna Institucional */}
-      <div className="lg:w-1/2 bg-[#10253D] text-white p-8 lg:p-16 flex flex-col justify-between">
+      <div className="lg:w-1/2 text-[#0B1F3A] p-8 lg:p-16 flex flex-col justify-between">
         <div>
           <img
-            src="/brand/linkfoco-logo.svg"
+            src="/brand/linkfoco-logo-transparent.svg"
             alt="LinkFoco — Um produto da Feed em Foco 360"
-            className="w-72 max-w-full rounded-2xl object-contain bg-white p-3 shadow-sm"
+            className="w-80 max-w-full object-contain"
           />
           <h1 className="mt-6 text-3xl lg:text-4xl font-bold tracking-tight text-balance leading-tight">
             Foco Leads 360
           </h1>
-          <p className="mt-3 text-lg text-slate-200 max-w-md">
+          <p className="mt-3 text-lg text-slate-600 max-w-md">
             Encontre oportunidades. Crie soluções. Conquiste clientes.
           </p>
         </div>
 
         <div className="mt-12 space-y-6 max-w-md">
-          <div className="border-t border-white/15 pt-6">
-            <h2 className="text-sm font-semibold text-white">
+          <div className="border-t border-slate-200 pt-6">
+            <h2 className="text-sm font-semibold text-[#0B1F3A]">
               Fluxo principal de operação interna
             </h2>
-            <p className="mt-2 text-sm text-slate-300 leading-relaxed">
+            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Cole o link de uma empresa no Google Maps, valide os dados oficiais, gere um minisite
               estruturado com inteligência artificial e publique demonstrações ou sites diretamente
               no domínio do sistema.
             </p>
           </div>
-          <div className="flex items-center gap-3 text-xs text-slate-300">
-            <ShieldCheck className="w-4 h-4 text-[#1677F2] shrink-0" />
+          <div className="flex items-center gap-3 text-xs text-slate-600">
+            <ShieldCheck className="w-4 h-4 text-[#0B5FFF] shrink-0" />
             <span>Acesso exclusivo para o administrador autorizado da Feed em Foco 360</span>
           </div>
         </div>
@@ -51,7 +51,7 @@ export function LoginScreen() {
 
       {/* Coluna de Acesso */}
       <div className="lg:w-1/2 flex items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-8">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-8 shadow-[0_24px_60px_rgba(11,95,255,.12)]">
           <h2 className="text-xl font-bold text-[#10253D]">Acessar painel interno</h2>
           <p className="mt-2 text-sm text-slate-600">
             Entre com o e-mail e a senha do administrador autorizado.
@@ -84,7 +84,7 @@ export function LoginScreen() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="seu-email@dominio.com"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm text-[#10253D] focus:outline-none focus:ring-2 focus:ring-[#1677F2]/30 focus:border-[#1677F2]"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm text-[#10253D] focus:outline-none focus:ring-2 focus:ring-[#0B5FFF]/30 focus:border-[#0B5FFF]"
                 />
               </div>
             </div>
@@ -106,7 +106,7 @@ export function LoginScreen() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Digite sua senha"
-                  className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-slate-300 text-sm text-[#10253D] focus:outline-none focus:ring-2 focus:ring-[#1677F2]/30 focus:border-[#1677F2]"
+                  className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-slate-300 text-sm text-[#10253D] focus:outline-none focus:ring-2 focus:ring-[#0B5FFF]/30 focus:border-[#0B5FFF]"
                 />
                 <button
                   type="button"
@@ -122,7 +122,7 @@ export function LoginScreen() {
             <button
               type="submit"
               disabled={signingIn}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-[#0B5FFF] hover:bg-[#0A4FD6] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
             >
               <span>{signingIn ? 'Validando acesso...' : 'Entrar no sistema'}</span>
               <ArrowRight className="w-4 h-4" />

@@ -1,10 +1,17 @@
 {
-  "name": "Foco Leads 360",
-  "short_name": "Foco Leads",
+  "name": "LinkFoco",
+  "short_name": "LinkFoco",
   "description": "Plataforma de criação de minisites, prospecção e leads.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FFFFFF",
-  "theme_color": "#10253D",
-  "icons": [{ "src": "/brand/linkfoco-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+  "background_color": "#0B5FFF",
+  "theme_color": "#0B5FFF",
+  "icons": [
+    {
+      "src": "/brand/linkfoco-icon-color.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
