@@ -9,7 +9,7 @@ export type OperationModule =
   | 'propostas' | 'whatsapp' | 'fluxos' | 'agenda' | 'projetos'
   | 'clientes' | 'cobrancas' | 'relatorios' | 'equipe' | 'integracoes';
 
-interface OpsData {
+interface OpsData { blocked?: string;
   proposals: any[]; tasks: any[]; clients: any[]; projects: any[];
   financialEntries: any[]; businesses: any[]; minisites: any[]; leads: any[]; team: any[];
 }
@@ -104,15 +104,18 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
   };
   const patch = async (entity: string, id: number, payload: Record<string, unknown>) => {
     try {
-      await apiFetch(`/api/operacoes/${entity}/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      await apiFetch(`/api/operacoes/${entity}/${id}`, { method: 'PATCH', body: JSON.stringify({ ...payload, isDemo: showDemoData }) });
+      setFeedback('Registro atualizado.');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao atualizar.');
     }
   };
   const remove = async (entity: string, id: number) => {
+    if (!window.confirm('Excluir este registro? Essa ação não pode ser desfeita.')) return;
     try {
-      await apiFetch(`/api/operacoes/${entity}/${id}`, { method: 'DELETE' });
+      await apiFetch(`/api/operacoes/${entity}/${id}?demo=${showDemoData}`, { method: 'DELETE', body: JSON.stringify({ isDemo: showDemoData }) });
+      setFeedback('Registro excluído.');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao excluir.');
@@ -168,6 +171,33 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
       </div>
       {error && <p className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{error}</p>}
       {feedback && <p className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{feedback}</p>}
+
+      {data?.blocked && <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{data.blocked} As listas abaixo podem vir vazias até o provisionamento; inserir dados volta a funcionar após republicar o backend.</p>}
+      {({
+        propostas: 'Monique (atendimento e fechamento) e Aurora (abordagem) trabalham nesta aba — acompanhe na Central de Operações.',
+        whatsapp: 'Aurora prepara a abordagem e Monique atende as respostas — acompanhe na Central de Operações. Envio manual por wa.me; API oficial não conectada.',
+        fluxos: 'Aurora e Monique executam as cadências; cada passo vira tarefa com data para a Ana Clara acompanhar.',
+        agenda: 'Ana Clara é a responsável pela agenda. Reuniões que exigem sua participação são registradas na Central de Operações, onde você é avisado.',
+        clientes: 'Alice mantém o cadastro único por empresa; contratos, planos e vencimentos ficam em Renovações e cobranças.',
+        projetos: 'Jocélia produz a página e Luis publica e entrega — acompanhe cada empresa na Central de Operações.',
+        cobrancas: 'Priscila cuida das cobranças e Alice dos planos/vencimentos. Renovações dos planos LinkFoco ficam em Renovações e cobranças.',
+        relatorios: '', equipe: '', integracoes: '',
+      } as Record<string, string>)[module] && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-blue-50 border border-blue-100 px-4 py-3">
+          <p className="text-[13px] text-[#0B2A5B]">{({
+            propostas: 'Monique (atendimento e fechamento) e Aurora (abordagem) trabalham nesta aba — acompanhe na Central de Operações.',
+            whatsapp: 'Aurora prepara a abordagem e Monique atende as respostas — acompanhe na Central de Operações. Envio manual por wa.me; API oficial não conectada.',
+            fluxos: 'Aurora e Monique executam as cadências; cada passo vira tarefa com data para a Ana Clara acompanhar.',
+            agenda: 'Ana Clara é a responsável pela agenda. Reuniões que exigem sua participação são registradas na Central de Operações, onde você é avisado.',
+            clientes: 'Alice mantém o cadastro único por empresa; contratos, planos e vencimentos ficam em Renovações e cobranças.',
+            projetos: 'Jocélia produz a página e Luis publica e entrega — acompanhe cada empresa na Central de Operações.',
+            cobrancas: 'Priscila cuida das cobranças e Alice dos planos/vencimentos. Renovações dos planos LinkFoco ficam em Renovações e cobranças.',
+          } as Record<string, string>)[module]}</p>
+          <button type="button" className={btnCls} onClick={() => onNavigate(module === 'cobrancas' ? '/renovacoes' : '/central-operacoes')}>
+            {module === 'cobrancas' ? 'Abrir Renovações e cobranças' : 'Abrir Central de Operações'}
+          </button>
+        </div>
+      )}
       {!data ? null : module === 'propostas' ? (
         <>
           <div className={cardCls}>

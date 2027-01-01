@@ -4737,7 +4737,7 @@ app.patch('/api/operacoes/:entity/:id', requireAuth, async (req: AuthRequest, re
   try {
     const entity = String(req.params.entity);
     if (!OPERATION_ENTITIES.includes(entity)) return res.status(404).json({ error: 'Módulo não encontrado.' });
-    const item = await updateOperation(entity, Number(req.params.id), req.body || {});
+    const item = await updateOperation(entity, Number(req.params.id), req.body || {}, Boolean(req.body?.isDemo));
     if (!item) return res.status(404).json({ error: 'Registro não encontrado.' });
     res.json({ item });
   } catch (error: unknown) {
@@ -4749,7 +4749,7 @@ app.delete('/api/operacoes/:entity/:id', requireAuth, async (req: AuthRequest, r
   try {
     const entity = String(req.params.entity);
     if (!OPERATION_ENTITIES.includes(entity)) return res.status(404).json({ error: 'Módulo não encontrado.' });
-    const deleted = await deleteOperation(entity, Number(req.params.id));
+    const deleted = await deleteOperation(entity, Number(req.params.id), req.query.demo === 'true' || req.body?.isDemo === true);
     if (!deleted) return res.status(404).json({ error: 'Registro não encontrado.' });
     res.json({ deleted: true });
   } catch (error: unknown) {
