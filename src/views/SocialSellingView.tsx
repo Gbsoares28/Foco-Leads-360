@@ -35,6 +35,7 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
   const [viewMode, setViewMode] = useState<'cards'|'lista'|'tabela'|'kanban'>('cards');
   const [sortBy, setSortBy] = useState('score');
   const [filterText, setFilterText] = useState('');
+  const [onlyInterested, setOnlyInterested] = useState(true);
   const [nlQuery, setNlQuery] = useState('Quero encontrar tutores de cães que tenham relatado dificuldades durante o passeio, como puxar na coleira, latir para outros cachorros ou apresentar reatividade, nos bairros Tijuca, Vila Isabel, Andaraí, Grajaú e Maracanã, priorizando manifestações recentes de interesse em adestramento.');
   const [parsed, setParsed] = useState<ReturnType<typeof parseNaturalSearch> | null>(null);
   const [regions, setRegions] = useState<string[]>(['Tijuca','Vila Isabel','Andaraí','Grajaú','Maracanã']);
@@ -75,7 +76,7 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
       setServices(s.items || []); setCampaigns(c.items || []); setSearches(se.items || []);
       setLibrary(li.items || []); if (sm.items?.[0]) setModel(sm.items[0]);
       setIntegrations(ig.integrations || []);
-      setNotice('Fontes autorizadas: Google Places, Instagram Business Discovery por @ exato, site/bio públicos, pesquisa web com fonte, importação manual/CSV e histórico do CRM. Comentários/curtidas de terceiros não são coletados — sem scraping.');
+      setNotice('Alvo: pessoas físicas interessadas no serviço. A API oficial do Instagram não permite buscar perfis pessoais por interesse, comentário ou curtida — sem scraping. Alimente a base com quem já interage com você: comentários e respostas de story nos seus canais, DMs, formulários/landing pages, contatos do WhatsApp/CRM e importação manual/CSV de manifestações legítimas.');
     } catch (e) {
       setNotice(`Backend social ainda não respondeu (${e instanceof Error ? e.message : 'erro'}). Após o republish do backend, recarregue. Nenhum dado fictício é exibido em Produção.`);
     }
@@ -88,11 +89,12 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
   const selected = scored.find((x) => x.lead.id === selectedId) || scored[0];
   const visible = useMemo(() => {
     const f = filterText.toLowerCase();
-    const rows = scored.filter(({ lead }) => !f || JSON.stringify(lead).toLowerCase().includes(f));
+    const rows = scored.filter(({ lead, result }) => (!f || JSON.stringify(lead).toLowerCase().includes(f))
+      && (!onlyInterested || (lead.evidences.some((ev) => ev.text) && result.score >= 25)));
     return rows.sort((a, b) => sortBy === 'confianca' ? b.result.confidenceScore - a.result.confidenceScore
       : sortBy === 'regiao' ? String(a.lead.region).localeCompare(String(b.lead.region))
       : b.result.score - a.result.score);
-  }, [scored, filterText, sortBy]);
+  }, [scored, filterText, sortBy, onlyInterested]);
 
   async function persist(entity: string, payload: Record<string, unknown>) {
     if (demo) { setNotice('Demonstração: alteração mantida só nesta tela, nada gravado em Produção.'); return null; }
@@ -138,7 +140,7 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Social Selling Intelligence</h1>
-          <p className="text-sm text-slate-600">Quem demonstra interesse, onde, com qual intenção, para qual serviço — e por quê. Índice de potencial comercial, não probabilidade.</p>
+          <p className="text-sm text-slate-600">Pessoas físicas com perfil aberto que demonstram interesse no seu serviço — para você engajar, gerar aproximação e vender pelo tráfego orgânico, reduzindo o custo com tráfego pago. Não é busca de empresas nem de concorrentes. Índice de potencial comercial, não probabilidade.</p>
         </div>
         <button className={btn2} onClick={() => onNavigate('/crm')}>Abrir Painel CRM</button>
       </header>
@@ -170,6 +172,11 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
 
       {tab === 'Smart Search' && (
         <section className="grid lg:grid-cols-2 gap-4">
+          <div className="rounded-xl bg-blue-50 border border-blue-200 text-blue-950 px-4 py-3 text-sm lg:col-span-2">
+            <b>Objetivo:</b> encontrar <b>pessoas físicas</b> (perfil aberto, não empresas) que demonstraram interesse ou necessidade ligada ao serviço que você presta, para engajar de forma orgânica e gerar aproximação antes de qualquer oferta.
+            <br /><b>Como alimentar a base:</b> importe quem comentou ou respondeu story nos seus canais, quem chamou na DM, leads de formulários/landing pages e contatos do WhatsApp/CRM — com a manifestação de interesse de cada pessoa. A IA classifica, pontua e sugere a aproximação.
+            <br /><b>Limitação honesta:</b> a API oficial do Instagram não busca perfis pessoais por interesse/comentário/curtida e não fazemos scraping; por isso a busca trabalha sobre as manifestações legítimas que você importa e sobre interações autorizadas com o seu perfil.
+          </div>
           <div className={card}>
             <h2 className="font-semibold">Busca por linguagem natural</h2>
             <textarea className={inp + ' mt-2'} rows={5} value={nlQuery} onChange={(e) => setNlQuery(e.target.value)} />
@@ -191,7 +198,8 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
             <input className={inp + ' mt-2'} placeholder="Palavras-chave / hashtags / problemas" value={keywords} onChange={(e) => setKeywords(e.target.value)} />
             <input className={inp + ' mt-2'} placeholder="Palavras-chave negativas" value={negKeywords} onChange={(e) => setNegKeywords(e.target.value)} />
             <p className="text-xs text-slate-500 mt-2">País/estado/cidade/bairro/sub-bairro/CEP/raio e múltiplas regiões são aplicados na Pesquisa (Google Places) e aqui na compatibilidade geográfica. Sinais sem fonte autorizada (comentários/curtidas de terceiros) só entram por importação legítima.</p>
-            <h3 className="font-semibold mt-4">Importar leads (CSV/manual)</h3>
+            <h3 className="font-semibold mt-4">Importar pessoas interessadas (CSV/manual)</h3>
+            <p className="text-xs text-slate-500">Uma pessoa por linha: @, nome, bairro e a manifestação de interesse dela (comentário, resposta de story, DM, formulário). É essa manifestação que a IA classifica e pontua.</p>
             <textarea className={inp + ' mt-2'} rows={4} placeholder={'@usuario;Nome;Bairro;manifestação autorizada'} value={importText} onChange={(e) => setImportText(e.target.value)} />
             <button className={btn + ' mt-2'} onClick={importLeads}>Importar com dedupe e bloqueio</button>
             {searches.length > 0 && <ul className="text-sm mt-3 space-y-1">{searches.map((s) => <li key={s.id}>• {s.name}</li>)}</ul>}
@@ -208,8 +216,9 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
                 <option value="score">Ordenar: score</option><option value="confianca">confiança</option><option value="regiao">região</option>
               </select>
               {(['cards','lista','tabela','kanban'] as const).map((m) => <button key={m} className={viewMode === m ? btn : btn2} onClick={() => setViewMode(m)}>{m}</button>)}
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyInterested} onChange={(e) => setOnlyInterested(e.target.checked)} /> Só pessoas com interesse demonstrado</label>
             </div>
-            {visible.length === 0 && <div className={card}>Nenhum lead ainda. Importe, salve uma pesquisa ou use a Demonstração para validar o cenário de adestramento.</div>}
+            {visible.length === 0 && <div className={card}>Nenhuma pessoa interessada aqui ainda. Importe quem interagiu com seus canais (comentário, story, DM, formulário, WhatsApp/CRM) na Smart Search, ou use a Demonstração para validar o cenário.</div>}
             {viewMode === 'kanban' ? (
               <div className="flex gap-3 overflow-x-auto pb-2">{STAGES.map((st) => (
                 <div key={st} className="min-w-[220px] rounded-2xl bg-slate-100 p-2">
@@ -246,6 +255,15 @@ export function SocialSellingView({ onNavigate }: { onNavigate: (p: string) => v
               {selected.lead.evidences.map((ev) => <div key={ev.id} className="text-xs border-t py-2">{ev.dateISO?.slice(0,10)} · {ev.source} · {ev.text || ev.type}{ev.url && <> · <a className="text-blue-700 underline" href={ev.url} target="_blank" rel="noreferrer">fonte</a></>}</div>)}
               <h3 className="font-semibold mt-3">Serviços compatíveis</h3>
               {selected.result.serviceMatches.slice(0, 5).map((m) => <div key={m.serviceId} className="text-xs">{m.serviceName}: <b>{m.score}</b> — {m.reasons.join('; ')}</div>)}
+              <h3 className="font-semibold mt-3">Plano de engajamento orgânico</h3>
+              <ol className="text-xs space-y-1 list-decimal pl-4">
+                <li>Seguir o perfil e interagir de forma genuína com 2–3 conteúdos recentes (curtir/comentar algo real, sem pitch).</li>
+                <li>Responder a um story ou comentário dela de forma natural, ligado ao interesse que ela demonstrou — sem parecer monitoramento e sem citar dados que ela não compartilhou com você.</li>
+                <li>Enviar um conteúdo educativo útil sobre a necessidade dela (recomendado abaixo) e deixar a conversa respirar.</li>
+                <li>Só com resposta/interesse confirmado, abrir conversa e apresentar o serviço compatível{selected.result.bestService ? ` (${selected.result.bestService.serviceName})` : ''}.</li>
+                <li>Sem resposta, não insistir: respeite o ritmo, as regras da plataforma e qualquer sinal de desinteresse ou não-contatar.</li>
+              </ol>
+              <p className="text-xs text-slate-500 mt-1">Você executa cada passo manualmente; nada é enviado automaticamente.</p>
               <h3 className="font-semibold mt-3">Assistente de abordagem</h3>
               <select className={inp} value={tone} onChange={(e) => setTone(e.target.value as typeof tone)}>
                 <option value="consultivo">Consultiva</option><option value="direto">Objetiva</option><option value="educativo">Educativa</option><option value="empatico">Natural/conversacional</option>
