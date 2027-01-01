@@ -409,6 +409,38 @@ export const socialNotifications = pgTable(
   (table) => [index('idx_social_notifications_scope').on(table.isDemo, table.createdBy, table.updatedAt)],
 );
 
+// Central de Operações do LinkFoco (oito agentes). Mesmo padrão das tabelas
+// sociais: documento em `payload` jsonb + colunas de filtro. PRECISAM estar
+// no schema — é dele que o banco de produção é provisionado (drizzle-kit
+// com SQL_ADMIN_*); o runtime (SQL_USER) não cria tabela.
+const centralCommonColumns = {
+  id: serial('id').primaryKey(),
+  isDemo: boolean('is_demo').notNull().default(false),
+  businessId: integer('business_id'),
+  agentKey: text('agent_key'),
+  status: text('status'),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+};
+
+export const opsAgents = pgTable('ops_agents', { ...centralCommonColumns },
+  (t) => [index('idx_ops_agents_scope').on(t.isDemo, t.agentKey)]);
+export const opsTasks = pgTable('ops_tasks', { ...centralCommonColumns },
+  (t) => [index('idx_ops_tasks_scope').on(t.isDemo, t.agentKey, t.status)]);
+export const opsEvents = pgTable('ops_events', { ...centralCommonColumns },
+  (t) => [index('idx_ops_events_scope').on(t.isDemo, t.businessId, t.createdAt)]);
+export const opsContracts = pgTable('ops_contracts', { ...centralCommonColumns },
+  (t) => [index('idx_ops_contracts_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsOrders = pgTable('ops_orders', { ...centralCommonColumns },
+  (t) => [index('idx_ops_orders_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsMeetings = pgTable('ops_meetings', { ...centralCommonColumns },
+  (t) => [index('idx_ops_meetings_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsNotifications = pgTable('ops_notifications', { ...centralCommonColumns },
+  (t) => [index('idx_ops_notifications_scope').on(t.isDemo, t.createdAt)]);
+export const opsSettings = pgTable('ops_settings', { ...centralCommonColumns },
+  (t) => [index('idx_ops_settings_scope').on(t.isDemo)]);
+
 // Relations
 export const businessesRelations = relations(businesses, ({ many, one }) => ({
   minisites: many(minisites),

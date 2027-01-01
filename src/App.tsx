@@ -17,6 +17,7 @@ import { CrmPipelineView } from './views/CrmPipelineView';
 import { QrCodesView } from './views/QrCodesView';
 import { ScriptsView } from './views/ScriptsView';
 import { ConfiguracoesView } from './views/ConfiguracoesView';
+import { CentralOperacoesView } from './views/CentralOperacoesView';
 import { InstallAppView } from './views/InstallAppView';
 import { extractPublicMinisiteSlugFromPath } from './lib/slug-utils';
 
@@ -245,6 +246,12 @@ function AppRouter() {
     }
     if (currentPath === '/prospeccao') {
       return <ProspeccaoView onNavigate={navigate} />;
+    }
+    if (currentPath === '/central-operacoes') {
+      return <CentralOperacoesView initialTab="escritorio" />;
+    }
+    if (currentPath === '/renovacoes') {
+      return <CentralOperacoesView initialTab="renovacoes" />;
     }
     if (currentPath === '/diagnosticos') {
       return <DiagnosticosView onNavigate={navigate} />;

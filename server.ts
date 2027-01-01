@@ -67,6 +67,7 @@ import {
   listOperations,
   updateOperation,
 } from './src/db/operations-repositories.ts';
+import { registerCentralRoutes } from './src/db/central-actions.ts';
 import {
   candidateUrlsForDetection,
   classifySocialUrl,
@@ -4759,6 +4760,16 @@ app.delete('/api/operacoes/:entity/:id', requireAuth, async (req: AuthRequest, r
 // Social Selling removido em 2027-01-01 (decisão do Gabriel): interface,
 // rotas e motor excluídos. As tabelas social_* e os dados já gravados são
 // preservados no banco (schema mantido), sem nenhuma rota ativa.
+
+// Central de Operações do LinkFoco (oito agentes) — reaproveita banco,
+// Pesquisa, CRM, minisites e publicação existentes; sem custo novo.
+registerCentralRoutes(app, {
+  requireAuth,
+  optionalAuthOrDemo,
+  publishMinisiteSnapshot,
+  resolvePublicMinisiteLookup,
+  safeServerError,
+});
 
 app.get('/api/integracoes/status', optionalAuthOrDemo, async (_req: AuthRequest, res) => {
   const has = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()));
