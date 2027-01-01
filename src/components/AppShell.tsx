@@ -119,23 +119,23 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
     currentPath === path || (path === '/minisites' && currentPath.startsWith('/minisites/'));
 
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-[#081b33] text-white shadow-2xl shadow-slate-950/20">
-      <div className="px-5 py-5 border-b border-white/10 flex items-center justify-between bg-[radial-gradient(circle_at_top_left,rgba(22,119,242,.28),transparent_52%)]">
+    <div className="flex flex-col h-full bg-white text-[#0B1F3A] border-r border-slate-200 shadow-[8px_0_30px_rgba(11,95,255,.06)]">
+      <div className="px-5 py-5 border-b border-slate-100 flex items-center justify-between bg-white">
         <button
           type="button"
           onClick={() => handleNav('/')}
           className="text-left cursor-pointer focus:outline-none"
         >
           <img
-            src="/brand/linkfoco-logo.svg"
+            src="/brand/linkfoco-logo-transparent.svg"
             alt="LinkFoco — Um produto da Feed em Foco 360"
-            className="h-14 w-auto max-w-[210px] rounded-xl object-contain bg-white px-2 py-1 shadow-sm"
+            className="h-14 w-auto max-w-[210px] object-contain"
           />
         </button>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+          className="lg:hidden p-2 rounded-xl text-slate-500 hover:text-[#0B1F3A] hover:bg-slate-100 cursor-pointer"
           aria-label="Fechar menu"
         >
           <X className="w-5 h-5" />
@@ -145,7 +145,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.title}>
-            <div className="px-3 mb-1.5 text-[11px] font-semibold tracking-wider text-slate-400">
+            <div className="px-3 mb-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
               {group.title}
             </div>
             <div className="space-y-0.5">
@@ -162,10 +162,10 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
                     onClick={() => handleNav(item.path)}
                     className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all cursor-pointer whitespace-nowrap ${
                       isActive
-                        ? 'bg-[#1677F2] text-white font-semibold'
+                        ? 'bg-[#0B5FFF] text-white font-semibold shadow-lg shadow-blue-500/25'
                         : item.primary
-                          ? 'text-white hover:bg-white/10 font-medium'
-                          : 'text-slate-300 hover:text-white hover:bg-white/5'
+                          ? 'text-[#0B1F3A] hover:bg-blue-50 font-semibold'
+                          : 'text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 truncate">
@@ -183,11 +183,11 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
         ))}
       </nav>
 
-      <div className="p-4 border-t border-white/10">
+      <div className="p-4 border-t border-slate-100">
         {profile ? (
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white truncate">{profile.fullName}</div>
+              <div className="text-sm font-semibold text-[#0B1F3A] truncate">{profile.fullName}</div>
               <div className="text-xs text-slate-400 truncate">
                 {ROLE_TEXT[profile.role] || profile.role}
               </div>
@@ -196,7 +196,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
               type="button"
               onClick={logout}
               title="Sair"
-              className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+              className="p-2 rounded-xl text-slate-500 hover:text-[#0B1F3A] hover:bg-slate-100 cursor-pointer shrink-0"
               aria-label="Sair"
             >
               <LogOut className="w-4 h-4" />
@@ -204,11 +204,11 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="text-xs text-slate-300">Sessão restrita</div>
+            <div className="text-xs text-slate-500">Sessão restrita</div>
             <button
               type="button"
               onClick={logout}
-              className="w-full px-3 py-2 rounded-lg bg-[#1677F2] hover:bg-[#1262CA] text-white text-xs font-semibold transition-colors cursor-pointer"
+              className="w-full px-3 py-2 rounded-lg bg-[#0B5FFF] hover:bg-[#0A4FD6] text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               Ir para login
             </button>
@@ -219,7 +219,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
   );
 
   return (
-    <div className="min-h-screen bg-[#eef4fc] bg-[radial-gradient(circle_at_80%_-10%,rgba(22,119,242,.14),transparent_28%),radial-gradient(circle_at_20%_22%,rgba(56,189,248,.12),transparent_24%)] flex">
+    <div className="min-h-screen bg-white bg-[linear-gradient(to_right,rgba(11,95,255,.05)_1px,transparent_1px),linear-gradient(to_bottom,rgba(11,95,255,.05)_1px,transparent_1px)] bg-[size:44px_44px] flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         {renderSidebarContent()}
@@ -275,7 +275,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
                   onClick={() => setShowDemoData(true)}
                   className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     showDemoData
-                      ? 'bg-white text-[#1677F2] shadow-sm'
+                      ? 'bg-white text-[#0B5FFF] shadow-sm'
                       : 'text-slate-600 hover:text-[#10253D]'
                   }`}
                 >
@@ -287,7 +287,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
             <button
               type="button"
               onClick={() => handleNav('/minisites')}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#1677F2] hover:bg-[#1262CA] text-white text-xs sm:text-sm font-semibold shadow-lg shadow-blue-500/20 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#0B5FFF] hover:bg-[#0A4FD6] text-white text-xs sm:text-sm font-semibold shadow-lg shadow-blue-500/20 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Criar minisite com IA</span>
@@ -323,7 +323,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
             type="button"
             onClick={() => handleNav('/')}
             className={`mobile-nav-item ${
-              isPathActive('/') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
+              isPathActive('/') ? 'text-[#0B5FFF] font-semibold' : 'text-slate-500'
             }`}
           >
             <LayoutDashboard className="w-[19px] h-[19px]" />
@@ -333,7 +333,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
             type="button"
             onClick={() => handleNav('/prospeccao')}
             className={`mobile-nav-item ${
-              isPathActive('/prospeccao') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
+              isPathActive('/prospeccao') ? 'text-[#0B5FFF] font-semibold' : 'text-slate-500'
             }`}
           >
             <Search className="w-[19px] h-[19px]" />
@@ -351,7 +351,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
             type="button"
             onClick={() => handleNav('/minisites')}
             className={`mobile-nav-item ${
-              isPathActive('/minisites') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
+              isPathActive('/minisites') ? 'text-[#0B5FFF] font-semibold' : 'text-slate-500'
             }`}
           >
             <Globe className="w-[19px] h-[19px]" />
@@ -361,7 +361,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
             type="button"
             onClick={() => handleNav('/empresas')}
             className={`mobile-nav-item ${
-              isPathActive('/empresas') ? 'text-[#1677F2] font-semibold' : 'text-slate-500'
+              isPathActive('/empresas') ? 'text-[#0B5FFF] font-semibold' : 'text-slate-500'
             }`}
           >
             <Building2 className="w-[19px] h-[19px]" />
