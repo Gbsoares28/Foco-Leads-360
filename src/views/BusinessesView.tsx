@@ -33,6 +33,11 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
   const [deletingBusiness, setDeletingBusiness] = useState<Business | null>(null);
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [undoIds, setUndoIds] = useState<number[]>([]);
 
   // Manual form fields
   const [name, setName] = useState('');
@@ -95,6 +100,7 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
       });
       const res = await apiFetch<{ items: Business[] }>(`/api/businesses?${qs.toString()}`);
       setItems(res.items);
+      setSelected((prev) => new Set([...prev].filter((id) => res.items.some((i) => i.id === id))));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar empresas.');
     } finally {
@@ -161,6 +167,39 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
     } finally {
       setDeleting(false);
     }
+  };
+
+  const selectedItems = items.filter((i) => selected.has(i.id));
+  const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
+  const toggleSelected = (id: number) => setSelected((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const toggleSelectAll = () => setSelected(allSelected ? new Set() : new Set(items.map((i) => i.id)));
+
+  const handleBulkDelete = async () => {
+    if (!canDelete || selectedItems.length === 0) return;
+    setBulkDeleting(true); setError(null);
+    try {
+      const res = await apiFetch<{ results: Array<{ id: number; name: string; ok: boolean; error?: string }>; deleted: number; failed: number }>(
+        '/api/businesses/bulk-delete',
+        { method: 'POST', body: JSON.stringify({ ids: selectedItems.map((i) => i.id), isDemo: effectiveDemo, confirm: true }) },
+      );
+      const okIds = res.results.filter((r) => r.ok).map((r) => r.id);
+      const failures = res.results.filter((r) => !r.ok);
+      setUndoIds(okIds);
+      setNotice(`${res.deleted} empresa(s) excluída(s). Minisites e QR Codes vinculados foram preservados.${failures.length ? ` Não excluídas: ${failures.map((f) => `${f.name} (${f.error || 'erro'})`).join('; ')}` : ''}`);
+      setSelected(new Set(failures.map((f) => f.id)));
+      setBulkConfirmOpen(false);
+      await loadBusinesses();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao excluir empresas selecionadas.');
+    } finally { setBulkDeleting(false); }
+  };
+
+  const handleUndoBulk = async () => {
+    try {
+      await apiFetch('/api/businesses/bulk-restore', { method: 'POST', body: JSON.stringify({ ids: undoIds, isDemo: effectiveDemo, confirm: true }) });
+      setUndoIds([]); setNotice('Exclusão desfeita: empresas restauradas.');
+      await loadBusinesses();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Falha ao desfazer.'); }
   };
 
   const handleGenerateFromBusiness = async (biz: Business) => {
@@ -421,6 +460,22 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
           {error}
         </div>
       )}
+      {notice && (
+        <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+          <span>{notice}</span>
+          {undoIds.length > 0 && <button type="button" onClick={handleUndoBulk} className="font-bold underline cursor-pointer">Desfazer exclusão</button>}
+          <button type="button" onClick={() => setNotice(null)} className="ml-auto text-emerald-600 cursor-pointer">Fechar</button>
+        </div>
+      )}
+      {selected.size > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm">
+          <b>{selected.size} empresa(s) selecionada(s)</b>
+          <button type="button" onClick={() => setSelected(new Set())} className="text-slate-600 underline cursor-pointer">Limpar seleção</button>
+          <button type="button" disabled={!canDelete} onClick={() => setBulkConfirmOpen(true)} className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 font-bold text-white hover:bg-red-700 disabled:opacity-40 cursor-pointer">
+            <Trash2 className="w-4 h-4" /> Excluir selecionadas ({selected.size})
+          </button>
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-[0_18px_45px_-34px_rgba(15,23,42,0.32)]">
@@ -440,6 +495,7 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-4 w-10"><input type="checkbox" aria-label="Selecionar todas as empresas exibidas" title="Selecionar todas as empresas exibidas nesta lista/filtro" checked={allSelected} onChange={toggleSelectAll} disabled={!canDelete} className="h-4 w-4 accent-[#1677F2]" /></th>
                   <th className="py-3 px-4">Empresa</th>
                   <th className="py-3 px-4">Segmento</th>
                   <th className="py-3 px-4">Localidade</th>
@@ -449,7 +505,8 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {items.map((biz) => (
-                  <tr key={biz.id} className="group hover:bg-blue-50/35 transition-colors">
+                  <tr key={biz.id} className={`group hover:bg-blue-50/35 transition-colors ${selected.has(biz.id) ? 'bg-blue-50/70' : ''}`}>
+                    <td className="py-3 px-4"><input type="checkbox" aria-label={`Selecionar ${biz.name}`} checked={selected.has(biz.id)} onChange={() => toggleSelected(biz.id)} disabled={!canDelete} className="h-4 w-4 accent-[#1677F2]" /></td>
                     <td className="py-3 px-4">
                       <div className="font-semibold text-[#10253D]">{biz.name}</div>
                       {biz.instagram && (
@@ -488,9 +545,25 @@ export function BusinessesView({ onNavigate }: { onNavigate: (path: string) => v
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-50 text-red-600"><AlertTriangle className="h-5 w-5" /></div>
             <h2 className="mt-4 text-xl font-extrabold text-[#10253D]">Excluir “{deletingBusiness.name}”?</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">A exclusão é permanente e pode remover minisites e oportunidades vinculados.</p>
-            <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700"><input type="checkbox" checked={deleteConfirmed} onChange={(e) => setDeleteConfirmed(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#1677F2]" /><span>Entendo que esta ação não pode ser desfeita.</span></label>
+            <p className="mt-2 text-sm leading-6 text-slate-600">A empresa sai das listas e do CRM. Minisites (inclusive publicados), QR Codes e acessos são preservados, e a exclusão pode ser desfeita.</p>
+            <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700"><input type="checkbox" checked={deleteConfirmed} onChange={(e) => setDeleteConfirmed(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#1677F2]" /><span>Confirmo a exclusão desta empresa.</span></label>
             <div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => setDeletingBusiness(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600">Cancelar</button><button type="button" disabled={!deleteConfirmed || deleting} onClick={handleDelete} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-40">{deleting ? 'Excluindo...' : 'Excluir empresa'}</button></div>
+          </div>
+        </div>
+      )}
+      {bulkConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-5 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-50 text-red-600"><AlertTriangle className="h-5 w-5" /></div>
+            <h2 className="mt-4 text-xl font-extrabold text-[#10253D]">Excluir {selectedItems.length} empresa(s) de uma vez?</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Elas saem das listas e do CRM. Minisites (inclusive publicados), QR Codes e acessos de clientes são <b>preservados</b>. Você pode desfazer logo depois.</p>
+            <ul className="mt-4 space-y-1 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700 max-h-48 overflow-y-auto">
+              {selectedItems.map((i) => <li key={i.id}>• {i.name}</li>)}
+            </ul>
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" onClick={() => setBulkConfirmOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 cursor-pointer">Cancelar</button>
+              <button type="button" disabled={bulkDeleting} onClick={handleBulkDelete} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-40 cursor-pointer">{bulkDeleting ? 'Excluindo...' : `Excluir ${selectedItems.length} empresa(s)`}</button>
+            </div>
           </div>
         </div>
       )}

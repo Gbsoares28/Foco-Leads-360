@@ -56,6 +56,8 @@ export const businesses = pgTable(
     googleMapsUrl: text('google_maps_url'),
     sourceMetadata: jsonb('source_metadata').$type<Record<string, unknown>>().default({}),
     isDemo: boolean('is_demo').notNull().default(false),
+    // Exclusão lógica (individual e em massa): some das listas, minisite/QR preservados, desfazer restaura.
+    deletedAt: timestamp('deleted_at'),
     createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
