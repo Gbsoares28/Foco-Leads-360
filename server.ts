@@ -10,6 +10,8 @@ import {
   createMinisiteRecord,
   deleteMinisiteRecord,
   deleteBusinessRecord,
+  bulkDeleteBusinesses,
+  bulkRestoreBusinesses,
   getBusinessById,
   getDashboardData,
   getMediaAssetByFilename,
@@ -198,7 +200,7 @@ function safeServerError(error: unknown, fallback: string): string {
     }),
   );
   const message = error instanceof Error ? error.message : '';
-  if (/failed query|create table|insert into|update .* set|delete from|params:|syntax error|relation .* does not exist/i.test(message)) {
+  if (/failed query|create table|alter table|add column|drop table|insert into|update .* set|delete from|params:|syntax error|relation .* does not exist/i.test(message)) {
     return 'Não foi possível concluir agora por um problema interno no banco de dados. Nenhum dado foi perdido — tente novamente em instantes.';
   }
   return message && message.length < 240 ? message : fallback;
@@ -850,6 +852,33 @@ app.patch(
     }
   }
 );
+
+// Exclusão em massa (lógica/recuperável) e desfazer.
+const bulkBusinessSchema = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(500),
+  isDemo: z.boolean().optional().default(false),
+  confirm: z.literal(true),
+});
+app.post('/api/businesses/bulk-delete', requireAuth, requirePermission('business:delete'), async (req: AuthRequest, res) => {
+  try {
+    const parsed = bulkBusinessSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Selecione ao menos uma empresa e confirme a exclusão.' });
+    const results = await bulkDeleteBusinesses({ ids: parsed.data.ids, isDemo: parsed.data.isDemo, actorId: req.profile!.id });
+    res.json({ results, deleted: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
+  } catch (error: unknown) {
+    res.status(500).json({ error: safeServerError(error, 'Erro ao excluir empresas.') });
+  }
+});
+app.post('/api/businesses/bulk-restore', requireAuth, requirePermission('business:delete'), async (req: AuthRequest, res) => {
+  try {
+    const parsed = bulkBusinessSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Nada para restaurar.' });
+    const restored = await bulkRestoreBusinesses({ ids: parsed.data.ids, isDemo: parsed.data.isDemo, actorId: req.profile!.id });
+    res.json({ restored });
+  } catch (error: unknown) {
+    res.status(500).json({ error: safeServerError(error, 'Erro ao restaurar empresas.') });
+  }
+});
 
 app.delete(
   '/api/businesses/:id',
@@ -3529,8 +3558,7 @@ app.get('/api/crm/leads', optionalAuthOrDemo, async (req: AuthRequest, res) => {
     const settings = await getOperatorSettings(req.profile?.id ?? null);
     res.json({ leads, stages: CRM_STAGES, settings });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Erro ao listar leads.';
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: safeServerError(error, 'Erro ao listar leads.') });
   }
 });
 

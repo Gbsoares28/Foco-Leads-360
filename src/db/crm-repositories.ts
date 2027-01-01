@@ -81,15 +81,29 @@ export async function listProspectingSearches(isDemo: boolean) {
 
 // ---- CRM / PAINEL DE LEADS ----
 
-let crmSoftDeleteEnsured = false;
-export async function ensureCrmSoftDeleteColumn() {
-  if (crmSoftDeleteEnsured) return;
-  await db.execute(sql`ALTER TABLE public.opportunities ADD COLUMN IF NOT EXISTS deleted_at timestamp`);
-  crmSoftDeleteEnsured = true;
+// deleted_at está declarado em schema.ts e é provisionado pelo drizzle-kit
+// (SQL_ADMIN_*) no republish. O runtime (SQL_USER) NÃO tem permissão de DDL:
+// o ALTER em runtime derrubava o Painel CRM inteiro ("Failed query: ALTER
+// TABLE public.opportunities...") e o quadro aparecia zerado. Aqui só
+// conferimos information_schema; nenhum DDL é tentado em runtime.
+let crmSoftDeleteChecked = false;
+export async function ensureCrmSoftDeleteColumn(): Promise<boolean> {
+  if (crmSoftDeleteChecked) return true;
+  try {
+    const result = await db.execute(sql`
+      select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = 'opportunities' and column_name = 'deleted_at'
+    `);
+    const found = ((result as { rows?: unknown[] }).rows || []).length > 0;
+    if (found) crmSoftDeleteChecked = true;
+    return found;
+  } catch {
+    return false;
+  }
 }
 
 export async function listCrmLeads(isDemo: boolean) {
-  await ensureCrmSoftDeleteColumn();
+  const hasDeletedAt = await ensureCrmSoftDeleteColumn();
   const rows = await db
     .select({
       id: opportunities.id,
@@ -122,7 +136,7 @@ export async function listCrmLeads(isDemo: boolean) {
     .from(opportunities)
     .innerJoin(businesses, eq(opportunities.businessId, businesses.id))
     .leftJoin(minisites, eq(opportunities.minisiteId, minisites.id))
-    .where(and(eq(opportunities.isDemo, isDemo), isNull(opportunities.deletedAt)))
+    .where(hasDeletedAt ? and(eq(opportunities.isDemo, isDemo), isNull(opportunities.deletedAt), isNull(businesses.deletedAt)) : eq(opportunities.isDemo, isDemo))
     .orderBy(desc(opportunities.updatedAt));
 
   return rows;

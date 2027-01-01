@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, ne, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   auditLogs,
@@ -547,7 +547,7 @@ export async function getMinisiteDetail(params: {
 
 export async function listBusinesses(params: { isDemo: boolean; search?: string }) {
   try {
-    const conditions = [eq(businesses.isDemo, params.isDemo)];
+    const conditions = [eq(businesses.isDemo, params.isDemo), isNull(businesses.deletedAt)];
     if (params.search && params.search.trim() !== '') {
       const q = `%${params.search.trim()}%`;
       const cond = or(
@@ -709,9 +709,11 @@ export async function updateBusinessRecord(params: {
   return updated ?? null;
 }
 
+// Exclusão lógica de empresa: some das listas/CRM, mas minisites (inclusive
+// publicados), QR Codes e acessos são preservados. Desfazer = restaurar.
 export async function deleteBusinessRecord(params: { businessId: number; actorId: number }) {
   const existing = await getBusinessById(params.businessId);
-  if (!existing) return null;
+  if (!existing || existing.deletedAt) return null;
 
   const linked = await db
     .select({ total: count() })
@@ -719,15 +721,66 @@ export async function deleteBusinessRecord(params: { businessId: number; actorId
     .where(eq(minisites.businessId, params.businessId));
   const minisiteCount = Number(linked[0]?.total || 0);
 
-  await db.delete(businesses).where(eq(businesses.id, params.businessId));
+  await db.update(businesses).set({ deletedAt: new Date(), updatedAt: new Date() })
+    .where(eq(businesses.id, params.businessId));
   await db.insert(auditLogs).values({
     actorId: params.actorId,
     action: 'business.deleted',
     entityType: 'business',
     entityId: String(params.businessId),
-    metadata: { name: existing.name, minisiteCount },
+    metadata: { name: existing.name, minisiteCount, softDelete: true },
   });
   return { business: existing, minisiteCount };
+}
+
+export interface BulkDeleteResult {
+  id: number; name: string; ok: boolean; minisiteCount: number; publishedCount: number; error?: string;
+}
+
+export async function bulkDeleteBusinesses(params: {
+  ids: number[]; isDemo: boolean; actorId: number;
+}): Promise<BulkDeleteResult[]> {
+  const ids = [...new Set(params.ids)].slice(0, 500);
+  const rows = ids.length
+    ? await db.select().from(businesses).where(and(inArray(businesses.id, ids), eq(businesses.isDemo, params.isDemo)))
+    : [];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const results: BulkDeleteResult[] = [];
+  for (const id of ids) {
+    const biz = byId.get(id);
+    if (!biz) { results.push({ id, name: `#${id}`, ok: false, minisiteCount: 0, publishedCount: 0, error: 'Empresa não encontrada nesta base.' }); continue; }
+    if (biz.deletedAt) { results.push({ id, name: biz.name, ok: false, minisiteCount: 0, publishedCount: 0, error: 'Já estava excluída.' }); continue; }
+    try {
+      const linked = await db.select({ status: minisites.status }).from(minisites).where(eq(minisites.businessId, id));
+      await db.update(businesses).set({ deletedAt: new Date(), updatedAt: new Date() }).where(eq(businesses.id, id));
+      await db.insert(auditLogs).values({
+        actorId: params.actorId, action: 'business.deleted', entityType: 'business',
+        entityId: String(id), metadata: { name: biz.name, minisiteCount: linked.length, softDelete: true, bulk: true },
+      });
+      results.push({ id, name: biz.name, ok: true, minisiteCount: linked.length, publishedCount: linked.filter((m) => m.status === 'publicado').length });
+    } catch {
+      results.push({ id, name: biz.name, ok: false, minisiteCount: 0, publishedCount: 0, error: 'Falha ao excluir; tente novamente.' });
+    }
+  }
+  return results;
+}
+
+export async function bulkRestoreBusinesses(params: {
+  ids: number[]; isDemo: boolean; actorId: number;
+}): Promise<number> {
+  const ids = [...new Set(params.ids)].slice(0, 500);
+  if (!ids.length) return 0;
+  const restored = await db.update(businesses)
+    .set({ deletedAt: null, updatedAt: new Date() })
+    .where(and(inArray(businesses.id, ids), eq(businesses.isDemo, params.isDemo)))
+    .returning({ id: businesses.id });
+  if (restored.length) {
+    await db.insert(auditLogs).values({
+      actorId: params.actorId, action: 'business.restored', entityType: 'business',
+      entityId: restored.map((r) => r.id).join(','), metadata: { count: restored.length, bulk: true },
+    });
+  }
+  return restored.length;
 }
 
 export async function createMinisiteRecord(params: {
