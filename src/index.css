@@ -120,3 +120,127 @@ button { white-space: normal; overflow-wrap: anywhere; }
   .crm-table tr { padding: 0.5rem 0; }
   .crm-table td { padding-top: 0.35rem; padding-bottom: 0.35rem; overflow-wrap: anywhere; }
 }
+
+/* ===== Escritório vivo — agentes blocky 3D (Central de Operações) ===== */
+.ev-scene {
+  position: relative; overflow: hidden; border-radius: 28px;
+  border: 1px solid #DBEAFE; box-shadow: 0 24px 60px rgba(11,95,255,.14);
+  height: clamp(520px, 62vw, 640px);
+  background: linear-gradient(180deg,#BFE3FF 0%,#E8F4FF 30%,#F7E8C8 30.4%,#F0D9A8 100%);
+}
+.ev-windows { position: absolute; top: 14px; right: 16px; display: flex; gap: 8px; pointer-events: none; }
+.ev-window { position: relative; width: 92px; height: 104px; border: 4px solid rgba(255,255,255,.92); border-radius: 10px; overflow: hidden; background: linear-gradient(180deg,#BAE6FD,#F0F9FF); }
+.ev-building { position: absolute; bottom: 0; width: 16px; background: rgba(56,150,220,.45); border-radius: 4px 4px 0 0; }
+.ev-sun { position: absolute; top: 8px; right: 8px; width: 15px; height: 15px; border-radius: 50%; background: #FDE68A; }
+.ev-header { position: absolute; top: 16px; left: 16px; z-index: 220; max-width: min(430px, 78%); background: rgba(11,42,91,.94); color: #fff; border-radius: 16px; padding: 12px 16px; box-shadow: 0 12px 30px rgba(11,42,91,.3); }
+.ev-header h2 { font-weight: 800; font-size: 18px; line-height: 1.15; }
+.ev-header p { font-size: 12px; color: #BFDBFE; margin-top: 2px; }
+.ev-live-dot { color: #6EE7B7; }
+.ev-demo { color: #FDE68A !important; font-weight: 700; font-size: 11px !important; }
+.ev-floor { position: absolute; inset: 0; pointer-events: none; }
+.ev-rug { position: absolute; left: 3%; right: 3%; top: 33%; bottom: 4%; border-radius: 36px; border: 4px solid rgba(252,211,77,.85); background: linear-gradient(180deg, rgba(29,111,224,.92), rgba(21,84,196,.95)); box-shadow: inset 0 18px 40px rgba(255,255,255,.14), inset 0 -24px 44px rgba(8,47,110,.35); transform: perspective(900px) rotateX(5deg); }
+.ev-cooler { position: absolute; left: 1.6%; top: 55%; width: 26px; height: 52px; border-radius: 6px; background: linear-gradient(180deg,#E0F2FE,#fff); border: 2px solid #BAE6FD; }
+.ev-cooler span { display: block; margin: 4px auto; width: 16px; height: 20px; border-radius: 8px 8px 4px 4px; background: #38BDF8; }
+.ev-cabinet { position: absolute; right: 1.6%; top: 53%; width: 34px; height: 62px; border-radius: 6px; background: #94A3B8; border: 2px solid #64748B; padding: 4px; display: grid; gap: 4px; }
+.ev-cabinet span { background: #CBD5E1; border-radius: 3px; box-shadow: inset 0 -3px 0 rgba(100,116,139,.5); }
+.ev-plant { position: absolute; right: 2.4%; bottom: 5%; width: 30px; height: 26px; background: #B45309; border-radius: 4px 4px 10px 10px; }
+.ev-plant span { position: absolute; left: 50%; bottom: 18px; width: 8px; height: 34px; margin-left: -4px; background: #16A34A; border-radius: 8px; box-shadow: -13px 8px 0 -1px #22C55E, 13px 8px 0 -1px #15803D, 0 -8px 0 -1px #4ADE80; }
+
+.ev-desk { position: absolute; transform: translate(-50%,-50%); width: 150px; background: transparent; border: 0; cursor: pointer; padding: 0; text-align: center; }
+.ev-desk-label { position: relative; z-index: 3; display: inline-block; white-space: nowrap; background: #0B1F3A; color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 3px 10px; box-shadow: 0 6px 14px rgba(11,31,58,.35); }
+.ev-desk-label em { font-style: normal; font-weight: 400; color: #BFDBFE; }
+.ev-monitor { display: flex; align-items: center; justify-content: center; width: 58px; height: 40px; margin: 8px 6px 0 auto; background: #1E293B; border: 2px solid #475569; border-radius: 7px; box-shadow: 4px 5px 0 rgba(15,23,42,.25); }
+.ev-monitor span { width: 46px; height: 28px; border-radius: 4px; }
+.ev-table { display: block; height: 12px; margin-top: 3px; border-radius: 4px; background: linear-gradient(180deg,#FEF3C7,#FCD34D); border: 1px solid #F59E0B; box-shadow: 0 10px 0 -4px rgba(120,72,20,.55), 0 16px 18px rgba(8,47,110,.35); }
+.ev-chair { display: block; width: 34px; height: 10px; margin: 14px auto 0 8px; border-radius: 6px; background: #334155; box-shadow: 0 8px 0 -3px #1E293B; }
+.ev-desk-status { display: block; margin-top: 12px; font-size: 11px; font-weight: 700; text-shadow: 0 1px 0 rgba(255,255,255,.65); }
+.ev-desk-task { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 26px; font-size: 11px; color: #EFF6FF; text-shadow: 0 1px 2px rgba(8,47,110,.6); }
+
+.ev-person-wrap { position: absolute; transform: translate(-50%,-100%); background: transparent; border: 0; padding: 0; cursor: pointer; transition-property: left, top; transition-timing-function: linear; }
+.ev-name-tag { position: absolute; left: 50%; bottom: calc(100% + 34px); transform: translateX(-50%); white-space: nowrap; background: rgba(11,31,58,.92); color: #fff; font-size: 10.5px; font-weight: 700; border-radius: 999px; padding: 2px 8px; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 5px 12px rgba(11,31,58,.35); pointer-events: none; }
+.ev-name-tag i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.ev-bubble { position: absolute; left: 58%; bottom: calc(100% + 52px); white-space: nowrap; background: #fff; color: #0B1F3A; font-size: 10.5px; font-weight: 600; border-radius: 10px; padding: 3px 8px; box-shadow: 0 6px 16px rgba(11,31,58,.25); pointer-events: none; animation: ev-bob 1.6s ease-in-out infinite; }
+@keyframes ev-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+
+/* Personagem blocky: blocos com face, lateral e topo (profundidade 3D) */
+.ev-person { position: relative; display: block; width: 46px; height: 78px; transform-origin: 50% 100%; scale: var(--ev-depth, 1); filter: drop-shadow(3px 5px 3px rgba(8,47,110,.35)); }
+.ev-shadow { position: absolute; left: 50%; bottom: -5px; width: 42px; height: 10px; transform: translateX(-50%); border-radius: 50%; background: rgba(8,47,110,.35); }
+.ev-head { position: absolute; left: 50%; top: 0; width: 30px; height: 28px; margin-left: -15px; background: linear-gradient(135deg,#FFD9A8,#F2B879); border-radius: 5px; box-shadow: inset -7px 0 0 rgba(160,90,30,.28), inset 0 6px 0 rgba(255,255,255,.35); z-index: 4; animation: ev-head 3.4s ease-in-out infinite; }
+.ev-hair { position: absolute; left: -1px; right: -1px; top: -3px; height: 10px; border-radius: 5px 5px 2px 2px; background: var(--ev-color); box-shadow: inset -7px 0 0 rgba(0,0,0,.22); }
+.ev-eye { position: absolute; top: 13px; width: 4px; height: 6px; border-radius: 2px; background: #1F2937; }
+.ev-eye-l { left: 7px; } .ev-eye-r { right: 7px; }
+.ev-mouth { position: absolute; left: 50%; top: 21px; width: 10px; height: 5px; margin-left: -5px; border-bottom: 3px solid #9A3412; border-radius: 0 0 8px 8px; }
+@keyframes ev-head { 0%,100% { transform: rotate(-2deg); } 50% { transform: rotate(2.5deg) translateY(1px); } }
+.ev-torso { position: absolute; left: 50%; top: 29px; width: 34px; height: 27px; margin-left: -17px; background: var(--ev-color); border-radius: 5px; box-shadow: inset -9px 0 0 rgba(0,0,0,.24), inset 0 6px 0 rgba(255,255,255,.28); z-index: 3; display: flex; align-items: center; justify-content: center; }
+.ev-badge { background: rgba(255,255,255,.92); color: #0B1F3A; font-size: 9px; font-weight: 800; border-radius: 4px; padding: 1px 4px; }
+.ev-arm { position: absolute; top: 30px; width: 10px; height: 26px; border-radius: 4px; background: var(--ev-color); box-shadow: inset -3px 0 0 rgba(0,0,0,.25), inset 0 -8px 0 #F2B879; transform-origin: 50% 4px; z-index: 2; }
+.ev-arm-l { left: 0; } .ev-arm-r { right: 0; }
+.ev-leg { position: absolute; top: 55px; width: 13px; height: 23px; border-radius: 3px; background: #1E3A5F; box-shadow: inset -4px 0 0 rgba(0,0,0,.3), inset 0 -6px 0 #0F172A; transform-origin: 50% 3px; z-index: 1; }
+.ev-leg-l { left: 7px; } .ev-leg-r { right: 7px; }
+.ev-prop { position: absolute; z-index: 6; }
+.ev-prop-phone { right: -4px; top: 8px; width: 9px; height: 17px; border-radius: 3px; background: #111827; border: 1.5px solid #4B5563; transform: rotate(14deg); }
+.ev-prop-smart { left: 50%; top: 44px; width: 15px; height: 24px; margin-left: -7px; border-radius: 3px; background: #111827; border: 2px solid #4B5563; box-shadow: inset 0 0 0 2px #7DD3FC; transform: rotate(-6deg); }
+.ev-prop-papers { left: 50%; top: 46px; width: 30px; height: 20px; margin-left: -15px; background: #fff; border: 1.5px solid #CBD5E1; border-radius: 2px; box-shadow: 3px 3px 0 #E2E8F0, inset 0 5px 0 #DBEAFE, inset 0 10px 0 #EFF6FF; transform: rotate(-4deg); }
+.ev-prop-folder { right: -8px; top: 40px; width: 20px; height: 15px; background: #F59E0B; border-radius: 2px; box-shadow: inset 0 4px 0 #FBBF24; transform: rotate(8deg); }
+.ev-alert { position: absolute; right: -8px; top: -14px; width: 17px; height: 17px; border-radius: 50%; background: #DC2626; color: #fff; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; animation: ev-bob 1s ease-in-out infinite; z-index: 7; }
+.ev-zzz { position: absolute; right: -12px; top: -12px; color: #475569; font-size: 12px; font-weight: 800; animation: ev-bob 2.4s ease-in-out infinite; z-index: 7; }
+.ev-party { position: absolute; left: 50%; top: -18px; transform: translateX(-50%); color: #F59E0B; font-size: 13px; letter-spacing: 4px; z-index: 7; }
+
+/* Sentado na estação */
+.ev-seated .ev-leg-l { transform: rotate(72deg); }
+.ev-seated .ev-leg-r { transform: rotate(72deg); }
+.ev-seated { animation: ev-sit-bob 2.8s ease-in-out infinite; }
+@keyframes ev-sit-bob { 0%,100% { translate: 0 0; } 50% { translate: 0 -1.5px; } }
+/* Digitando no PC */
+.ev-pc .ev-arm-l { animation: ev-type .34s ease-in-out infinite alternate; }
+.ev-pc .ev-arm-r { animation: ev-type .34s ease-in-out infinite alternate-reverse; }
+@keyframes ev-type { from { transform: rotate(-52deg); } to { transform: rotate(-68deg); } }
+/* Telefone na orelha + gesto com a outra mão */
+.ev-telefone .ev-arm-r { transform: rotate(-158deg); }
+.ev-telefone .ev-arm-l { animation: ev-gesture 1.1s ease-in-out infinite; }
+.ev-telefone .ev-head { animation: ev-nod 1.3s ease-in-out infinite; }
+@keyframes ev-gesture { 0%,100% { transform: rotate(-18deg); } 50% { transform: rotate(-52deg); } }
+@keyframes ev-nod { 0%,100% { transform: rotate(4deg); } 50% { transform: rotate(8deg) translateY(1.5px); } }
+/* Smartphone com as duas mãos, cabeça baixa */
+.ev-smartphone .ev-arm-l { transform: rotate(-48deg); }
+.ev-smartphone .ev-arm-r { transform: rotate(48deg) scaleX(-1); }
+.ev-smartphone .ev-head { animation: none; transform: rotate(7deg) translateY(2px); }
+/* Arquivos: folheando papéis */
+.ev-arquivos .ev-arm-l { transform: rotate(-42deg); }
+.ev-arquivos .ev-arm-r { animation: ev-flip .8s ease-in-out infinite; }
+@keyframes ev-flip { 0%,100% { transform: rotate(-30deg); } 50% { transform: rotate(-64deg); } }
+/* Caminhando pelo escritório */
+.ev-caminhando { animation: ev-walk-bob .42s ease-in-out infinite; }
+.ev-caminhando .ev-leg-l { animation: ev-swing .42s ease-in-out infinite alternate; }
+.ev-caminhando .ev-leg-r { animation: ev-swing .42s ease-in-out infinite alternate-reverse; }
+.ev-caminhando .ev-arm-l { animation: ev-swing .42s ease-in-out infinite alternate-reverse; }
+.ev-caminhando .ev-arm-r { animation: ev-swing .42s ease-in-out infinite alternate; }
+@keyframes ev-swing { from { transform: rotate(-30deg); } to { transform: rotate(30deg); } }
+@keyframes ev-walk-bob { 0%,100% { translate: 0 0; } 50% { translate: 0 -3.5px; } }
+/* Aguardando / bloqueado / pausado / comemorando */
+.ev-parado .ev-arm-l, .ev-parado .ev-arm-r { transform: rotate(-8deg); }
+.ev-parado .ev-head { animation: ev-look 2.6s ease-in-out infinite; }
+@keyframes ev-look { 0%,100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+.ev-bloqueado { animation: none; filter: saturate(.55) drop-shadow(3px 5px 3px rgba(8,47,110,.35)); }
+.ev-bloqueado .ev-head { animation: none; transform: rotate(-5deg) translateY(2px); }
+.ev-pausado { animation: none; }
+.ev-pausado .ev-head { animation: none; transform: rotate(9deg) translateY(3px); }
+.ev-comemorando { animation: ev-jump .5s ease-in-out 6; }
+.ev-comemorando .ev-arm-l { transform: rotate(-165deg); }
+.ev-comemorando .ev-arm-r { transform: rotate(165deg); }
+@keyframes ev-jump { 0%,100% { translate: 0 0; } 50% { translate: 0 -11px; } }
+
+@media (max-width: 760px) {
+  .ev-scene { height: 600px; }
+  .ev-window { display: none; }
+  .ev-desk { width: 104px; }
+  .ev-desk-label { font-size: 10px; }
+  .ev-monitor { width: 44px; height: 31px; }
+  .ev-monitor span { width: 34px; height: 21px; }
+  .ev-person { width: 38px; height: 66px; }
+  .ev-desk-task { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ev-person, .ev-person *, .ev-bubble { animation: none !important; }
+  .ev-person-wrap { transition: none !important; }
+}

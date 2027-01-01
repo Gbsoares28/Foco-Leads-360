@@ -6,6 +6,7 @@ import {
   deriveContractStatus, formatBRL, isInRenewalQueue, type AgentStatus,
 } from '../lib/central-operacoes';
 import { PLANS } from '../lib/plans';
+import { EscritorioVivo } from '../components/EscritorioVivo';
 
 type Rec = Record<string, any>;
 interface CentralState {
@@ -158,63 +159,10 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
 
   const office = (
     <div>
-      {/* Cena do escritório — referência visual do vídeo, identidade LinkFoco */}
-      <div className="relative overflow-hidden rounded-[28px] border border-blue-100 shadow-[0_24px_60px_rgba(11,95,255,.14)]"
-        style={{ background: 'linear-gradient(180deg,#BFE3FF 0%,#E8F4FF 34%,#F7E8C8 34.2%,#F3DFAE 100%)' }}>
-        {/* janelas com cidade */}
-        <div className="absolute top-4 right-4 left-4 sm:left-auto flex gap-2 opacity-90 pointer-events-none">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="hidden md:block w-24 h-28 rounded-lg border-4 border-white/90 bg-gradient-to-b from-sky-200 to-sky-50 relative overflow-hidden">
-              <div className="absolute bottom-0 left-1 w-4 h-12 bg-sky-300/70 rounded-t" />
-              <div className="absolute bottom-0 left-7 w-5 h-16 bg-sky-400/50 rounded-t" />
-              <div className="absolute bottom-0 right-1 w-4 h-10 bg-sky-300/70 rounded-t" />
-              <div className="absolute top-2 right-2 w-4 h-4 rounded-full bg-amber-200" />
-            </div>
-          ))}
-        </div>
-        <div className="relative p-4 sm:p-6">
-          <div className="inline-block rounded-2xl bg-[#0B2A5B]/92 text-white px-4 py-3 shadow-lg max-w-md">
-            <h2 className="font-extrabold text-lg leading-tight">Escritório dos agentes</h2>
-            <p className="text-xs text-blue-100 mt-0.5">
-              <span className="text-emerald-300">●</span> {agents.length} agentes no escritório · {working} trabalhando · {paused} em pausa · toque num agente para ver a função dele
-            </p>
-            {effectiveDemo && <p className="text-[11px] mt-1 text-amber-200 font-semibold">Demonstração — dados isolados da base real</p>}
-          </div>
-
-          {/* tapete + estações */}
-          <div className="mt-8 mx-auto max-w-4xl rounded-[36px] border-4 border-amber-300/80 bg-[#1D6FE0]/90 p-4 sm:p-6 shadow-inner"
-            style={{ transform: 'perspective(900px) rotateX(6deg)' }}>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              {agents.map((agent) => (
-                <button key={agent.id} onClick={() => setSelectedAgent(agent)}
-                  className="group relative rounded-2xl bg-white/95 p-3 pt-7 text-left shadow hover:-translate-y-0.5 transition cursor-pointer">
-                  <span className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0B1F3A] text-white text-[11px] font-bold px-2.5 py-1 shadow">
-                    {agent.name} <span className="font-normal text-blue-200">· {agent.role.split(' e ')[0]}</span>
-                  </span>
-                  <div className="flex items-end justify-center gap-2">
-                    <div className="relative">
-                      <div className="w-12 h-12 rounded-full flex items-center justify-center text-white font-extrabold shadow" style={{ background: agent.color }}>
-                        {initials(String(agent.name))}
-                      </div>
-                      <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white" style={{ background: STATUS_DOT[String(agent.status)] || '#94A3B8' }} />
-                    </div>
-                    {/* mesa + monitor */}
-                    <div className="flex flex-col items-center">
-                      <div className="w-12 h-8 rounded-md bg-slate-800 border-2 border-slate-600 flex items-center justify-center">
-                        <div className="w-9 h-5 rounded-sm" style={{ background: `linear-gradient(135deg, ${agent.color}, #7DD3FC)` }} />
-                      </div>
-                      <div className="w-16 h-2 rounded bg-amber-100 border border-amber-200 mt-0.5" />
-                    </div>
-                  </div>
-                  <p className="mt-2 text-center text-[11px] font-semibold" style={{ color: STATUS_DOT[String(agent.status)] }}>
-                    {AGENT_STATUS_LABELS[agent.status as AgentStatus] || agent.status}
-                  </p>
-                  <p className="text-center text-[11px] text-slate-500 line-clamp-2 min-h-7">{agent.currentTask || agent.nextStep || agent.desk}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-
+      {/* Escritório vivo: agentes blocky 3D trabalhando e circulando */}
+      <EscritorioVivo agents={agents} events={state?.events || []} demo={effectiveDemo} onSelect={setSelectedAgent} />
+      <div className="relative overflow-hidden rounded-[28px] border border-blue-100 mt-0" style={{ background: 'linear-gradient(180deg,#F7E8C8,#F3DFAE)' }}>
+        <div className="relative p-4 sm:p-5 pt-3">
           {/* faixa inferior de agentes */}
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             {agents.map((agent) => (
