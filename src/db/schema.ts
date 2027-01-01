@@ -337,7 +337,8 @@ export const mediaAssets = pgTable('media_assets', {
 // é dele que o banco de produção é provisionado/atualizado (drizzle-kit com
 // SQL_ADMIN_*); o usuário de runtime (SQL_USER) não tem permissão de DDL,
 // então criar tabela em tempo de execução falha em produção. O ensure em
-// social-repositories.ts é só rede de segurança para ambiente local.
+// Tabelas preservadas após a remoção do Social Selling (2027-01-01):
+// dados já gravados ficam no banco, sem interface nem rotas ativas.
 const socialCommonColumns = {
   id: serial('id').primaryKey(),
   isDemo: boolean('is_demo').notNull().default(false),

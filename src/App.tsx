@@ -17,7 +17,6 @@ import { CrmPipelineView } from './views/CrmPipelineView';
 import { QrCodesView } from './views/QrCodesView';
 import { ScriptsView } from './views/ScriptsView';
 import { ConfiguracoesView } from './views/ConfiguracoesView';
-import { SocialSellingView } from './views/SocialSellingView';
 import { InstallAppView } from './views/InstallAppView';
 import { extractPublicMinisiteSlugFromPath } from './lib/slug-utils';
 
@@ -249,9 +248,6 @@ function AppRouter() {
     }
     if (currentPath === '/diagnosticos') {
       return <DiagnosticosView onNavigate={navigate} />;
-    }
-    if (currentPath === '/social-selling') {
-      return <SocialSellingView onNavigate={navigate} />;
     }
     if (currentPath === '/crm') {
       return <CrmPipelineView onNavigate={navigate} />;
