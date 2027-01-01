@@ -44,6 +44,7 @@ export const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
       { path: '/', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/prospeccao', label: 'Buscar', icon: Search },
       { path: '/crm', label: 'Painel CRM', icon: Kanban },
+      { path: '/social-selling', label: 'Social Selling', icon: Sparkles },
       { path: '/minisites', label: 'Minisites', icon: Globe, primary: true },
       { path: '/criar-minisite', label: 'Criar minisite', icon: Sparkles },
       { path: '/empresas', label: 'Empresas', icon: Building2 },
