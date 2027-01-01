@@ -145,10 +145,6 @@
       "destination": "/index.html"
     },
     {
-      "source": "/social-selling",
-      "destination": "/index.html"
-    },
-    {
       "source": "/whatsapp",
       "destination": "/index.html"
     },
@@ -157,7 +153,7 @@
       "destination": "/index.html"
     },
     {
-      "source": "/:slug((?!api$|admin$|painel$|dashboard$|login$|logout$|auth$|signin$|signup$|register$|oauth$|callback$|assets$|uploads$|public$|static$|health$|q$|m$|demo$|site$|s$|linkfoco$|minisites$|minisite$|criar-minisite$|prospeccao$|crm$|qr-codes$|qrcodes$|scripts$|configuracoes$|config$|empresas$|equipe$|logs$|diagnosticos$|propostas$|whatsapp$|fluxos$|agenda$|projetos$|clientes$|cobrancas$|relatorios$|integracoes$|ajuda$|social-selling$|instalar$)[a-z0-9-]{3,64})",
+      "source": "/:slug((?!api$|admin$|painel$|dashboard$|login$|logout$|auth$|signin$|signup$|register$|oauth$|callback$|assets$|uploads$|public$|static$|health$|q$|m$|demo$|site$|s$|linkfoco$|minisites$|minisite$|criar-minisite$|prospeccao$|crm$|qr-codes$|qrcodes$|scripts$|configuracoes$|config$|empresas$|equipe$|logs$|diagnosticos$|propostas$|whatsapp$|fluxos$|agenda$|projetos$|clientes$|cobrancas$|relatorios$|integracoes$|ajuda$|instalar$)[a-z0-9-]{3,64})",
       "destination": "/api/minisite-html?slug=:slug"
     }
   ],
