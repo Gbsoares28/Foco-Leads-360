@@ -138,7 +138,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
             const biz = (state?.businesses || []).find((b) => String(b.id) === forms.taskBusiness);
             await act({ action: 'delegar', agentKey: selectedAgent.agentKey, title: forms.taskTitle, businessId: biz?.id || null, businessName: biz?.name || '' });
             set('taskTitle', ''); setSelectedAgent(null);
-          }}><Send className="w-4 h-4" /> Delegar</button>
+          }}><Send className="w-4 h-4" /> Delegar e executar</button>
         </div>
         <div className="mt-5 border-t border-slate-100 pt-4">
           <h4 className="text-sm font-bold text-[#0B1F3A]">Histórico do agente</h4>
@@ -261,9 +261,32 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
           <h3 className="font-bold text-[#0B1F3A] mt-5">Tarefas abertas</h3>
           <div className="mt-2 space-y-2 max-h-56 overflow-y-auto">
             {(state?.tasks || []).filter((t) => t.status !== 'concluida').slice(0, 12).map((t) => (
-              <div key={t.id} className="text-[13px] bg-slate-50 rounded-xl p-2.5 flex items-start justify-between gap-2">
-                <span><strong>{t.title}</strong><br /><span className="text-slate-500">{t.agentKey} · {t.status}</span></span>
-                <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'concluir-tarefa', taskId: t.id, result: 'Concluída pelo dono na Central.' })}><CheckCircle2 className="w-3.5 h-3.5" /></button>
+              <div key={t.id} className="text-[13px] bg-slate-50 rounded-xl p-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span><strong>{t.title}</strong><br /><span className="text-slate-500">{t.agentKey} · {t.status === 'bloqueada' ? 'bloqueada' : t.status}</span></span>
+                  <span className="flex gap-1 shrink-0">
+                    <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'executar-tarefa', taskId: t.id })}>{t.status === 'bloqueada' ? 'Tentar de novo' : 'Executar agora'}</button>
+                    <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'concluir-tarefa', taskId: t.id, result: 'Concluída pelo dono na Central.' })}><CheckCircle2 className="w-3.5 h-3.5" /></button>
+                  </span>
+                </div>
+                {t.blockedReason && <p className="text-red-700 text-xs mt-1">{t.blockedReason}</p>}
+              </div>
+            ))}
+            {(state?.tasks || []).filter((t) => t.status === 'concluida' && Array.isArray(t.results)).slice(0, 3).map((t) => (
+              <div key={`r-${t.id}`} className="text-[13px] bg-emerald-50 border border-emerald-100 rounded-xl p-2.5">
+                <strong>{t.title}</strong>
+                <p className="text-slate-600 text-xs mt-0.5">{t.result}</p>
+                <div className="mt-1.5 space-y-1">
+                  {(t.results || []).map((r: Rec, i: number) => (
+                    <p key={i} className="text-xs text-slate-700">
+                      {r.qualified ? '✅' : '•'} <button className="font-semibold text-[#0B5FFF] cursor-pointer" onClick={() => { setSelectedBusiness(r.businessId); setTab('empresas'); }}>{r.name}</button>
+                      {r.duplicate ? ' (já estava na base)' : ''}{r.need ? ` — ${r.need}` : ''}
+                      {r.previewUrl && <> · <a className="text-[#0B5FFF] font-semibold" href={r.previewUrl} target="_blank" rel="noreferrer">prévia da página</a></>}
+                      {r.waLink && <> · <a className="text-emerald-700 font-semibold" href={r.waLink} target="_blank" rel="noreferrer">abordagem no WhatsApp</a></>}
+                      {r.error && <span className="text-red-700"> · erro: {r.error}</span>}
+                    </p>
+                  ))}
+                </div>
               </div>
             ))}
             {!(state?.tasks || []).some((t) => t.status !== 'concluida') && <p className="text-sm text-slate-400">Nenhuma tarefa aberta.</p>}
@@ -484,8 +507,58 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
           </label>
         ))}
       </div>
+      <div className="bg-white rounded-3xl border border-slate-200 p-4 lg:col-span-2">
+        <h3 className="font-bold text-[#0B1F3A]">Autonomia dos agentes</h3>
+        <p className="text-xs text-slate-500">Tarefa delegada executa na hora: Arthur pesquisa e qualifica, Aurora prepara a abordagem (envio manual), Jocélia cria a página rascunho e Monique deixa a proposta pronta. Publicação continua travada até aceite + versão aprovada + pagamento. Limite: 6 pesquisas autônomas a cada 10 minutos.</p>
+        <div className="grid sm:grid-cols-2 gap-2 mt-3 text-sm text-slate-700">
+          {([
+            ['enabled', 'Autonomia ligada'],
+            ['autoApproach', 'Aurora prepara abordagem automaticamente'],
+            ['autoCreateMinisite', 'Jocélia cria minisite rascunho automaticamente'],
+            ['autoProposal', 'Monique deixa proposta pronta'],
+          ] as const).map(([k, label]) => {
+            const current = forms[`auto-${k}`] !== undefined ? forms[`auto-${k}`] === '1' : (settings.autonomy || {})[k] !== false;
+            return (
+              <label key={k} className="flex items-center gap-2">
+                <input type="checkbox" checked={current} onChange={(e) => set(`auto-${k}`, e.target.checked ? '1' : '0')} /> {label}
+              </label>
+            );
+          })}
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={forms.schedulerEnabled !== undefined ? forms.schedulerEnabled === '1' : (settings.scheduler || {}).enabled !== false}
+              onChange={(e) => set('schedulerEnabled', e.target.checked ? '1' : '0')} />
+            Agendador com tudo fechado (Vercel Cron, 1x ao dia no plano gratuito)
+          </label>
+        </div>
+        <div className="grid sm:grid-cols-4 gap-2 mt-3">
+          <label className="text-xs font-semibold text-slate-600">Máx. empresas por pesquisa
+            <input type="number" min={1} max={20} className={inputCls} defaultValue={(settings.autonomy || {}).maxPerSearch || 10} onChange={(e) => set('auto-maxPerSearch', e.target.value)} /></label>
+          <label className="text-xs font-semibold text-slate-600">Máx. páginas criadas por execução
+            <input type="number" min={0} max={10} className={inputCls} defaultValue={(settings.autonomy || {}).maxMinisitesPerRun ?? 5} onChange={(e) => set('auto-maxMinisitesPerRun', e.target.value)} /></label>
+          <label className="text-xs font-semibold text-slate-600">Cidade padrão da pesquisa
+            <input className={inputCls} defaultValue={(settings.autonomy || {}).city || 'Rio de Janeiro'} onChange={(e) => set('auto-city', e.target.value)} /></label>
+          <label className="text-xs font-semibold text-slate-600">UF
+            <input className={inputCls} defaultValue={(settings.autonomy || {}).state || 'RJ'} onChange={(e) => set('auto-state', e.target.value)} /></label>
+        </div>
+        <p className="text-xs text-slate-500 mt-3">
+          Agendador: {(settings.scheduler || {}).enabled === false ? 'desligado' : 'ligado'} · última execução: {fmtDate((settings.scheduler || {}).lastRunAt)}
+          {(settings.scheduler || {}).lastResult ? ` · ${(settings.scheduler || {}).lastResult}` : ''} · próxima: diária às 09h (horário de Brasília), se o segredo estiver configurado.
+        </p>
+      </div>
       <button className={btnCls} disabled={busy} onClick={() => act({
         action: 'salvar-configuracoes',
+        schedulerEnabled: forms.schedulerEnabled !== undefined ? forms.schedulerEnabled === '1' : (settings.scheduler || {}).enabled !== false,
+        autonomy: {
+          ...(settings.autonomy || {}),
+          enabled: forms['auto-enabled'] !== undefined ? forms['auto-enabled'] === '1' : (settings.autonomy || {}).enabled !== false,
+          autoApproach: forms['auto-autoApproach'] !== undefined ? forms['auto-autoApproach'] === '1' : (settings.autonomy || {}).autoApproach !== false,
+          autoCreateMinisite: forms['auto-autoCreateMinisite'] !== undefined ? forms['auto-autoCreateMinisite'] === '1' : (settings.autonomy || {}).autoCreateMinisite !== false,
+          autoProposal: forms['auto-autoProposal'] !== undefined ? forms['auto-autoProposal'] === '1' : (settings.autonomy || {}).autoProposal !== false,
+          maxPerSearch: Number(forms['auto-maxPerSearch']) || (settings.autonomy || {}).maxPerSearch || 10,
+          maxMinisitesPerRun: forms['auto-maxMinisitesPerRun'] !== undefined ? Number(forms['auto-maxMinisitesPerRun']) : ((settings.autonomy || {}).maxMinisitesPerRun ?? 5),
+          city: forms['auto-city'] || (settings.autonomy || {}).city || 'Rio de Janeiro',
+          state: forms['auto-state'] || (settings.autonomy || {}).state || 'RJ',
+        },
         criteria: {
           regions: (forms['crit-regions'] ?? ((settings.criteria || {}).regions || []).join(', ')).split(',').map((s) => s.trim()).filter(Boolean),
           segments: (forms['crit-segments'] ?? ((settings.criteria || {}).segments || []).join(', ')).split(',').map((s) => s.trim()).filter(Boolean),

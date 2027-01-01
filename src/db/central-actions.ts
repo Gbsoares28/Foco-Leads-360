@@ -10,6 +10,9 @@ import {
   type AgentKey, type Periodicity,
 } from '../lib/central-operacoes.ts';
 import { normalizePlanId } from '../lib/plans.ts';
+import { checkRenewals, executeTask, processPendingTasks } from './central-engine.ts';
+import { normalizeAutonomy } from '../lib/central-operacoes.ts';
+import crypto from 'crypto';
 
 interface Deps {
   requireAuth: express.RequestHandler;
@@ -34,7 +37,7 @@ export function centralIntegrations() {
     { id: 'infinitepay', name: 'InfinitePay Checkout Integrado', status: has('INFINITEPAY_HANDLE') ? 'em_teste' : 'bloqueada', detail: 'A página comercial usa o handle; no painel, Priscila cria o pedido e confirma só com registro oficial (referência/valor). Sem confirmação oficial, fica pendente com o motivo.', missing: has('INFINITEPAY_HANDLE') ? 'Webhook/consulta oficial ligados ao painel para confirmação automática.' : 'INFINITEPAY_HANDLE nos Secrets do backend + webhook/consulta oficial.' },
     { id: 'publicacao', name: 'Publicação LinkFoco', status: 'conectada', detail: 'Luis publica pelo processo atual (snapshot em linkfoco.vercel.app/:slug) com aceite + versão aprovada + pagamento confirmado.', missing: '' },
     { id: 'banco', name: 'Banco de dados', status: has('SQL_HOST', 'SQL_DB_NAME') ? 'conectada' : 'bloqueada', detail: 'Empresas, minisites, CRM e Central no mesmo Postgres, sem custo novo.', missing: has('SQL_HOST', 'SQL_DB_NAME') ? '' : 'Credenciais do banco no backend.' },
-    { id: 'painel-fechado', name: 'Execução com painel fechado', status: 'em_teste', detail: 'O backend no AI Studio mantém dados, publicação e registros; não há fila/agendador nem webhooks ligados — etapas que dependem de resposta, pagamento ou reunião avançam quando o evento é registrado na Central.', missing: 'Agendador/fila e webhooks (WhatsApp, InfinitePay, Calendar) no backend.' },
+    { id: 'painel-fechado', name: 'Execução com painel fechado (agendador)', status: has('CENTRAL_CRON_SECRET') ? 'conectada' : 'bloqueada', detail: 'Vercel Cron chama o backend periodicamente (plano gratuito: 1x ao dia) para processar tarefas pendentes, repasses e vencimentos. Na delegação e ao abrir a Central, a execução é imediata. Não é tempo real com tudo fechado.', missing: has('CENTRAL_CRON_SECRET') ? '' : 'Criar CENTRAL_CRON_SECRET (mesmo valor) nos Secrets do AI Studio e nas variáveis de ambiente da Vercel.' },
   ];
 }
 
@@ -57,6 +60,12 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
   app.get('/api/central', deps.optionalAuthOrDemo, async (req: Req, res) => {
     try {
       const isDemo = scope(req);
+      // Abrir a Central processa tarefas pendentes antigas (ex.: delegada
+      // antes do motor autônomo). Só com login ou sessão de demonstração.
+      if (req.profile || req.isDemoSession) {
+        await processPendingTasks({ isDemo, actorId: req.profile?.id ?? null, limit: 3 }).catch(() => undefined);
+        await checkRenewals(isDemo).catch(() => undefined);
+      }
       const state = await getCentralState(isDemo);
       res.json({ ...state, integrations: centralIntegrations(), isDemo });
     } catch (error) {
@@ -98,10 +107,21 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           if (!def) return res.status(400).json({ error: 'Agente inválido.' });
           const title = str(body.title, 300);
           if (!title) return res.status(400).json({ error: 'Descreva a tarefa.' });
-          await insertCentral('tasks', { isDemo, businessId, agentKey: key, status: 'pendente', payload: { title, businessName, notes: str(body.notes, 1000) } });
-          await setAgent(isDemo, key, { currentTask: title, businessName, nextStep: 'Tarefa delegada pelo dono' }, 'executando');
+          const task = await insertCentral('tasks', { isDemo, businessId, agentKey: key, status: 'pendente', payload: { title, businessName, notes: str(body.notes, 1000) } });
+          await setAgent(isDemo, key, { currentTask: title, businessName, nextStep: 'Executando agora' }, 'executando');
           await logCentralEvent({ isDemo, businessId, agentKey: key, action: 'Tarefa delegada', result: title });
-          break;
+          const run = await executeTask({ isDemo, actorId: req.profile?.id ?? null, task });
+          const fresh = await getCentralState(isDemo);
+          return res.json({ ok: true, message: run.summary, taskStatus: run.status, ...fresh, integrations: centralIntegrations(), isDemo });
+        }
+        case 'executar-tarefa': {
+          const task = await getCentral('tasks', num(body.taskId), isDemo);
+          if (!task) return res.status(404).json({ error: 'Tarefa não encontrada.' });
+          if (task.status === 'concluida') return res.json({ ok: true, message: 'Tarefa já concluída; nada foi reexecutado.' });
+          await updateCentral('tasks', task.id, isDemo, { status: 'pendente' });
+          const run = await executeTask({ isDemo, actorId: req.profile?.id ?? null, task: { ...task, status: 'pendente' } });
+          const fresh = await getCentralState(isDemo);
+          return res.json({ ok: true, message: run.summary, taskStatus: run.status, ...fresh, integrations: centralIntegrations(), isDemo });
         }
         case 'concluir-tarefa': {
           const task = await getCentral('tasks', num(body.taskId), isDemo);
@@ -117,6 +137,8 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
             criteria: body.criteria || settings.criteria,
             commercialSheet: body.commercialSheet || settings.commercialSheet,
             renewalLeadDays: Math.max(1, Math.min(90, num(body.renewalLeadDays) || 7)),
+            autonomy: normalizeAutonomy(body.autonomy ?? settings.autonomy),
+            scheduler: { ...(settings.scheduler as object || {}), enabled: body.schedulerEnabled === undefined ? (settings.scheduler as { enabled?: boolean } | undefined)?.enabled !== false : body.schedulerEnabled === true },
           } });
           await logCentralEvent({ isDemo, agentKey: 'alice', action: 'Configurações da Central atualizadas', result: 'Critérios de qualificação, ficha comercial e antecedência de renovação salvos.' });
           break;
@@ -354,6 +376,44 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
       res.json({ ok: true, ...fresh, integrations: centralIntegrations(), isDemo, renewalLeadDays });
     } catch (error) {
       res.status(500).json({ error: deps.safeServerError(error, 'Erro na Central de Operações.') });
+    }
+  });
+
+  // Agendador (Vercel Cron → backend): processa pendentes/repasses/vencimentos
+  // com tudo fechado. Autenticado por segredo só no servidor
+  // (CENTRAL_CRON_SECRET nos Secrets do AI Studio e nas envs da Vercel).
+  // Idempotente e com lote limitado; cada execução fica registrada.
+  app.post('/api/central/cron', async (req: Req, res) => {
+    const secret = process.env.CENTRAL_CRON_SECRET?.trim();
+    if (!secret) return res.status(503).json({ error: 'Agendador não configurado: falta CENTRAL_CRON_SECRET no backend.' });
+    const provided = String(req.headers['x-central-cron-secret'] || '');
+    const a = Buffer.from(provided); const b = Buffer.from(secret);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ error: 'Segredo do agendador inválido.' });
+    }
+    try {
+      const results: Record<string, unknown> = {};
+      for (const isDemo of [false]) {
+        const state = await getCentralState(isDemo);
+        const scheduler = (state.settings?.scheduler || {}) as { enabled?: boolean };
+        if (scheduler.enabled === false) {
+          results[String(isDemo)] = { skipped: 'Agendador desligado nas Configurações da Central.' };
+          continue;
+        }
+        const run = await processPendingTasks({ isDemo, actorId: null, limit: 3 });
+        const renewals = await checkRenewals(isDemo);
+        const summary = `${run.processed} tarefa(s) processada(s); ${renewals.due} vencimento(s) na fila.`;
+        if (state.settings?.id) {
+          await updateCentral('settings', state.settings.id, isDemo, { payload: {
+            scheduler: { enabled: true, lastRunAt: new Date().toISOString(), lastResult: summary },
+          } });
+        }
+        await logCentralEvent({ isDemo, agentKey: 'alice', action: 'Execução do agendador', result: summary });
+        results[String(isDemo)] = { processed: run.processed, renewalsDue: renewals.due, summaries: run.summaries };
+      }
+      res.json({ ok: true, results });
+    } catch (error) {
+      res.status(500).json({ error: deps.safeServerError(error, 'Erro no agendador da Central.') });
     }
   });
 }
