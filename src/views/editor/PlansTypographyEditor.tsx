@@ -3,13 +3,13 @@ import QRCode from 'qrcode';
 import { CREDIT_DEFAULT_URL, FONT_STYLE_OPTIONS, resolveCreditUrl, type MinisiteSeo, type MinisiteTheme } from '../../lib/minisite-types';
 import { PLANS, TYPOGRAPHY_ROLES, metricsCsv, planDefinition, type PlanId } from '../../lib/plans';
 import { manualHoursConfig, type BusinessHoursConfig } from '../../lib/business-hours';
-import { generateSectionTexts } from '../../lib/section-texts';
+import { generateSectionTexts, resolveSectionTexts } from '../../lib/section-texts';
 import { buildQrArtSvg, QR_ART_TEMPLATES, type QrArtTemplate } from '../../lib/qr-art';
 
 const inputCls = 'w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs';
 const labelCls = 'block text-[11px] font-medium text-slate-600 mb-1';
 
-export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo, minisiteId, slug, apiFetch, businessName = '', businessCategory = '' }: {
+export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo, minisiteId, slug, apiFetch, businessName = '', businessCategory = '', sectionTextServices = [] }: {
   theme: MinisiteTheme;
   setTheme: (u: (t: MinisiteTheme) => MinisiteTheme) => void;
   markDirty: () => void;
@@ -17,7 +17,7 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
   setSeo: (u: (s: MinisiteSeo) => MinisiteSeo) => void;
   minisiteId: number; slug: string;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
-  businessName?: string; businessCategory?: string;
+  businessName?: string; businessCategory?: string; sectionTextServices?: string[];
 }) {
   const plan = planDefinition(theme.planId);
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
@@ -228,21 +228,44 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
         {hoursMsg && <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 break-words">{hoursMsg}</p>}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-        <h3 className="text-sm font-extrabold text-[#10253D]">Textos da seção de atalhos (específicos do negócio)</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <div><label className={labelCls}>Chamada curta</label>
-            <input className={inputCls} value={theme.sectionTexts?.tilesEyebrow || ''}
-              onChange={(e) => patch({ sectionTexts: { ...theme.sectionTexts, tilesEyebrow: e.target.value, manual: true } })} /></div>
-          <div><label className={labelCls}>Título</label>
-            <input className={inputCls} value={theme.sectionTexts?.tilesTitle || ''}
-              onChange={(e) => patch({ sectionTexts: { ...theme.sectionTexts, tilesTitle: e.target.value, manual: true } })} /></div>
-          <div><label className={labelCls}>Subtítulo (vazio oculta)</label>
-            <input className={inputCls} value={theme.sectionTexts?.tilesSubtitle || ''}
-              onChange={(e) => patch({ sectionTexts: { ...theme.sectionTexts, tilesSubtitle: e.target.value, manual: true } })} /></div>
-        </div>
+      <section id="editor-section-texts" className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <h3 className="text-sm font-extrabold text-[#10253D]">Texto da apresentação (chamada, título e subtítulo)</h3>
+        <p className="text-[11px] text-slate-500">É o texto exibido acima dos atalhos no minisite. A IA preenche pelos critérios do negócio; altere aqui quando quiser — sua edição manual é preservada e só muda se você regenerar.</p>
+        {(() => {
+          // Mostra o texto ATUAL exibido (gerado pela IA quando ainda não
+          // salvo), para ele editar em cima do que vê na prévia.
+          const resolved = resolveSectionTexts(theme.sectionTexts, {
+            name: businessName || slug,
+            category: businessCategory,
+            services: sectionTextServices,
+          });
+          const patchText = (partial: Record<string, string>) =>
+            patch({
+              sectionTexts: {
+                tilesEyebrow: resolved.tilesEyebrow,
+                tilesTitle: resolved.tilesTitle,
+                tilesSubtitle: resolved.tilesSubtitle,
+                generatedFrom: theme.sectionTexts?.generatedFrom,
+                ...partial,
+                manual: true,
+              },
+            });
+          return (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div><label className={labelCls}>Chamada curta</label>
+                <input data-editor-field="eyebrow" className={inputCls} value={resolved.tilesEyebrow}
+                  onChange={(e) => patchText({ tilesEyebrow: e.target.value })} /></div>
+              <div><label className={labelCls}>Título</label>
+                <input data-editor-field="title" className={inputCls} value={resolved.tilesTitle}
+                  onChange={(e) => patchText({ tilesTitle: e.target.value })} /></div>
+              <div><label className={labelCls}>Subtítulo (vazio oculta)</label>
+                <input data-editor-field="subtitle" className={inputCls} value={resolved.tilesSubtitle}
+                  onChange={(e) => patchText({ tilesSubtitle: e.target.value })} /></div>
+            </div>
+          );
+        })()}
         <button type="button"
-          onClick={() => patch({ sectionTexts: generateSectionTexts({ name: businessName || slug, category: businessCategory }) })}
+          onClick={() => patch({ sectionTexts: generateSectionTexts({ name: businessName || slug, category: businessCategory, services: sectionTextServices }) })}
           className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer break-words">
           Regenerar textos a partir do negócio
         </button>

@@ -35,6 +35,7 @@ import { ResilientImage } from '../components/ResilientImage';
 import { planFeatures } from '../lib/plans';
 import { TilesPixSocialEditor, type ResearchField, type ResearchResult } from './editor/TilesPixSocialEditor';
 import { MediaPickerField } from './editor/MediaPickerField';
+import { blobToDataUrl, prepareImageForUpload, uploadSizeError } from '../lib/upload-media';
 import { PlansTypographyEditor } from './editor/PlansTypographyEditor';
 import { clearImageCacheForPlace, preloadImageBatch } from '../lib/image-cache';
 import {
@@ -152,7 +153,7 @@ export function MinisiteEditorPreview({
   minisiteId: number;
   onNavigate: (path: string) => void;
 }) {
-  const { apiFetch, profile, isDemoSession } = useAuth();
+  const { apiFetch, apiUploadMedia, profile, isDemoSession } = useAuth();
   const [minisite, setMinisite] = useState<EditorMinisiteDetail | null>(null);
   const [publicBaseUrl, setPublicBaseUrl] = useState(() => getConfiguredPublicBaseUrl());
   const [loading, setLoading] = useState(true);
@@ -188,6 +189,9 @@ export function MinisiteEditorPreview({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [draftSavedNotice, setDraftSavedNotice] = useState(false);
   const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
+  // Feedback do upload no próprio campo (logo/capa/...): antes o erro ia
+  // para o topo da página e o clique parecia não ter resposta.
+  const [uploadFeedback, setUploadFeedback] = useState<Record<string, { type: 'success' | 'error'; message: string }>>({});
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedChannelKey, setCopiedChannelKey] = useState<string | null>(null);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
@@ -439,37 +443,49 @@ export function MinisiteEditorPreview({
     onSuccess: (url: string, mime: string) => void,
     targetKey: string
   ) => {
+    const fail = (message: string) => {
+      setUploadFeedback((f) => ({ ...f, [targetKey]: { type: 'error', message } }));
+      setSaveError(message);
+    };
     if (isDemoSession || !profile) {
-      setSaveError('Entre com sua conta Google corporativa para enviar arquivos.');
+      fail('Entre com sua conta para enviar arquivos.');
       return;
     }
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4'];
-    if (!allowed.includes(file.type)) {
-      setSaveError('Use imagens JPG, PNG, WebP ou vídeo MP4.');
+    const sizeError = uploadSizeError(file.type, file.size);
+    if (sizeError) {
+      fail(sizeError);
       return;
     }
     setUploadingTarget(targetKey);
+    setUploadFeedback((f) => {
+      const next = { ...f };
+      delete next[targetKey];
+      return next;
+    });
     setSaveError(null);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Falha ao ler arquivo.'));
-        reader.readAsDataURL(file);
-      });
-
-      const uploaded = await apiFetch<{ url: string; mimeType: string }>('/api/uploads', {
-        method: 'POST',
-        body: JSON.stringify({
-          filename: file.name,
-          mimeType: file.type,
-          dataBase64: dataUrl,
-        }),
+      // Foto grande é reduzida no navegador; vídeo grande vai direto ao
+      // backend (apiUploadMedia), sem passar pelo limite do proxy.
+      const prepared = await prepareImageForUpload(file);
+      const dataUrl = await blobToDataUrl(prepared.blob);
+      const uploaded = await apiUploadMedia({
+        filename: prepared.filename,
+        mimeType: prepared.mimeType,
+        dataBase64: dataUrl,
       });
       onSuccess(uploaded.url, uploaded.mimeType);
       markDirty();
+      setUploadFeedback((f) => ({
+        ...f,
+        [targetKey]: {
+          type: 'success',
+          message: prepared.resized
+            ? 'Arquivo enviado (imagem reduzida para caber no envio). Prévia atualizada — salve para publicar.'
+            : 'Arquivo enviado. Prévia atualizada — salve para publicar.',
+        },
+      }));
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Erro no upload de mídia.');
+      fail(err instanceof Error ? err.message : 'Erro no upload de mídia. Tente de novo.');
     } finally {
       setUploadingTarget(null);
     }
@@ -1179,10 +1195,10 @@ export function MinisiteEditorPreview({
     window.setTimeout(() => setHighlightedBlock((cur) => (cur === index ? null : cur)), 2600);
     focusEditorElement(`[data-editor-block="${index}"]`, field);
   };
-  const goToSection = (id: string, tab: typeof activeTab = 'conteudo') => {
+  const goToSection = (id: string, tab: typeof activeTab = 'conteudo', field?: string) => {
     setActiveTab(tab);
     setMobilePane('editar');
-    focusEditorElement(`#${id}`);
+    focusEditorElement(`#${id}`, field);
   };
   const nthBlockIndex = (blockType: string, occurrence: number) => {
     let seen = -1;
@@ -1203,6 +1219,9 @@ export function MinisiteEditorPreview({
     if (kind === 'hero-badges') return goToSection('editor-open-badge');
     if (kind === 'hero-buttons' || kind === 'fixed-bar') return goToSection('editor-button-labels');
     if (kind === 'business-hours') return goToSection('editor-business-hours');
+    // Texto da seção de atalhos (chamada/título/subtítulo) vai para os
+    // campos de texto, não para os tiles/imagens ao lado.
+    if (kind === 'tiles-text') return goToSection('editor-section-texts', 'conteudo', a || 'title');
     if (kind === 'tiles') return goToSection('editor-tiles');
     if (kind === 'pix') return goToSection('editor-tiles');
     if (kind === 'credit') return goToSection('editor-credit');
@@ -1645,6 +1664,7 @@ export function MinisiteEditorPreview({
                           onClick={() => {
                             setTheme((t) => ({ ...t, logoImage: '' }));
                             markDirty();
+                            setUploadFeedback((f) => ({ ...f, logo: { type: 'success', message: 'Logo removida. Salve para publicar.' } }));
                           }}
                           className="text-xs text-slate-500 hover:text-red-600 cursor-pointer"
                         >
@@ -1675,6 +1695,7 @@ export function MinisiteEditorPreview({
                           className="hidden"
                           onChange={(e) => {
                             const f = e.target.files?.[0];
+                            e.target.value = '';
                             if (f) {
                               handleUploadFile(
                                 f,
@@ -1703,6 +1724,11 @@ export function MinisiteEditorPreview({
                       placeholder="Ou cole a URL da logo..."
                       ariaLabel="URL da logo ou escolher do acervo"
                     />
+                    {uploadFeedback['logo'] && (
+                      <p role="status" className={`text-[11px] font-medium ${uploadFeedback['logo'].type === 'success' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {uploadFeedback['logo'].message}
+                      </p>
+                    )}
                   </div>
 
                   {/* Capa (Foto ou Vídeo) */}
@@ -1715,6 +1741,7 @@ export function MinisiteEditorPreview({
                           onClick={() => {
                             setTheme((t) => ({ ...t, coverImage: '', coverVideo: '' }));
                             markDirty();
+                            setUploadFeedback((f) => ({ ...f, cover: { type: 'success', message: 'Capa removida. Salve para publicar.' } }));
                           }}
                           className="text-xs text-slate-500 hover:text-red-600 cursor-pointer"
                         >
@@ -1751,6 +1778,7 @@ export function MinisiteEditorPreview({
                           className="hidden"
                           onChange={(e) => {
                             const f = e.target.files?.[0];
+                            e.target.value = '';
                             if (f) {
                               handleUploadFile(
                                 f,
@@ -1787,6 +1815,11 @@ export function MinisiteEditorPreview({
                       placeholder="Ou cole a URL da imagem de capa..."
                       ariaLabel="URL da capa ou escolher foto/vídeo do acervo"
                     />
+                    {uploadFeedback['cover'] && (
+                      <p role="status" className={`text-[11px] font-medium ${uploadFeedback['cover'].type === 'success' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {uploadFeedback['cover'].message}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -2058,7 +2091,7 @@ export function MinisiteEditorPreview({
               </div>
 
               <div id="editor-credit">
-                <PlansTypographyEditor theme={theme} setTheme={setTheme} markDirty={markDirty} seo={seo} setSeo={setSeo} minisiteId={minisiteId} slug={slug || minisite.slug} apiFetch={apiFetch} businessName={businessProfile.name || minisite.title} businessCategory={businessProfile.category} />
+                <PlansTypographyEditor theme={theme} setTheme={setTheme} markDirty={markDirty} seo={seo} setSeo={setSeo} minisiteId={minisiteId} slug={slug || minisite.slug} apiFetch={apiFetch} businessName={businessProfile.name || minisite.title} businessCategory={businessProfile.category} sectionTextServices={blocks.filter((b) => b.blockType === 'produto_servico').map((b) => String((b.content as any)?.name || '')).filter(Boolean)} />
               </div>
 
               <div id="editor-tiles">
@@ -3088,6 +3121,7 @@ export function MinisiteEditorPreview({
                                     className="hidden"
                                     onChange={(e) => {
                                       const f = e.target.files?.[0];
+                            e.target.value = '';
                                       if (f) {
                                         handleUploadFile(
                                           f,
@@ -3224,6 +3258,7 @@ export function MinisiteEditorPreview({
                                     className="hidden"
                                     onChange={(e) => {
                                       const f = e.target.files?.[0];
+                            e.target.value = '';
                                       if (f) {
                                         handleUploadFile(
                                           f,
