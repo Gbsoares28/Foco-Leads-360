@@ -1,5 +1,4 @@
 export const ALLOWED_ADMIN_EMAIL = 'gabrieltreinadordeanimais@gmail.com';
-export const ALLOWED_ADMIN_PASSWORD = '100130';
 
 export type LoginValidationResult =
   | { ok: true; normalizedEmail: string }
@@ -36,14 +35,8 @@ export function validateAdminLoginAttempt(
     };
   }
 
-  if (rawPassword !== ALLOWED_ADMIN_PASSWORD) {
-    return {
-      ok: false,
-      reason: 'invalid_password',
-      error: 'Senha incorreta. Tentativa de acesso bloqueada.',
-    };
-  }
-
+  // A senha nunca é conferida no front nem embutida no código: quem valida
+  // é o backend (/api/auth/login), contra o Secret do servidor.
   return { ok: true, normalizedEmail };
 }
 

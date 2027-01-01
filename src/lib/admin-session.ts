@@ -2,7 +2,6 @@ import crypto from 'crypto';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import {
   ALLOWED_ADMIN_EMAIL,
-  ALLOWED_ADMIN_PASSWORD,
   normalizeAuthEmail,
   type LoginValidationResult,
 } from './auth-policy.ts';
@@ -49,6 +48,35 @@ function timingSafeTextEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+// Credencial do administrador: vive apenas nos Secrets do backend.
+// ADMIN_PASSWORD_HASH (preferencial): "scrypt:<saltHex>:<hashHex>".
+// ADMIN_PASSWORD: senha definida pelo administrador no cofre de Secrets.
+// Sem nenhum dos dois, o login falha fechado — nunca há senha no código.
+function verifyAdminPassword(rawPassword: string): boolean {
+  const hashSpec = process.env.ADMIN_PASSWORD_HASH?.trim();
+  if (hashSpec) {
+    const parts = hashSpec.split(':');
+    if (parts.length === 3 && parts[0] === 'scrypt') {
+      try {
+        const salt = Buffer.from(parts[1], 'hex');
+        const expected = Buffer.from(parts[2], 'hex');
+        if (salt.length > 0 && expected.length > 0) {
+          const derived = crypto.scryptSync(rawPassword, salt, expected.length);
+          return crypto.timingSafeEqual(derived, expected);
+        }
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  const secretPassword = process.env.ADMIN_PASSWORD;
+  if (secretPassword) {
+    return timingSafeTextEqual(rawPassword, secretPassword);
+  }
+  return false;
+}
+
 export function verifyAdminCredentialsServer(
   email: string,
   password: string
@@ -72,7 +100,7 @@ export function verifyAdminCredentialsServer(
     };
   }
 
-  if (!timingSafeTextEqual(rawPassword, ALLOWED_ADMIN_PASSWORD)) {
+  if (!verifyAdminPassword(rawPassword)) {
     return {
       ok: false,
       reason: 'invalid_password',

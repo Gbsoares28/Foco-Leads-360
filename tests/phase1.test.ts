@@ -192,29 +192,26 @@ import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' 
 import crypto from 'node:crypto';
 import { optionalAuthOrDemo, requireAuth } from '../src/middleware/auth.ts';
 
-test('Auth policy allows only gabrieltreinadordeanimais@gmail.com with exact password 100130', () => {
+test('Auth policy allows only the admin email; password is validated by the backend Secret', () => {
   assert.equal(ALLOWED_ADMIN_EMAIL, 'gabrieltreinadordeanimais@gmail.com');
   assert.equal(isAuthorizedAdminEmail('  GabrielTreinadorDeAnimais@gmail.com '), true);
   assert.equal(isAuthorizedAdminEmail('outro@gmail.com'), false);
   assert.equal(isAuthorizedAdminEmail(''), false);
 
-  const valid = validateAdminLoginAttempt('  GabrielTreinadorDeAnimais@gmail.com ', '100130');
+  const valid = validateAdminLoginAttempt('  GabrielTreinadorDeAnimais@gmail.com ', 'qualquer');
   assert.equal(valid.ok, true);
   if (valid.ok) {
     assert.equal(valid.normalizedEmail, 'gabrieltreinadordeanimais@gmail.com');
   }
 
-  const wrongEmail = validateAdminLoginAttempt('intruder@gmail.com', '100130');
+  const wrongEmail = validateAdminLoginAttempt('intruder@gmail.com', 'qualquer');
   assert.equal(wrongEmail.ok, false);
   if (!wrongEmail.ok) {
     assert.equal(wrongEmail.reason, 'email_not_allowed');
   }
 
-  const wrongPassword = validateAdminLoginAttempt('gabrieltreinadordeanimais@gmail.com', '999999');
-  assert.equal(wrongPassword.ok, false);
-  if (!wrongPassword.ok) {
-    assert.equal(wrongPassword.reason, 'invalid_password');
-  }
+  const anyPassword = validateAdminLoginAttempt('gabrieltreinadordeanimais@gmail.com', 'qualquer');
+  assert.equal(anyPassword.ok, true); // senha é conferida só no backend
 
   const emptyInput = validateAdminLoginAttempt('', '');
   assert.equal(emptyInput.ok, false);
@@ -253,10 +250,11 @@ test('Auth policy blocks Google OAuth and unauthorized Firebase providers even f
 });
 
 test('Server admin session verification and signed tokens allow only authorized admin and reject tampering', () => {
-  const okCred = verifyAdminCredentialsServer('  GabrielTreinadorDeAnimais@gmail.com ', '100130');
+  process.env.ADMIN_PASSWORD = 'senha-de-teste';
+  const okCred = verifyAdminCredentialsServer('  GabrielTreinadorDeAnimais@gmail.com ', 'senha-de-teste');
   assert.equal(okCred.ok, true);
 
-  const badEmail = verifyAdminCredentialsServer('outro@gmail.com', '100130');
+  const badEmail = verifyAdminCredentialsServer('outro@gmail.com', 'senha-de-teste');
   assert.equal(badEmail.ok, false);
 
   const badPass = verifyAdminCredentialsServer('gabrieltreinadordeanimais@gmail.com', '123456');
