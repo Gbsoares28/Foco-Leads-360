@@ -18,9 +18,11 @@ export function LoginScreen() {
       {/* Coluna Institucional */}
       <div className="lg:w-1/2 bg-[#10253D] text-white p-8 lg:p-16 flex flex-col justify-between">
         <div>
-          <div className="text-sm font-medium text-slate-300 tracking-wide">
-            Feed em Foco 360
-          </div>
+          <img
+            src="/brand/linkfoco-logo.svg"
+            alt="LinkFoco — Um produto da Feed em Foco 360"
+            className="w-72 max-w-full rounded-2xl object-contain bg-white p-3 shadow-sm"
+          />
           <h1 className="mt-6 text-3xl lg:text-4xl font-bold tracking-tight text-balance leading-tight">
             Foco Leads 360
           </h1>
@@ -52,7 +54,7 @@ export function LoginScreen() {
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-8">
           <h2 className="text-xl font-bold text-[#10253D]">Acessar painel interno</h2>
           <p className="mt-2 text-sm text-slate-600">
-            Entre com o e-mail e a senha do administrador autorizados no Firebase Authentication.
+            Entre com o e-mail e a senha do administrador autorizado.
           </p>
 
           {authError && (

@@ -126,13 +126,11 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
           onClick={() => handleNav('/')}
           className="text-left cursor-pointer focus:outline-none"
         >
-          <div className="flex items-center gap-2.5">
-            <img src="/brand/foco-leads-360-logo.png" alt="Foco Leads 360" className="h-9 w-9 rounded-xl object-contain bg-white p-1 shadow-sm" />
-            <div>
-              <div className="text-base font-bold tracking-tight text-white whitespace-nowrap">Foco Leads 360</div>
-              <div className="text-xs text-slate-400 whitespace-nowrap">Feed em Foco 360</div>
-            </div>
-          </div>
+          <img
+            src="/brand/linkfoco-logo.svg"
+            alt="LinkFoco — Um produto da Feed em Foco 360"
+            className="h-14 w-auto max-w-[210px] rounded-xl object-contain bg-white px-2 py-1 shadow-sm"
+          />
         </button>
         <button
           type="button"
