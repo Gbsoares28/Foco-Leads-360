@@ -26,6 +26,11 @@ import {
   WHATSAPP_SECRET_NAMES, WHATSAPP_WEBHOOK_URL,
 } from '../lib/central-integracoes.ts';
 import {
+  buildSalesFallbackReply, buildSalesPrompt, decideSalesReply,
+  extractPricesCents, mergeSalesMemory, pickExpression, validateSalesReply,
+  type SalesContextInput, type SalesDecision, type SalesLeadMemory,
+} from '../lib/sales-agent.ts';
+import {
   findZernioAccount, parseZernioWebhook, verifyZernioSignature,
   buildZernioSendRequest, sanitizeZernioApiKey,
   ZERNIO_ACCOUNTS_URL, ZERNIO_SECRET_NAMES, ZERNIO_WEBHOOK_URL,
@@ -400,15 +405,53 @@ interface ConversationContext {
   history: CentralRecord[];
 }
 
+interface SalesStructured {
+  version: string;
+  intents: string[];
+  primaryIntent: string;
+  stage: string;
+  stageLabel: string;
+  nextAction: string;
+  recommendedPlan: string;
+  scriptId: string;
+  sources: string[];
+  confidence: number;
+  smartName: SalesDecision['smartName'];
+  validations: { final: ReturnType<typeof validateSalesReply>; gemini?: ReturnType<typeof validateSalesReply> };
+  memory: SalesLeadMemory;
+}
+
 async function buildReply(params: {
   isDemo: boolean; conversation: CentralRecord; inboundText: string; ctx: ConversationContext;
-}): Promise<{ text: string; agentKey: string; action?: string }> {
+}): Promise<{ text: string; agentKey: string; action?: string; sales: SalesStructured }> {
   const { ctx } = params;
   const intent = detectIntent(params.inboundText);
   const agentKey = INTENT_AGENT[intent];
   const businessName = String(ctx.business?.name || params.conversation.contactName || 'sua empresa');
   const previewUrl = ctx.minisite ? `${PUBLIC_BASE}/demo/${ctx.minisite.slug}` : '';
-  const plansText = String(ctx.sheet.plansText || '');
+  const sourceMetadata = ((ctx.business as any)?.sourceMetadata || {}) as Record<string, unknown>;
+  const previousMemory = (params.conversation.salesMemory || null) as Partial<SalesLeadMemory> | null;
+  const salesInput: SalesContextInput = {
+    text: params.inboundText,
+    businessName: ctx.business ? businessName : '',
+    category: String((ctx.business as any)?.category || ''),
+    neighborhood: String((ctx.business as any)?.neighborhood || ''),
+    city: String((ctx.business as any)?.city || ''),
+    manualNameCorrection: (sourceMetadata.salesNameCorrection as any) || null,
+    previewUrl,
+    hasWebsite: Boolean((ctx.business as any)?.website),
+    hasInstagramOnly: Boolean((ctx.business as any)?.instagram) && !(ctx.business as any)?.website,
+    goodReviews: Number(sourceMetadata.rating || sourceMetadata.googleRating || 0) >= 4.5,
+    previewSent: Boolean(previousMemory?.linksSent?.some((l) => previewUrl && l.includes(previewUrl))),
+    hasContract: Boolean(ctx.contract),
+    isClient: Boolean(ctx.contract && String(ctx.contract.status) === 'ativo'),
+    historyCount: ctx.history.length,
+    memory: previousMemory,
+    currentPlan: ctx.contract ? normalizePlanId(ctx.contract.planId) : null,
+  };
+  const decision = decideSalesReply(salesInput);
+  const smart = decision.smartName;
+  const displayName = smart.neutral ? businessName : smart.communicationName;
   const slots = agendaSlots({
     agenda: ctx.agenda,
     busy: ctx.meetings.filter((m) => m.status === 'confirmada')
@@ -416,13 +459,75 @@ async function buildReply(params: {
     limit: 3,
   });
 
+  // Toda resposta, determinística ou do Gemini, passa pelo validador
+  // antes de sair. Se reprovar, cai para o script determinístico seguro.
+  const finalize = (
+    rawText: string,
+    replyAgent: string,
+    action?: string,
+    geminiValidation?: ReturnType<typeof validateSalesReply>,
+    checkoutUrl?: string,
+  ): { text: string; agentKey: string; action?: string; sales: SalesStructured } => {
+    const validatorCtx = {
+      smart, previewUrl, checkoutUrl,
+      orderAmountCents: ctx.order ? num(ctx.order.amountCents) : undefined,
+    };
+    let text = rawText;
+    let validation = validateSalesReply(text, validatorCtx);
+    if (!validation.ok) {
+      const fallback = buildSalesFallbackReply(decision, salesInput);
+      const fallbackValidation = validateSalesReply(fallback, validatorCtx);
+      if (fallbackValidation.ok) {
+        text = fallback;
+        validation = fallbackValidation;
+      } else {
+        // Nem o fallback passou: não envia nada e pausa para o Gabriel.
+        text = '';
+        validation = fallbackValidation;
+        action = 'validacao-bloqueou';
+      }
+    }
+    const memory = mergeSalesMemory(previousMemory, {
+      businessName: smart,
+      info: {
+        businessId: ctx.business?.id ?? null,
+        phone: String(params.conversation.phone || ''),
+        lastInboundText: params.inboundText.slice(0, 300),
+      },
+      objections: decision.intents.filter((i) => i.startsWith('objecao_')),
+      recommendedPlan: decision.recommendedPlan,
+      presentedPricesCents: extractPricesCents(text),
+      linksSent: validation.links,
+      stage: decision.stage,
+      nextAction: decision.nextAction,
+      needs: decision.needs,
+      lastIntents: decision.intents,
+    });
+    return {
+      text, agentKey: replyAgent, action,
+      sales: {
+        version: decision.version, intents: decision.intents,
+        primaryIntent: decision.primaryIntent, stage: decision.stage,
+        stageLabel: decision.stageLabel, nextAction: decision.nextAction,
+        recommendedPlan: decision.recommendedPlan, scriptId: decision.scriptId,
+        sources: decision.sources, confidence: decision.confidence,
+        smartName: smart,
+        validations: { final: validation, ...(geminiValidation ? { gemini: geminiValidation } : {}) },
+        memory,
+      },
+    };
+  };
+
   // Ações determinísticas primeiro (aceite/pagamento/agendamento/opt-out):
   // a IA conversa, mas quem registra contrato/cobrança/reunião é o motor.
-  if (intent === 'optout') {
-    return { agentKey, action: 'optout', text: 'Entendido, vou encerrar o contato por aqui. Se um dia quiser retomar, é só chamar. Obrigado pelo retorno!' };
+  if (intent === 'optout' || decision.primaryIntent === 'opt_out') {
+    return finalize('Entendido, vou encerrar o contato por aqui. Se um dia quiser retomar, é só chamar. Obrigado pelo retorno!', agentKey, 'optout');
   }
-  if (intent === 'humano') {
-    return { agentKey, action: 'humano', text: 'Claro! Vou pausar o atendimento automático e chamar o Gabriel para continuar com você por aqui.' };
+  if (intent === 'humano' || ['humano', 'reclamacao', 'cancelamento'].includes(decision.primaryIntent)) {
+    return finalize('Claro! Vou pausar o atendimento automático e chamar o Gabriel para continuar com você por aqui.', agentKey, 'humano');
+  }
+  if (decision.primaryIntent === 'desinteresse') {
+    return finalize(buildSalesFallbackReply(decision, salesInput), 'monique', 'desinteresse');
   }
   if (intent === 'aceite' && ctx.business && !ctx.contract) {
     const planId = normalizePlanId(/pro/i.test(params.inboundText) ? 'pro' : /essencial/i.test(params.inboundText) ? 'essencial' : 'negocio');
@@ -454,21 +559,21 @@ async function buildReply(params: {
       fromAgent: 'monique', toAgent: 'alice', stage: 'aceite', action: 'Aceite pelo WhatsApp',
       result: `${businessName} aceitou ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}) na conversa. Alice registrou o contrato; Priscila gerou a cobrança (pedido #${order.id}). Sem aviso ao dono.`,
     });
-    return {
-      agentKey: 'priscila', action: 'aceite',
-      text: checkout.checkoutUrl
-        ? `Perfeito, ${businessName}! Registrei o aceite do plano ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}). Para concluir, é só pagar neste link oficial da InfinitePay (Pix com 5% de desconto ou cartão em até 12x): ${checkout.checkoutUrl}\nAssim que o pagamento confirmar, sua página entra no ar e te envio o link final por aqui.`
-        : `Perfeito, ${businessName}! Registrei o aceite do plano ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}). ${checkout.message} Te envio o link de pagamento por aqui assim que estiver pronto.`,
-    };
+    return finalize(
+      checkout.checkoutUrl
+        ? `Perfeito, ${displayName}! Registrei o aceite do plano ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}). Para concluir, é só pagar neste link oficial da InfinitePay (Pix com 5% de desconto ou cartão em até 12x com juros da operadora): ${checkout.checkoutUrl}\nAssim que o pagamento confirmar, sua página entra no ar e te envio o link final por aqui.`
+        : `Perfeito, ${displayName}! Registrei o aceite do plano ${planLabel(planId)} ${periodicity} (${formatBRL(amountCents)}). ${checkout.message} Te envio o link de pagamento por aqui assim que estiver pronto.`,
+      'priscila', 'aceite', undefined, checkout.checkoutUrl || undefined,
+    );
   }
   if ((intent === 'pagamento' || intent === 'aceite') && ctx.order) {
     const checkout = await createOrderCheckout(params.isDemo, ctx.order);
-    return {
-      agentKey: 'priscila', action: 'pagamento',
-      text: checkout.checkoutUrl
-        ? `Aqui está o link oficial de pagamento do pedido de ${formatBRL(num(ctx.order.amountCents))} (Pix com 5% de desconto ou cartão em até 12x): ${checkout.checkoutUrl}\nPagou, me avisa aqui que confirmo na hora.`
+    return finalize(
+      checkout.checkoutUrl
+        ? `Aqui está o link oficial de pagamento do pedido de ${formatBRL(num(ctx.order.amountCents))} (Pix com 5% de desconto ou cartão em até 12x com juros da operadora): ${checkout.checkoutUrl}\nPagou, me avisa aqui que confirmo na hora.`
         : `Seu pedido de ${formatBRL(num(ctx.order.amountCents))} está registrado. ${checkout.message}`,
-    };
+      'priscila', 'pagamento', undefined, checkout.checkoutUrl || undefined,
+    );
   }
   if (intent === 'agendar') {
     const chosen = slots.find((slot) => {
@@ -502,18 +607,18 @@ async function buildReply(params: {
           result: `${businessName} — ${formatSlotBR(explicit)} (online, agenda da plataforma).`,
         });
         void meeting;
-        return {
-          agentKey: 'ana-clara', action: 'agendado',
-          text: `Agendado! Nossa conversa online ficou para ${formatSlotBR(explicit)} (horário de Brasília). Te envio o link da videochamada por aqui antes do horário. Se precisar remarcar, é só me chamar.`,
-        };
+        return finalize(
+          `Agendado! Nossa conversa online ficou para ${formatSlotBR(explicit)} (horário de Brasília). Te envio o link da videochamada por aqui antes do horário. Se precisar remarcar, é só me chamar.`,
+          'ana-clara', 'agendado',
+        );
       }
     }
-    return {
-      agentKey: 'ana-clara', action: 'agendar-opcoes',
-      text: slots.length
+    return finalize(
+      slots.length
         ? `Posso agendar uma conversa online rápida para apresentar a página e tirar dúvidas. Tenho estes horários (Brasília):\n${slots.map((s, i) => `${i + 1}) ${formatSlotBR(s)}`).join('\n')}\nResponda com o número do horário que prefere.`
         : 'No momento não tenho horários livres nos próximos dias. Me diga um dia e horário que funcionam para você que eu confirmo por aqui.',
-    };
+      'ana-clara', 'agendar-opcoes',
+    );
   }
 
   const historyText = ctx.history.slice(-8)
@@ -522,30 +627,29 @@ async function buildReply(params: {
   const facts = [
     `Empresa: ${businessName}`,
     previewUrl ? `Prévia privada da página: ${previewUrl}` : 'Prévia ainda não gerada.',
-    plansText ? `Planos: ${plansText}` : '',
     ctx.sheet.scope ? `Escopo: ${String(ctx.sheet.scope)}` : '',
     ctx.sheet.deadlines ? `Prazos: ${String(ctx.sheet.deadlines)}` : '',
-    ctx.sheet.conditions ? `Condições: ${String(ctx.sheet.conditions)}` : '',
     ctx.contract ? `Contrato: ${String(ctx.contract.planLabel)} ${String(ctx.contract.periodicity)} — ${formatBRL(num(ctx.contract.amountCents))}` : 'Sem contrato ainda.',
-  ].filter(Boolean).join('\n');
-  const aiText = await aiReply(
-    `Você é da equipe comercial da LinkFoco (Feed em Foco 360), conversando no WhatsApp com um negócio local. ` +
-    `Responda em português brasileiro, cordial, curto (máx. 4 frases), sem inventar preço/prazo/link fora dos fatos. ` +
-    `Objetivo: apresentar a prévia, responder a dúvida e conduzir para aceite ou reunião. ` +
-    `Se pedirem para parar, despeça-se. Nunca peça senha/cartão.\n\nFatos:\n${facts}\n\nHistórico:\n${historyText}\n\nMensagem do cliente: ${params.inboundText}\n\nResposta:`,
+    previousMemory?.summary ? `Memória do lead: ${previousMemory.summary}` : '',
+  ].filter(Boolean);
+  const expression = pickExpression(
+    `${params.conversation.phone || ''}:${ctx.history.length}`,
+    previousMemory?.expressionsUsed || [],
   );
-  if (aiText) return { agentKey, text: aiText };
-  // Fallback determinístico quando a IA não responde — nunca silêncio.
-  if (intent === 'preco') {
-    return { agentKey, text: `Os planos são: ${plansText || 'Essencial R$ 34,90/mês, Negócio R$ 59,90/mês e Pro R$ 99,90/mês (anual = 10 meses)'}. Pix tem 5% de desconto e cartão vai em até 12x.${previewUrl ? ` Dá uma olhada na prévia da página de vocês: ${previewUrl}` : ''} Quer que eu agende uma conversa rápida ou prefere fechar por aqui?` };
+  const aiText = await aiReply(buildSalesPrompt({
+    decision, input: salesInput, historyText, facts, expression,
+  }));
+  if (aiText) {
+    const geminiValidation = validateSalesReply(aiText, { smart, previewUrl });
+    const reply = finalize(aiText, agentKey, undefined, geminiValidation);
+    reply.sales.memory.expressionsUsed = [...new Set([
+      ...(reply.sales.memory.expressionsUsed || []), expression,
+    ])].slice(-8);
+    return reply;
   }
-  if (intent === 'previa' && previewUrl) {
-    return { agentKey, text: `Montei uma prévia gratuita da página de vocês: ${previewUrl}\nEla reúne WhatsApp, serviços, fotos e avaliações num link só. O que achou? Se quiser, te passo os planos ou agendo uma conversa rápida.` };
-  }
-  return {
-    agentKey,
-    text: `Olá! Sou da Feed em Foco 360, do LinkFoco. ${previewUrl ? `Montei uma prévia gratuita da página de vocês: ${previewUrl} ` : ''}Posso te passar os planos, agendar uma conversa rápida ou tirar qualquer dúvida por aqui. Como prefere?`,
-  };
+  // Fallback determinístico quando a IA não responde: nunca silêncio e
+  // nunca preço fora do catálogo (script oficial do Sprint 1).
+  return finalize(buildSalesFallbackReply(decision, salesInput), agentKey);
 }
 
 export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
@@ -620,7 +724,9 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
       history: state.messages.filter((m) => num(m.conversationId) === conversation!.id),
     },
   });
-  const sent = inbound.channel === 'zernio'
+  const sent = !reply.text
+    ? { ok: false, error: 'Resposta bloqueada pelo validador do Sales Agent; conversa pausada para o Gabriel revisar.' }
+    : inbound.channel === 'zernio'
     ? await sendZernioText({
         conversationId: inbound.zernioConversationId || '',
         accountId: inbound.zernioAccountId || process.env.ZERNIO_LINKFOCO_ACCOUNT_ID?.trim() || '',
@@ -633,9 +739,13 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
     payload: {
       conversationId: conversation.id, direction: 'out', wamid: sent.wamid || '',
       phone, text: reply.text, at: new Date().toISOString(), error: sent.error || '',
+      salesAgent: reply.sales,
     },
   });
-  const patch: Record<string, unknown> = { lastReplyAt: new Date().toISOString(), lastMessage: reply.text.slice(0, 300) };
+  const patch: Record<string, unknown> = {
+    lastReplyAt: new Date().toISOString(), lastMessage: reply.text.slice(0, 300),
+    salesMemory: reply.sales.memory, salesAgent: reply.sales,
+  };
   if (reply.action === 'optout') {
     patch.optedOut = true;
     await logCentralEvent({
@@ -643,14 +753,15 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
       action: 'Opt-out registrado', result: `${business?.name || phone} pediu para encerrar o contato pelo WhatsApp. Nenhuma nova abordagem será feita.`,
     });
   }
-  if (reply.action === 'humano') patch.paused = true;
+  if (reply.action === 'humano' || reply.action === 'validacao-bloqueou') patch.paused = true;
   await updateCentral('conversations', conversation.id, isDemo, {
     agentKey: reply.agentKey, status: reply.action === 'optout' ? 'encerrada' : 'ativa', payload: patch,
   });
   await logCentralEvent({
     isDemo, businessId: business?.id ?? conversation.businessId, agentKey: reply.agentKey,
     stage: 'atendimento', action: sent.ok ? 'IA respondeu no WhatsApp' : 'Resposta da IA não enviada',
-    result: `${business?.name || phone}: cliente disse "${inbound.text.slice(0, 160)}" → ${sent.ok ? `resposta enviada (${reply.agentKey})` : sent.error}`,
+    result: `${business?.name || phone}: cliente disse "${inbound.text.slice(0, 160)}" → ${sent.ok ? `resposta enviada (${reply.agentKey})` : sent.error} [${reply.sales.stageLabel}; intenções: ${reply.sales.intents.join(', ')}; plano: ${reply.sales.recommendedPlan}; próxima ação: ${reply.sales.nextAction}]`,
+    metadata: { salesAgent: reply.sales },
   });
   await setAgent(isDemo, reply.agentKey, {
     currentTask: `WhatsApp: ${business?.name || phone}`, businessName: String(business?.name || ''),

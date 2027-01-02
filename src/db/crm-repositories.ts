@@ -13,6 +13,15 @@ import {
 } from './schema.ts';
 import { DEFAULT_COMMERCIAL_SCRIPTS } from '../lib/default-scripts.ts';
 
+
+// Preço antigo não volta nem de registro gravado antes do
+// catálogo oficial: qualquer rótulo com esse valor vira o Essencial.
+export function sanitizeSitePriceLabel(value: unknown): string {
+  const label = String(value || '').trim();
+  if (!label || /R\$\s*97\b/.test(label)) return 'planos a partir de R$ 34,90/mês';
+  return label;
+}
+
 export const CRM_STAGES = [
   { id: 'novo', label: 'Novo' },
   { id: 'chamado', label: 'Chamado' },
@@ -473,7 +482,7 @@ export async function getOperatorSettings(profileId?: number | null) {
     return {
       operatorName: '',
       operatorCity: '',
-      sitePriceLabel: 'R$ 97/mês',
+      sitePriceLabel: 'planos a partir de R$ 34,90/mês',
       platePriceLabel: 'R$ 79,00',
       baseDomain: process.env.MINISITE_BASE_DOMAIN || 'linkfoco.vercel.app',
       whatsappConnected: false,
@@ -485,11 +494,12 @@ export async function getOperatorSettings(profileId?: number | null) {
     .where(eq(operatorSettings.profileId, profileId))
     .limit(1);
 
+  if (row) return { ...row, sitePriceLabel: sanitizeSitePriceLabel(row.sitePriceLabel) };
   return (
     row || {
       operatorName: '',
       operatorCity: '',
-      sitePriceLabel: 'R$ 97/mês',
+      sitePriceLabel: 'planos a partir de R$ 34,90/mês',
       platePriceLabel: 'R$ 79,00',
       baseDomain: process.env.MINISITE_BASE_DOMAIN || 'linkfoco.vercel.app',
       whatsappConnected: false,
@@ -521,7 +531,7 @@ export async function upsertOperatorSettings(
         profileId,
         operatorName: patch.operatorName ?? '',
         operatorCity: patch.operatorCity ?? '',
-        sitePriceLabel: patch.sitePriceLabel ?? 'R$ 97/mês',
+        sitePriceLabel: sanitizeSitePriceLabel(patch.sitePriceLabel),
         platePriceLabel: patch.platePriceLabel ?? 'R$ 79,00',
         baseDomain: patch.baseDomain ?? (process.env.MINISITE_BASE_DOMAIN || 'linkfoco.vercel.app'),
         whatsappConnected: patch.whatsappConnected ?? false,
@@ -536,7 +546,7 @@ export async function upsertOperatorSettings(
       ...(typeof patch.operatorName === 'string' ? { operatorName: patch.operatorName } : {}),
       ...(typeof patch.operatorCity === 'string' ? { operatorCity: patch.operatorCity } : {}),
       ...(typeof patch.sitePriceLabel === 'string'
-        ? { sitePriceLabel: patch.sitePriceLabel }
+        ? { sitePriceLabel: sanitizeSitePriceLabel(patch.sitePriceLabel) }
         : {}),
       ...(typeof patch.platePriceLabel === 'string'
         ? { platePriceLabel: patch.platePriceLabel }

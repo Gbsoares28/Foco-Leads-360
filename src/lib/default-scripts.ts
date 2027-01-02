@@ -163,7 +163,8 @@ export function interpolateScriptVariables(
     '{minha_cidade}': ctx.minha_cidade || '[Sua cidade em Config]',
     '{negocio}': ctx.negocio || '[Nome do negócio]',
     '{link_site}': ctx.link_site || '[Link da prévia]',
-    '{preco_site}': ctx.preco_site || 'R$ 97/mês',
+    // Rótulo antigo gravado nunca entra no script.
+    '{preco_site}': ctx.preco_site && !/R\$\s*97\b/.test(ctx.preco_site) ? ctx.preco_site : 'planos a partir de R$ 34,90/mês',
     '{avaliacoes}': String(ctx.avaliacoes ?? '0'),
     '{nota}': String(ctx.nota ?? 'sem nota'),
     '{concorrente}': ctx.concorrente || '[Concorrente local]',

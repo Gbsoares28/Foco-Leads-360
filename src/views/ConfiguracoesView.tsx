@@ -8,7 +8,7 @@ export function ConfiguracoesView() {
   const [form, setForm] = useState({
     operatorName: '',
     operatorCity: '',
-    sitePriceLabel: 'R$ 97/mês',
+    sitePriceLabel: 'planos a partir de R$ 34,90/mês',
     platePriceLabel: 'R$ 79,00',
     baseDomain: 'linkfoco.vercel.app',
     whatsappConnected: false,
@@ -144,7 +144,7 @@ export function ConfiguracoesView() {
               type="text"
               value={form.sitePriceLabel}
               onChange={(e) => setForm((f) => ({ ...f, sitePriceLabel: e.target.value }))}
-              placeholder="R$ 97/mês"
+              placeholder="planos a partir de R$ 34,90/mês"
               className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-[#10253D]"
             />
           </div>

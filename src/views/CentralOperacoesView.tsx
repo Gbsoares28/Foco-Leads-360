@@ -644,6 +644,21 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
                   ? <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'whatsapp-conversa', conversationId: c.id, pause: false })}>Retomar IA</button>
                   : <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'whatsapp-conversa', conversationId: c.id, pause: true })}>Pausar IA e assumir</button>}
               </div>
+              {c.salesAgent && (
+                <div className="mt-2 rounded-xl bg-indigo-50 border border-indigo-100 px-3 py-2 text-[12px] text-slate-700">
+                  <strong className="text-[#0B1F3A]">Sales Agent:</strong>{' '}
+                  {c.salesAgent.smartName?.communicationNameWithArticle || c.businessName || 'sem nome'} ·{' '}
+                  etapa {c.salesAgent.stageLabel || c.salesAgent.stage} ·{' '}
+                  intenções {(c.salesAgent.intents || []).join(', ')} ·{' '}
+                  plano recomendado {c.salesAgent.recommendedPlan} ·{' '}
+                  script {c.salesAgent.scriptId} ·{' '}
+                  próxima ação {c.salesAgent.nextAction} ·{' '}
+                  confiança {Math.round(Number(c.salesAgent.confidence || 0) * 100)}%
+                  <br />
+                  Validação: {c.salesAgent.validations?.final?.ok ? 'aprovada' : `bloqueada (${(c.salesAgent.validations?.final?.issues || []).map((i: any) => i.code).join(', ')})`}
+                  {c.salesMemory?.summary ? <><br />Memória: {c.salesMemory.summary}</> : null}
+                </div>
+              )}
               <div className="mt-2 space-y-1">
                 {history.map((m) => (
                   <p key={m.id} className={`text-[13px] rounded-xl px-3 py-1.5 ${m.direction === 'in' ? 'bg-slate-50' : 'bg-emerald-50'}`}>
