@@ -80,7 +80,7 @@ ${sec('metodologia', card(`${h2('Metodologia')}<p style="margin:0;font-size:13px
 ${sec('contato', `<footer style="background:#10253D;border-radius:18px;text-align:center;padding:28px 24px;color:#fff">
   <div style="background:#fff;border-radius:12px;display:inline-block;padding:8px 14px"><img src="${esc(input.logoUrl)}" alt="LinkFoco" style="height:38px;display:block"></div>
   <h2 style="margin:16px 0 6px;font-size:20px;color:#fff">Quer ver a prévia pronta?</h2>
-  <p style="margin:0 auto 16px;max-width:520px;color:#dbeafe;font-size:14px;line-height:1.6">${esc(input.edits?.contact || 'Me chama no WhatsApp que eu monto uma prévia sem compromisso pra você ver como ficaria. Atendo Rio de Janeiro e Região Metropolitana.')}</p>
+  <p style="margin:0 auto 16px;max-width:520px;color:#dbeafe;font-size:14px;line-height:1.6">${esc(input.edits?.contact || 'Me chama no WhatsApp que eu monto uma prévia sem compromisso pra você ver como ficaria.')}</p>
   <a href="https://wa.me/5521966916592?text=${encodeURIComponent(`Oi, aqui é da ${a.businessName || place.name || 'minha empresa'}. Recebi o diagnóstico da LinkFoco e quero conversar sobre a prévia.`)}" target="_blank" rel="noreferrer" style="display:inline-block;background:#16a34a;color:#fff;text-decoration:none;font-weight:800;padding:14px 28px;border-radius:999px;font-size:15px">Falar no WhatsApp</a>
   <p style="margin:14px 0 0;color:#dbeafe;font-size:13px">Gabriel Soares · (21) 96691-6592 · @feedemfoco360</p></footer>`)}
 </div></body></html>`;

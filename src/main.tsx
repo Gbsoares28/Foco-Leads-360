@@ -3,24 +3,27 @@ import './index.css';
 import { extractPublicMinisiteSlugFromPath } from './lib/slug-utils';
 
 if ('serviceWorker' in navigator) {
+  // Atualizacao forcada: sem isso, uma aba/app aberto desde antes do deploy
+  // continua gerando PDF com o codigo antigo em memoria.
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').then((reg) => {
-      void reg.update();
-      reg.addEventListener('updatefound', () => {
-        const worker = reg.installing;
-        worker?.addEventListener('statechange', () => {
-          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-            worker.postMessage({ type: 'SKIP_WAITING' });
-          }
+    void navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((registration) => {
+        const check = () => { void registration.update().catch(() => undefined); };
+        check();
+        window.setInterval(check, 5 * 60 * 1000);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') check();
         });
-      });
-    });
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
-      refreshing = true;
-      window.location.reload();
-    });
+        window.addEventListener('focus', check);
+      })
+      .catch(() => undefined);
   });
 }
 

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { geoColor } from '../lib/local-intelligence';
 import { REPORT_SECTIONS, buildPremiumReportHtml, defaultReportSelection, gaugeSvg, healthColor, healthLabel, type ReportSectionId } from '../lib/report-premium';
-import { buildDiagnosticPdf, diagnosticPdfFilename, loadLogoJpeg } from '../lib/report-pdf';
+import { buildDiagnosticPdf, diagnosticPdfFilename } from '../lib/report-pdf';
+import { LINKFOCO_LOGO_DATA_URI } from '../lib/linkfoco-logo';
 
 // LinkFoco Local Intelligence dentro da aba Diagnósticos (sem aba duplicada):
 // Discovery, Audit, Score, GeoGrid estimado, Spy, Reputation, Content,
@@ -94,15 +95,14 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
   const reportHtml = () => buildPremiumReportHtml({
     analysis, geo, selection: reportSel, proposalTier,
     edits: { title: reportEdits.title || undefined, summary: reportEdits.summary || undefined, contact: reportEdits.contact || undefined },
-    logoUrl: `${window.location.origin}/brand/linkfoco-logo-transparent.svg`,
+    logoUrl: LINKFOCO_LOGO_DATA_URI,
     dateLabel: new Date().toLocaleDateString('pt-BR'),
   });
   const buildPdfFile = async () => {
-    const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/linkfoco-logo-transparent.svg`);
     const bytes = buildDiagnosticPdf({
       analysis, geo, selection: reportSel, proposalTier,
       edits: { title: reportEdits.title || undefined, summary: reportEdits.summary || undefined, contact: reportEdits.contact || undefined },
-      dateLabel: new Date().toLocaleDateString('pt-BR'), logoJpeg,
+      dateLabel: new Date().toLocaleDateString('pt-BR'), 
     });
     return new File([bytes.buffer as ArrayBuffer], diagnosticPdfFilename(analysis?.businessName || 'empresa'), { type: 'application/pdf' });
   };
