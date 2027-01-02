@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { geoColor } from '../lib/local-intelligence';
 import { REPORT_SECTIONS, buildPremiumReportHtml, defaultReportSelection, gaugeSvg, healthColor, healthLabel, type ReportSectionId } from '../lib/report-premium';
+import { buildDiagnosticPdf, diagnosticPdfFilename, loadLogoJpeg } from '../lib/report-pdf';
 
 // LinkFoco Local Intelligence dentro da aba Diagnósticos (sem aba duplicada):
 // Discovery, Audit, Score, GeoGrid estimado, Spy, Reputation, Content,
@@ -77,24 +78,57 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
   });
 
 
+  const deleteHistoryItem = (h: any) => run(async () => {
+    if (!window.confirm(`Excluir do histórico: ${h.kind} de ${h.businessName || 'empresa'}? A empresa continua cadastrada.`)) return;
+    const r: any = await apiFetch(`/api/intelligence/history/${h.id}?demo=${showDemoData}`, { method: 'DELETE', body: JSON.stringify({ isDemo: showDemoData }) });
+    setMsg(r.message || 'Registro removido do histórico.');
+    loadOverview();
+  });
+  const clearHistory = () => run(async () => {
+    if (!window.confirm('Limpar todo o histórico recente de Diagnósticos? As empresas e o CRM não são apagados.')) return;
+    const r: any = await apiFetch(`/api/intelligence/history?demo=${showDemoData}`, { method: 'DELETE', body: JSON.stringify({ isDemo: showDemoData }) });
+    setMsg(r.message || 'Histórico limpo.');
+    loadOverview();
+  });
+
   const reportHtml = () => buildPremiumReportHtml({
     analysis, geo, selection: reportSel, proposalTier,
     edits: { title: reportEdits.title || undefined, summary: reportEdits.summary || undefined, contact: reportEdits.contact || undefined },
     logoUrl: `${window.location.origin}/brand/foco-leads-360-logo.png`,
     dateLabel: new Date().toLocaleDateString('pt-BR'),
   });
-  const downloadPdf = () => {
-    const w = window.open('', '_blank');
-    if (!w) { setMsg('Permita pop-ups para gerar o PDF.'); return; }
-    w.document.write(reportHtml()); w.document.close(); w.focus();
-    setTimeout(() => w.print(), 600);
-    setMsg('Na janela do relatório, escolha “Salvar como PDF”. Nada é enviado sem você aprovar.');
+  const buildPdfFile = async () => {
+    const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/foco-leads-360-logo.png`);
+    const bytes = buildDiagnosticPdf({
+      analysis, geo, selection: reportSel, proposalTier,
+      edits: { title: reportEdits.title || undefined, summary: reportEdits.summary || undefined, contact: reportEdits.contact || undefined },
+      dateLabel: new Date().toLocaleDateString('pt-BR'), logoJpeg,
+    });
+    return new File([bytes.buffer as ArrayBuffer], diagnosticPdfFilename(analysis?.businessName || 'empresa'), { type: 'application/pdf' });
   };
-  const shareReport = async () => {
-    const text = `Olá! Preparei o diagnóstico digital da ${analysis?.businessName || 'empresa'} pela LinkFoco. Posso te enviar o relatório em PDF?`;
-    if (navigator.share) { await navigator.share({ title: 'Diagnóstico LinkFoco', text }).catch(() => undefined); }
-    else { await copy(text, 'Mensagem de envio'); }
-  };
+  const downloadPdf = () => run(async () => {
+    const file = await buildPdfFile();
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url; link.download = file.name; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setMsg('PDF baixado com logo, telefone (21) 96691-6592 e botão de WhatsApp clicável. É só anexar na conversa com o dono da empresa.');
+  });
+  const shareReport = () => run(async () => {
+    const file = await buildPdfFile();
+    const text = `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro. Preparei o diagnóstico da ${analysis?.businessName || 'empresa'} em PDF, com o que vale ajustar e uma proposta simples. Posso te mostrar a prévia sem compromisso?`;
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ title: 'Diagnóstico LinkFoco', text, files: [file] }).catch(() => undefined);
+      setMsg('Compartilhamento aberto com o PDF anexado.');
+    } else {
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url; link.download = file.name; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      await copy(text, 'Mensagem de envio');
+      setMsg('PDF baixado e mensagem copiada. Anexe o arquivo na conversa do WhatsApp ou no e-mail do dono.');
+    }
+  });
 
   const tabs: Array<[Tab, string]> = [['geral', 'Visão geral'], ['discovery', 'Discovery'], ['analise', 'Análise da empresa'], ['geogrid', 'GeoGrid'], ['conteudo', 'Conteúdo']];
 
@@ -122,8 +156,18 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
                   ['Análises', overview.indicators.analyses], ['Oportunidade média', overview.indicators.avgOpportunity ?? '—'], ['Oportunidades prioritárias (80+)', overview.indicators.priorityOpportunities]]
                   .map(([l, v]) => <div key={String(l)} className="rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-lg font-extrabold text-[#10253D]">{String(v)}</div><div className="text-[10px] text-slate-500">{String(l)}</div></div>)}
               </div>
-              {overview.history?.length > 0 && <div className="space-y-1"><h3 className="text-xs font-extrabold text-[#10253D]">Histórico recente</h3>
-                {overview.history.map((h: any) => <p key={h.id} className="text-[11px] text-slate-600">{new Date(h.createdAt).toLocaleString('pt-BR')} · {h.kind} · {h.businessName}</p>)}</div>}
+              {overview.history?.length > 0 && <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-extrabold text-[#10253D]">Histórico recente</h3>
+                  <button type="button" disabled={busy} onClick={clearHistory} className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer disabled:opacity-50">Limpar tudo</button>
+                </div>
+                {overview.history.map((h: any) => (
+                  <div key={h.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-2.5 py-1.5">
+                    <p className="text-[11px] text-slate-600 min-w-0 truncate">{new Date(h.createdAt).toLocaleString('pt-BR')} · {h.kind} · {h.businessName}</p>
+                    <button type="button" disabled={busy} onClick={() => deleteHistoryItem(h)} title="Excluir do histórico" aria-label={`Excluir do histórico: ${h.businessName || h.kind}`}
+                      className="shrink-0 text-[11px] font-bold text-red-600 hover:underline cursor-pointer disabled:opacity-50">Excluir</button>
+                  </div>))}
+              </div>}
             </>
           ) : <p className="text-xs text-slate-500">Carregando indicadores… (se persistir, o backend precisa ser republicado no AI Studio)</p>}
         </div>
@@ -272,15 +316,15 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
                   {reportSel[sec.id] ? '✓ ' : ''}{sec.label}</button>))}
             </div>
             <div className="grid sm:grid-cols-3 gap-2">
-              <label className="text-[11px] font-medium text-slate-600">Título do relatório<input className={inputCls} placeholder={`Diagnóstico digital — ${analysis.businessName}`} value={reportEdits.title} onChange={(e) => setReportEdits({ ...reportEdits, title: e.target.value })} /></label>
+              <label className="text-[11px] font-medium text-slate-600">Título do relatório<input className={inputCls} placeholder={`Diagnóstico digital da ${analysis.businessName}`} value={reportEdits.title} onChange={(e) => setReportEdits({ ...reportEdits, title: e.target.value })} /></label>
               <label className="text-[11px] font-medium text-slate-600">Proposta anexada<select className={inputCls} value={proposalTier} onChange={(e) => setProposalTier(e.target.value)}>{analysis.proposals.map((pr: any) => <option key={pr.tier} value={pr.tier}>{pr.tier} · {pr.planLabel} · {pr.priceLabel}</option>)}</select></label>
               <label className="text-[11px] font-medium text-slate-600">Contato no rodapé<input className={inputCls} placeholder="WhatsApp / nome do responsável" value={reportEdits.contact} onChange={(e) => setReportEdits({ ...reportEdits, contact: e.target.value })} /></label>
             </div>
             <label className="text-[11px] font-medium text-slate-600">Resumo executivo (editável)<textarea className={inputCls} rows={3} placeholder="Texto de abertura do relatório…" value={reportEdits.summary} onChange={(e) => setReportEdits({ ...reportEdits, summary: e.target.value })} /></label>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setShowPreview(!showPreview)} className={ghostCls}>{showPreview ? 'Ocultar prévia' : 'Ver prévia do PDF'}</button>
-              <button type="button" onClick={downloadPdf} className={btnCls}>Baixar PDF premium</button>
-              <button type="button" onClick={shareReport} className={ghostCls}>Enviar (WhatsApp/e-mail)</button>
+              <button type="button" disabled={busy} onClick={downloadPdf} className={btnCls}>{busy ? 'Gerando PDF…' : 'Baixar PDF premium'}</button>
+              <button type="button" disabled={busy} onClick={shareReport} className={ghostCls}>Enviar PDF (WhatsApp/e-mail)</button>
               <button type="button" onClick={() => copy(analysis.approachText, 'Abordagem')} className={ghostCls}>Copiar abordagem</button>
               <button type="button" onClick={() => copy(analysis.reportText, 'Relatório em texto')} className={ghostCls}>Copiar texto simples</button>
             </div>

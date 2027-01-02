@@ -83,7 +83,8 @@ test('geogrid: grade, indicadores e estimativa rotulada', () => {
 test('relatório/propostas/protect com dados reais e catálogo', () => {
   const audit = runFullAudit({ name: 'Pet A', rating: 4.5, userRatingCount: 20, website: '', websiteAudit: { url: '' } });
   const input = { businessName: 'Pet A', healthScore: audit.healthScore, opportunity: 80, confidence: audit.confidence, problems: audit.problems, services: [{ service: 'Minisite LinkFoco', problem: 'Sem site', evidence: 'x', priority: 'critico' as const, plan: 'Negócio', priceLabel: 'R$ 59,90/mês' }] };
-  assert.match(buildReportText(input), /METODOLOGIA E LIMITAÇÕES/);
+  assert.match(buildReportText(input), /Gabriel Soares/);
+  assert.ok(!buildReportText(input).includes('—'));
   const proposals = buildProposals(input);
   assert.equal(proposals.length, 3);
   assert.match(proposals[0].priceLabel, /R\$ 34,90/);
@@ -124,4 +125,79 @@ test('sem tetos artificiais nem textos removidos na tela', () => {
   const actions = readFileSync(new URL('../src/db/intelligence-actions.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(panel, /Dependências sinalizadas|Consumo hoje|Estimativa pela ordem de retorno/);
   assert.doesNotMatch(actions, /dailyAnalyses|dailyGeoGrids|Limite diário/);
+});
+
+import { buildApproachText } from '../src/lib/local-intelligence.ts';
+import { buildGoogleHealthReportText } from '../src/lib/google-health.ts';
+import { buildDiagnosticPdf, semTravessao, whatsappReturnUrl } from '../src/lib/report-pdf.ts';
+
+const sampleReportInput = {
+  businessName: 'Pet do Toco', category: 'Pet Shop', city: 'Rio de Janeiro',
+  healthScore: 83, opportunity: 59, confidence: 90,
+  problems: [{ id: 'site', label: 'Site na ficha', priority: 'critico', evidence: 'Nenhum site cadastrado na ficha do Google.', recommendation: 'Minisite profissional no link da ficha e da bio do Instagram.', service: 'Minisite', source: 'Google', confidence: 95, impact: '', complexity: '', seoImpact: '' }],
+  services: [{ service: 'Minisite profissional', problem: 'Site na ficha', evidence: '', priority: 'critico', plan: 'Negócio', priceLabel: 'R$ 59,90/mês' }],
+  competitors: [],
+} as any;
+
+test('textos humanos: sem travessao, sem frase excluida, precos do site', () => {
+  const texts = [
+    buildReportText(sampleReportInput),
+    buildApproachText(sampleReportInput),
+    ...buildProposals(sampleReportInput).map((p) => p.text),
+    buildGoogleHealthReportText({
+      businessName: 'Pet do Toco', score: 83, gradeLabel: 'Ficha forte',
+      items: [{ id: 'site', label: 'Site na ficha', status: 'critico', weight: 1, earnedRatio: 0, evidence: 'Nenhum site cadastrado.', impact: 'Perde visitas.', recommendation: 'Minisite profissional.' } as any],
+      selectedIds: ['site'],
+    }),
+  ];
+  for (const t of texts) {
+    assert.ok(!t.includes('—'), t);
+    assert.ok(!t.includes('Posso te mostrar como ficaria a ficha atualizada'), t);
+  }
+  assert.match(texts[1], /Oi, tudo bem\? Aqui é o Gabriel Soares, de Rio de Janeiro/);
+  assert.match(texts[1], /Posso montar uma prévia sem compromisso pra você ver como ficaria\?/);
+  const proposals = buildProposals(sampleReportInput);
+  assert.equal(proposals[0].pixLabel, 'R$ 33,16/mês no Pix (5% OFF)');
+  assert.equal(proposals[1].pixLabel, 'R$ 56,91/mês no Pix (5% OFF)');
+  assert.equal(proposals[2].pixLabel, 'R$ 94,91/mês no Pix (5% OFF)');
+  assert.match(proposals[1].benefits.join(' '), /Catálogo com até 10/);
+  assert.match(proposals[2].benefits.join(' '), /5 QR Codes dinâmicos/);
+  assert.equal(semTravessao('a — b'), 'a, b');
+});
+
+test('pdf premium: arquivo real, telefone e whatsapp clicavel personalizado', () => {
+  const analysis = {
+    businessName: 'Pet do Toco',
+    place: { name: 'Pet do Toco', category: 'Pet Shop', city: 'Rio de Janeiro', neighborhood: 'Tijuca', rating: 4.8, userRatingCount: 120 },
+    audit: { healthScore: 83, problems: sampleReportInput.problems },
+    opportunity: { score: 59, label: 'Oportunidade moderada', criteria: [] },
+    services: sampleReportInput.services,
+    proposals: buildProposals(sampleReportInput),
+    competitors: [],
+  };
+  const pdf = buildDiagnosticPdf({ analysis, selection: defaultReportSelection(), proposalTier: 'Intermediária', dateLabel: '01/01/2027' });
+  const raw = Buffer.from(pdf).toString('latin1');
+  assert.ok(raw.startsWith('%PDF-1.4'));
+  assert.match(raw, /\/Subtype \/Link/);
+  assert.ok(raw.includes('https://wa.me/5521966916592?text='));
+  assert.ok(raw.includes(encodeURIComponent('Oi, aqui é da Pet do Toco. Recebi o diagnóstico da LinkFoco e quero conversar sobre a prévia.').replace(/\(/g, '\\(')));
+  assert.ok(raw.includes('96691-6592'));
+  assert.ok(!raw.includes('—'));
+  assert.equal(whatsappReturnUrl('Pet do Toco'), `https://wa.me/5521966916592?text=${encodeURIComponent('Oi, aqui é da Pet do Toco. Recebi o diagnóstico da LinkFoco e quero conversar sobre a prévia.')}`);
+  const html = buildPremiumReportHtml({ analysis, selection: defaultReportSelection(), proposalTier: 'Intermediária', logoUrl: '/brand/logo.png' });
+  assert.ok(html.includes('wa.me/5521966916592'));
+  assert.ok(html.includes('(21) 96691-6592'));
+  assert.ok(!html.includes('—'));
+});
+
+test('historico recente: excluir um e limpar tudo, sem apagar empresa', () => {
+  const actions = readFileSync(new URL('../src/db/intelligence-actions.ts', import.meta.url), 'utf8');
+  assert.match(actions, /app\.delete\('\/api\/intelligence\/history\/:id', deps\.requireAuth/);
+  assert.match(actions, /app\.delete\('\/api\/intelligence\/history', deps\.requireAuth/);
+  assert.match(actions, /eq\(intelligenceAnalyses\.isDemo, isDemo\)/);
+  assert.ok(!/delete\(businesses\)/.test(actions));
+  const panel = readFileSync(new URL('../src/views/LocalIntelligencePanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /Limpar tudo/);
+  assert.match(panel, /Excluir do histórico/);
+  assert.match(panel, /window\.confirm/);
 });

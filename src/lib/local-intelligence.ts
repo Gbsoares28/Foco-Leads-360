@@ -243,7 +243,7 @@ export function geoIndicators(points: GeoPoint[], depth = 20) {
     visibilityIndex: clamp100(100 - ((atrp - 1) / depth) * 100),
     formulas: 'ARP = média das posições encontradas. ATRP = média contando não encontrado como profundidade+1. SoLV = % de pontos no Top 3. Cobertura = % de pontos onde a empresa apareceu.',
     estimate: true as const,
-    disclaimer: 'Estimativa pela ordem de retorno da Google Places API em cada ponto — não é a posição real do Google Maps/Local Pack.',
+    disclaimer: 'Estimativa pela ordem de retorno da Google Places API em cada ponto, não é a posição real do Google Maps.',
   };
 }
 export const geoColor = (pos: number | null) => pos == null ? '#dc2626' : pos === 1 ? '#166534' : pos <= 3 ? '#22c55e' : pos <= 10 ? '#eab308' : pos <= 20 ? '#f97316' : '#dc2626';
@@ -273,8 +273,8 @@ export function buildSwot(me: CompetitorRow, competitors: CompetitorRow[]) {
 export function reviewReplySuggestion(review: ReviewLike & { authorName?: string }, businessName: string): string {
   const first = String(review.authorName || '').split(' ')[0];
   if (Number(review.rating) >= 4)
-    return `${first ? `${first}, ` : ''}muito obrigado pela avaliação! Ficamos felizes com a sua experiência na ${businessName}. Volte sempre — será um prazer atender você de novo.`;
-  return `${first ? `${first}, ` : ''}obrigado por contar sua experiência. Sentimos muito pelo ocorrido e queremos resolver: chama a gente no WhatsApp para entendermos o caso e corrigirmos. — Equipe ${businessName}`;
+    return `${first ? `${first}, ` : ''}muito obrigado pela avaliação! Ficamos felizes com a sua experiência na ${businessName}. Volte sempre, vai ser um prazer atender você de novo.`;
+  return `${first ? `${first}, ` : ''}obrigado por contar sua experiência. Sentimos muito pelo ocorrido e queremos resolver. Chama a gente no WhatsApp para entendermos o caso e corrigirmos. Equipe ${businessName}`;
 }
 export function contentIdeas(businessName: string, category: string, city: string): Array<{ title: string; body: string; channel: string }> {
   const seg = category || 'negócio local'; const place = city ? ` em ${city}` : '';
@@ -298,37 +298,61 @@ export interface ReportInput {
   confidence: number; problems: AuditProblem[]; services: ReturnType<typeof recommendServices>;
   competitors?: CompetitorRow[]; geoDisclaimer?: string;
 }
+export const PLAN_SALES = [
+  { pixLabel: 'R$ 33,16/mês no Pix (5% OFF)', benefits: ['1 página comercial, até 10 blocos', 'Botões de WhatsApp, rota, horário e redes sociais', 'Avaliação no Google, Pix e Wi-Fi incluídos', 'QR Code estático pronto para impressão', 'Hospedagem, SSL e manutenção técnica incluídos', 'Assinatura discreta LinkFoco'] },
+  { pixLabel: 'R$ 56,91/mês no Pix (5% OFF)', benefits: ['1 página comercial, até 20 blocos', 'Catálogo com até 10 produtos ou serviços, com pedido no WhatsApp', 'Formulário de contato e sem assinatura LinkFoco no rodapé', '2 QR Codes dinâmicos ativos incluídos', '1 solicitação simples de edição por mês pela equipe', 'Hospedagem, SSL e manutenção técnica incluídos'] },
+  { pixLabel: 'R$ 94,91/mês no Pix (5% OFF)', benefits: ['1 página comercial, até 35 blocos', 'Catálogo com até 30 produtos ou serviços, com pedido no WhatsApp', 'Formulário de contato e sem assinatura LinkFoco no rodapé', '5 QR Codes dinâmicos ativos incluídos', '3 solicitações simples de edição por mês pela equipe', 'Hospedagem, SSL e manutenção técnica incluídos'] },
+];
 export function buildReportText(r: ReportInput): string {
   const lines = [
-    `RELATÓRIO LINKFOCO LOCAL INTELLIGENCE — ${r.businessName}`,
-    `${r.category || ''}${r.city ? ` · ${r.city}` : ''}`,
-    '', `Saúde digital: ${r.healthScore}/100 · Oportunidade comercial: ${r.opportunity}/100 · Confiança dos dados: ${r.confidence}/100`,
-    '', 'PROBLEMAS IDENTIFICADOS (com evidência):',
-    ...r.problems.filter((p) => p.priority !== 'conforme').map((p) => `- [${p.priority}] ${p.label}: ${p.evidence} Recomendação: ${p.recommendation}`),
-    '', 'SERVIÇOS RECOMENDADOS:',
-    ...r.services.map((s) => `- ${s.service} (plano ${s.plan} · ${s.priceLabel}) — resolve: ${s.problem}`),
+    `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂`,
+    '',
+    `Preparei um diagnóstico rápido da ${r.businessName}${r.city ? `, aí em ${r.city}` : ''}. Hoje a saúde digital está em ${r.healthScore} de 100.`,
+    '',
+    'O que mais vale ajustar:',
+    ...r.problems.filter((p) => p.priority !== 'conforme').map((p) => `${p.label}: ${p.evidence} Como resolvemos: ${p.recommendation}`),
+    '',
+    'O que eu recomendo pra vocês:',
+    ...r.services.map((s) => `${s.service}, no plano ${s.plan} por ${s.priceLabel}. Resolve: ${s.problem}.`),
   ];
-  if (r.competitors?.length) lines.push('', 'CONCORRENTES:', ...r.competitors.map((c) => `- ${c.name}: ${c.rating ?? '—'}★ · ${c.reviews ?? 0} avaliações · site: ${c.hasWebsite ? 'sim' : 'não'}`));
-  lines.push('', 'PLANO DE AÇÃO:', '1. Publicar/otimizar a página própria (minisite) com WhatsApp e rota.', '2. Corrigir os itens críticos da ficha do Google.', '3. Pedir avaliações aos clientes e responder todas.', '4. Manter Instagram ativo direcionando para a página própria.',
-    '', 'METODOLOGIA E LIMITAÇÕES: dados públicos da Google Places API, cadastro e HTML público do site. Itens não verificáveis são sinalizados, nunca tratados como ausência. Posição geográfica, quando exibida, é estimativa. ' + (r.geoDisclaimer || ''));
+  if (r.competitors?.length) lines.push('', 'Olhando os concorrentes da região:', ...r.competitors.map((c) => `${c.name}: nota ${c.rating ?? 'sem nota'}, ${c.reviews ?? 0} avaliações, site ${c.hasWebsite ? 'sim' : 'não'}.`));
+  lines.push('', 'Os planos da LinkFoco começam em R$ 34,90 por mês, com 5% de desconto no Pix ou até 12x no cartão. Hospedagem, SSL e manutenção técnica já estão incluídos.',
+    '', 'Posso montar uma prévia sem compromisso pra você ver como ficaria?',
+    '', 'Gabriel Soares, LinkFoco, um produto da Feed em Foco 360. WhatsApp (21) 96691-6592, @feedemfoco360.');
   return lines.join('\n');
 }
 export function buildProposals(r: ReportInput) {
   return PLANS.map((plan, i) => ({
     tier: ['Essencial', 'Intermediária', 'Completa'][i], planId: plan.id, planLabel: plan.label,
-    priceLabel: `${plan.priceLabel}/mês`, annualLabel: `R$ ${(plan.priceCents * 10 / 100).toFixed(2).replace('.', ',')}/ano (10 meses)`,
-    benefits: plan.benefits,
+    priceLabel: `${plan.priceLabel}/mês`, pixLabel: PLAN_SALES[i].pixLabel,
+    annualLabel: `R$ ${(plan.priceCents * 10 / 100).toFixed(2).replace('.', ',')}/ano no anual, que sai por 10 meses`,
+    benefits: PLAN_SALES[i].benefits,
     text: [
-      `Proposta ${['Essencial', 'Intermediária', 'Completa'][i]} para ${r.businessName} — plano ${plan.label} (${plan.priceLabel}/mês).`,
-      `Diagnóstico: saúde digital ${r.healthScore}/100. Principais pontos: ${r.problems.filter((p) => ['critico', 'alta'].includes(p.priority)).slice(0, 3).map((p) => p.label).join('; ') || 'oportunidades de melhoria identificadas'}.`,
-      `Inclui: ${plan.benefits.join('; ')}.`,
-      'Próximo passo: aprovação desta proposta para iniciarmos a implantação.',
+      `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂`,
+      '',
+      `Montei a proposta ${['Essencial', 'Intermediária', 'Completa'][i]} pra ${r.businessName}, no plano ${plan.label} por ${plan.priceLabel} por mês (${PLAN_SALES[i].pixLabel}, ou até 12x no cartão). No anual sai por 10 meses.`,
+      `No diagnóstico, a saúde digital ficou em ${r.healthScore} de 100. Os pontos que mais pesam hoje: ${r.problems.filter((p) => ['critico', 'alta'].includes(p.priority)).slice(0, 3).map((p) => p.label.toLowerCase()).join(', ') || 'oportunidades de melhoria que identifiquei na análise'}.`,
+      `Nesse plano entra: ${PLAN_SALES[i].benefits.join('; ')}.`,
+      'Se fizer sentido pra você, eu já monto uma prévia sem compromisso pra você ver como ficaria antes de decidir.',
+      '',
+      'Gabriel Soares, LinkFoco. WhatsApp (21) 96691-6592.',
     ].join('\n'),
   }));
 }
 export function buildApproachText(r: ReportInput): string {
   const top = r.problems.find((p) => p.priority === 'critico') || r.problems.find((p) => p.priority === 'alta');
-  return `Olá! Aqui é da LinkFoco. Analisamos a presença digital da ${r.businessName}${top ? ` e vimos um ponto que pode estar custando clientes: ${top.label.toLowerCase()} (${top.evidence})` : ' e preparamos um diagnóstico rápido'}. Montei uma prévia de página própria para vocês, com WhatsApp, horários e avaliações. Posso te mostrar?`;
+  const semSite = r.problems.some((p) => /site/i.test(p.label) && p.priority !== 'conforme');
+  const lines = [
+    'Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂',
+    '',
+    semSite
+      ? `Vi o perfil da ${r.businessName} e notei que hoje quem procura vocês no Google ou no Instagram cai direto no WhatsApp ou fica sem uma página completa pra conhecer. Isso funciona pra quem já decidiu chamar, mas quem ainda está conhecendo não vê serviços, fotos, avaliações nem endereço antes de decidir, e muita gente desiste no caminho.`
+      : `Dei uma olhada na presença digital da ${r.businessName}${top ? ` e vi um ponto que vale ajustar: ${top.label.toLowerCase()}. ${top.evidence}` : ' e preparei um diagnóstico rápido com o que dá pra melhorar'}.`,
+    'Eu monto uma página simples e bonita pra colocar nesse link, reunindo tudo num lugar só, com botão direto pro seu WhatsApp. Os planos começam em R$ 34,90 por mês, com hospedagem, SSL e manutenção incluídos.',
+    '',
+    'Posso montar uma prévia sem compromisso pra você ver como ficaria?',
+  ];
+  return lines.join('\n');
 }
 
 /* Sem teto artificial de uso: análises e GeoGrid livres para o operador. */

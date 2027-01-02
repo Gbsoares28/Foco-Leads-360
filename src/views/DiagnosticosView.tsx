@@ -16,6 +16,9 @@ import {
   type GoogleHealthReport,
   type GoogleHealthStatus,
 } from '../lib/google-health';
+import { buildProposals } from '../lib/local-intelligence';
+import { buildDiagnosticPdf, diagnosticPdfFilename, loadLogoJpeg } from '../lib/report-pdf';
+import { defaultReportSelection } from '../lib/report-premium';
 
 interface BusinessOption {
   id: number;
@@ -79,6 +82,8 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
   const [result, setResult] = useState<DiagnosticResponse | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfMsg, setPdfMsg] = useState('');
 
   useEffect(() => {
     apiFetch<{ items: BusinessOption[] }>(`/api/businesses?demo=${showDemoData}`)
@@ -126,6 +131,52 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
     result?.place.phone ||
     '';
   const whatsappUrl = result ? buildWhatsappSendUrl(clientPhone, reportText) : null;
+
+  const downloadDiagnosticPdf = async () => {
+    if (!result) return;
+    setPdfBusy(true); setPdfMsg('');
+    try {
+      const selected = result.report.items.filter((i) => selectedIds.includes(i.id));
+      const problems = selected.map((i) => ({
+        id: i.id, label: i.label,
+        priority: i.status === 'critico' ? 'critico' : i.status === 'atencao' ? 'alta' : i.status === 'ok' ? 'conforme' : 'media',
+        evidence: i.evidence, recommendation: i.recommendation,
+      }));
+      const reportInput = {
+        businessName: result.place.name, category: result.place.category,
+        healthScore: result.report.score, opportunity: 0, confidence: 0,
+        problems: problems as any, services: [],
+      };
+      const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/foco-leads-360-logo.png`);
+      const bytes = buildDiagnosticPdf({
+        analysis: {
+          businessName: result.place.name,
+          place: { ...result.place, city: '', neighborhood: '' },
+          audit: { healthScore: result.report.score, problems },
+          proposals: buildProposals(reportInput as any),
+          services: [],
+        },
+        selection: { ...defaultReportSelection(), oportunidade: false, concorrentes: false, geogrid: false, reputacao: false, servicos: false, metodologia: false },
+        proposalTier: 'Intermediária',
+        dateLabel: new Date().toLocaleDateString('pt-BR'),
+        logoJpeg,
+      });
+      const file = new File([bytes.buffer as ArrayBuffer], diagnosticPdfFilename(result.place.name), { type: 'application/pdf' });
+      const text = `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro. Preparei o diagnóstico da ${result.place.name} em PDF. Posso te mostrar a prévia sem compromisso?`;
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ title: 'Diagnóstico LinkFoco', text, files: [file] }).catch(() => undefined);
+        setPdfMsg('Compartilhamento aberto com o PDF anexado. O botão de WhatsApp dentro do PDF já identifica a empresa no retorno.');
+      } else {
+        const url = URL.createObjectURL(file);
+        const link = document.createElement('a');
+        link.href = url; link.download = file.name; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        setPdfMsg('PDF baixado com logo, telefone (21) 96691-6592 e botão de WhatsApp clicável. Anexe o arquivo na conversa com o dono da empresa.');
+      }
+    } catch {
+      setPdfMsg('Não consegui gerar o PDF agora. Tente de novo em instantes.');
+    } finally { setPdfBusy(false); }
+  };
 
   const toggleItem = (id: string) =>
     setSelectedIds((prev) =>
@@ -197,7 +248,7 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
               {businesses.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
-                  {b.city ? ` — ${b.city}` : ''}
+                  {b.city ? ` · ${b.city}` : ''}
                   {b.googlePlaceId ? '' : ' (sem ficha vinculada)'}
                 </option>
               ))}
@@ -352,7 +403,7 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
             <div className="lg:col-span-2 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-[#10253D]">
-                  Pontos da análise — selecione o que vai no relatório ({selectedIds.length}{' '}
+                  Pontos da análise, selecione o que vai no relatório ({selectedIds.length}{' '}
                   selecionado(s))
                 </h2>
                 <div className="flex gap-2 text-xs">
@@ -404,6 +455,15 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
                   )}
                   <span>{copied ? 'Copiado' : 'Copiar texto'}</span>
                 </button>
+                <button
+                  type="button"
+                  disabled={pdfBusy}
+                  onClick={downloadDiagnosticPdf}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0B5FFF] hover:bg-[#0a4fd6] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{pdfBusy ? 'Gerando PDF…' : 'Enviar diagnóstico em PDF'}</span>
+                </button>
                 {whatsappUrl ? (
                   <a
                     href={whatsappUrl}
@@ -417,11 +477,12 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 text-slate-500 text-xs font-semibold">
                     <Search className="w-3.5 h-3.5" />
-                    Sem telefone/WhatsApp identificado — copie o texto
+                    Sem telefone/WhatsApp identificado, copie o texto
                   </span>
                 )}
               </div>
             </div>
+            {pdfMsg && <p className="text-xs bg-blue-50 border border-blue-100 rounded-lg px-3 py-2 text-[#10253D]">{pdfMsg}</p>}
             <pre className="whitespace-pre-wrap text-sm text-slate-700 bg-slate-50 border border-slate-100 rounded-xl p-4 font-sans leading-relaxed">
               {reportText}
             </pre>

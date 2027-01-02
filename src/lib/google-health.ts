@@ -115,7 +115,7 @@ export function analyzeGoogleHealth(input: GoogleHealthInput): GoogleHealthRepor
       id: 'avaliacoes', label: 'Número de avaliações', status: 'atencao', weight: 20,
       earnedRatio: reviews < 20 ? 0.35 : 0.55,
       evidence: gap !== null && gap > 0 && input.competitorName
-        ? `${reviews} avaliações — ${gap} atrás de ${input.competitorName} (${competitorReviews}).`
+        ? `${reviews} avaliações, ${gap} atrás de ${input.competitorName} (${competitorReviews}).`
         : `${reviews} avaliações na ficha.`,
       impact: 'Volume de avaliações é um dos sinais mais fortes de relevância local no Google.',
       recommendation: 'Placa de avaliações com QR Code na empresa para acelerar novas avaliações.',
@@ -301,7 +301,7 @@ export function analyzeGoogleHealth(input: GoogleHealthInput): GoogleHealthRepor
   for (const [id, label, impact, recommendation] of notVerifiable) {
     items.push(item({
       id, label, status: 'nao_verificavel', weight: 0, earnedRatio: 0,
-      evidence: 'Não verificável pela API — conferir na ficha do Google.',
+      evidence: 'Não deu para verificar pela API, vale conferir direto na ficha do Google.',
       impact, recommendation,
     }));
   }
@@ -348,12 +348,12 @@ export function buildGoogleHealthReportText(params: {
 }): string {
   const selected = params.items.filter((i) => params.selectedIds.includes(i.id));
   const lines: string[] = [];
-  lines.push(`Olá! Fiz uma análise rápida da ficha da ${params.businessName} no Google.`);
+  lines.push('Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂');
   lines.push('');
-  lines.push(`Saúde da ficha: ${params.score}/100 (${params.gradeLabel.toLowerCase()}).`);
+  lines.push(`Dei uma olhada na ficha da ${params.businessName} no Google e preparei um diagnóstico rápido pra você. Hoje a saúde da ficha está em ${params.score} de 100 (${params.gradeLabel.toLowerCase()}).`);
   if (selected.length > 0) {
     lines.push('');
-    lines.push('Pontos que vale corrigir para aparecer mais nas buscas:');
+    lines.push('Separei os pontos que mais vale ajustar para aparecer melhor nas buscas e passar mais confiança pra quem ainda está conhecendo:');
     for (const i of selected) {
       lines.push('');
       lines.push(`${STATUS_ICON[i.status]} ${i.label}: ${i.evidence}`);
@@ -361,16 +361,14 @@ export function buildGoogleHealthReportText(params: {
       lines.push(`Como resolvemos: ${i.recommendation}`);
     }
   }
+  lines.push('');
+  lines.push('Eu monto uma página simples e bonita pra colocar no link da ficha e do Instagram, reunindo serviços, fotos, avaliações, horário e endereço num lugar só, com botão direto pro seu WhatsApp. Os planos começam em R$ 34,90 por mês, com hospedagem, SSL e manutenção incluídos.');
   if (params.googleMapsUrl) {
     lines.push('');
     lines.push(`Ficha atual: ${params.googleMapsUrl}`);
   }
   lines.push('');
-  lines.push('Posso te mostrar como ficaria a ficha atualizada, sem compromisso. Quer que eu prepare?');
-  if (params.senderName) {
-    lines.push('');
-    lines.push(params.senderName);
-  }
+  lines.push('Posso montar uma prévia sem compromisso pra você ver como ficaria?');
   return lines.join('\n');
 }
 
