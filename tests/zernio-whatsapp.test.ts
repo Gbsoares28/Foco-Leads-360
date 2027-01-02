@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import {
+  buildZernioSendPayload, parseZernioWebhook, verifyZernioSignature,
+  ZERNIO_WEBHOOK_URL,
+} from '../src/lib/zernio-whatsapp.ts';
+import { whatsappSetupSteps } from '../src/lib/central-integracoes.ts';
+
+const inbound = (over: Record<string, unknown> = {}) => ({
+  id: 'evt_1', type: 'message.received', apiVersion: 2,
+  createdAt: '2027-01-02T05:30:00.000Z',
+  data: {
+    object: {
+      id: 'wamid.1', conversationId: 'conv1', accountId: 'acc-linkfoco',
+      platform: 'whatsapp', direction: 'incoming', message: 'Oi, quero a prévia',
+      senderPhoneNumber: '+55 21 99999-0000', senderName: 'Cliente',
+      ...(over.object as object || {}),
+    },
+    sender: { id: 's1', name: 'Cliente', phoneNumber: '5521999990000' },
+    conversation: { id: 'conv1', participantId: '5521999990000' },
+    account: { id: 'acc-linkfoco', platform: 'whatsapp', username: '5521966916592', ...(over.account as object || {}) },
+  },
+  ...over.body as object || {},
+});
+
+test('zernio: envelope v2 vira mensagem do motor', () => {
+  const r = parseZernioWebhook(inbound(), { linkfocoAccountId: 'acc-linkfoco' });
+  assert.equal(r.kind, 'inbound');
+  if (r.kind === 'inbound') {
+    assert.equal(r.message.from, '5521999990000');
+    assert.equal(r.message.text, 'Oi, quero a prévia');
+    assert.equal(r.message.conversationId, 'conv1');
+    assert.equal(r.message.messageId, 'wamid.1');
+  }
+});
+
+test('zernio: echo/própria, outra conta, adestramento e teste são ignorados', () => {
+  assert.equal(parseZernioWebhook(inbound({ object: { direction: 'outgoing' } })).kind, 'ignore');
+  assert.equal(parseZernioWebhook({ ...inbound(), type: 'message.sent' }).kind, 'ignore');
+  assert.equal(parseZernioWebhook(inbound(), { linkfocoAccountId: 'outra-conta' }).kind, 'ignore');
+  assert.equal(parseZernioWebhook(inbound({ account: { username: '5521965107060' } })).kind, 'ignore');
+  assert.equal(parseZernioWebhook(inbound({ object: { senderPhoneNumber: '5521966916592' }, body: {} })).kind, 'inbound'); // sender.phoneNumber manda
+  const own = inbound(); (own.data.sender as Record<string, unknown>).phoneNumber = '5521966916592';
+  assert.equal(parseZernioWebhook(own).kind, 'ignore');
+  assert.equal(parseZernioWebhook({ ...inbound(), test: true }).kind, 'ignore');
+  assert.equal(parseZernioWebhook(inbound({ object: { platform: 'instagram' } })).kind, 'ignore');
+});
+
+test('zernio: assinatura Standard Webhooks e v1; sem segredo aceita', () => {
+  const raw = Buffer.from(JSON.stringify(inbound()));
+  assert.equal(verifyZernioSignature({ secret: '', rawBody: raw, headers: {} }).ok, true);
+  const key = crypto.randomBytes(32);
+  const secret = `whsec_${key.toString('base64')}`;
+  const ts = '1798822800';
+  const sig = crypto.createHmac('sha256', key).update(`evt_1.${ts}.`).update(raw).digest('base64');
+  const headers = { 'webhook-id': 'evt_1', 'webhook-timestamp': ts, 'webhook-signature': `v1,${sig}` };
+  assert.equal(verifyZernioSignature({ secret, rawBody: raw, headers, nowSeconds: Number(ts) }).ok, true);
+  assert.equal(verifyZernioSignature({ secret, rawBody: Buffer.from('{}'), headers, nowSeconds: Number(ts) }).ok, false);
+  assert.equal(verifyZernioSignature({ secret, rawBody: raw, headers: {}, nowSeconds: Number(ts) }).ok, false);
+  const legacy = crypto.createHmac('sha256', 'segredo').update(raw).digest('hex');
+  assert.equal(verifyZernioSignature({ secret: 'segredo', rawBody: raw, headers: { 'x-zernio-signature': legacy } }).ok, true);
+});
+
+test('zernio: payload de envio por conversa; guia coexistência', () => {
+  assert.deepEqual(
+    buildZernioSendPayload({ conversationId: 'conv1', to: '5521999990000', text: 'Oi' }),
+    { conversationId: 'conv1', message: 'Oi' },
+  );
+  assert.equal(ZERNIO_WEBHOOK_URL, 'https://linkfoco.vercel.app/api/webhooks/zernio');
+  const steps = whatsappSetupSteps({});
+  assert.match(steps[0].detail, /coexistência pelo Zernio/);
+  assert.match(steps.find((s) => s.id === 'webhook')?.detail || '', /api\/webhooks\/zernio/);
+  assert.match(steps.find((s) => s.id === 'secrets')?.detail || '', /ZERNIO_API_KEY/);
+  const done = whatsappSetupSteps({ ZERNIO_API_KEY: true, ZERNIO_LINKFOCO_ACCOUNT_ID: true, ZERNIO_WEBHOOK_SECRET: true });
+  assert.equal(done.find((s) => s.id === 'numero-real')?.status, 'concluida');
+});
+
+test('zernio: rota registrada e envio sem credencial não simula', () => {
+  const central = readFileSync(new URL('../src/db/central-pagamentos-whatsapp.ts', import.meta.url), 'utf8');
+  assert.match(central, /app\.post\('\/api\/webhooks\/zernio'/);
+  assert.match(central, /falta ZERNIO_API_KEY/);
+  assert.match(central, /channel: 'zernio'/);
+});

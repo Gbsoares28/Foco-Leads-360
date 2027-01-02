@@ -118,24 +118,18 @@ test('cartões de minisites: abrir site/prévia e editar projeto sem vazar', () 
   assert.match(view, /whitespace-nowrap shrink-0/);
 });
 
-test('guia WhatsApp: status real por etapa, sem simular conectado', () => {
+test('guia WhatsApp: coexistência Zernio, status real sem simular', () => {
   const none = whatsappSetupSteps({});
-  assert.equal(none.find((s) => s.id === 'app-meta')?.status, 'concluida');
-  assert.equal(none.find((s) => s.id === 'numero-teste')?.status, 'acao_gabriel');
-  assert.equal(none.find((s) => s.id === 'secrets')?.status, 'pendente');
-  assert.match(none.find((s) => s.id === 'secrets')?.detail || '', /WHATSAPP_ACCESS_TOKEN/);
+  assert.equal(none.find((s) => s.id === 'zernio-coexistencia')?.status, 'acao_gabriel');
+  assert.match(none.find((s) => s.id === 'secrets')?.detail || '', /ZERNIO_API_KEY/);
+  assert.match(none.find((s) => s.id === 'webhook')?.detail || '', /api\/webhooks\/zernio/);
   assert.equal(none.find((s) => s.id === 'numero-real')?.status, 'acao_gabriel');
   assert.match(none.find((s) => s.id === 'numero-real')?.detail || '', /96691-6592/);
   assert.equal(WHATSAPP_WEBHOOK_URL, 'https://linkfoco.vercel.app/api/webhooks/whatsapp');
-
-  const all = whatsappSetupSteps({
-    WHATSAPP_ACCESS_TOKEN: true, WHATSAPP_PHONE_NUMBER_ID: true,
-    WHATSAPP_VERIFY_TOKEN: true, WHATSAPP_APP_SECRET: true,
-  });
+  const all = whatsappSetupSteps({ ZERNIO_API_KEY: true, ZERNIO_LINKFOCO_ACCOUNT_ID: true, ZERNIO_WEBHOOK_SECRET: true });
   assert.equal(all.find((s) => s.id === 'secrets')?.status, 'concluida');
   assert.equal(all.find((s) => s.id === 'webhook')?.status, 'concluida');
-  // Número real continua dependendo dele mesmo com credenciais presentes.
-  assert.equal(all.find((s) => s.id === 'numero-real')?.status, 'acao_gabriel');
+  assert.equal(all.find((s) => s.id === 'numero-real')?.status, 'concluida');
 });
 
 test('integrações: login da equipe conectado sem Firebase; WhatsApp com guia', () => {
