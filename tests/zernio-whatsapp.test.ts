@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  buildZernioSendPayload, parseZernioWebhook, verifyZernioSignature,
-  ZERNIO_WEBHOOK_URL,
+  buildZernioSendPayload, buildZernioSendRequest, parseZernioWebhook,
+  sanitizeZernioApiKey, verifyZernioSignature, ZERNIO_SEND_URL, ZERNIO_WEBHOOK_URL,
 } from '../src/lib/zernio-whatsapp.ts';
 import { whatsappSetupSteps } from '../src/lib/central-integracoes.ts';
 
@@ -251,4 +251,23 @@ test('zernio: payload v1 real no topo (sem data/object) vira inbound handled', (
   assert.match(central, /handled: result\.handled/);
   assert.match(central, /Fallback determinístico quando a IA não responde/);
   assert.match(central, /sendZernioText/);
+});
+
+test('zernio: pedido de envio conforme docs v2 (Bearer + Idempotency-Key)', () => {
+  const req = buildZernioSendRequest({
+    apiKey: '  "Bearer chave-teste"  ', idempotencyKey: 'idem-1',
+    conversationId: 'conv1', accountId: 'acc-linkfoco',
+    to: '5521999990000', text: 'Oi, tudo bem?',
+  });
+  assert.equal(req.url, 'https://api.zernio.com/v2/messages');
+  assert.equal(req.url, ZERNIO_SEND_URL);
+  assert.equal(req.method, 'POST');
+  assert.equal(req.headers.Authorization, 'Bearer chave-teste');
+  assert.equal(req.headers['Idempotency-Key'], 'idem-1');
+  assert.equal(req.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(req.body), {
+    conversationId: 'conv1', accountId: 'acc-linkfoco', message: 'Oi, tudo bem?',
+  });
+  assert.equal(sanitizeZernioApiKey("'abc'"), 'abc');
+  assert.equal(sanitizeZernioApiKey(undefined), '');
 });

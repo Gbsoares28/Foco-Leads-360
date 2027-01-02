@@ -203,8 +203,40 @@ export function buildZernioSendPayload(params: {
   conversationId: string; accountId?: string; to?: string; text: string;
 }): Record<string, unknown> {
   const message = params.text.slice(0, 4000);
-  if (params.conversationId) return { conversationId: params.conversationId, message };
+  // Docs v2 (docs.zernio.com): POST https://api.zernio.com/v2/messages,
+  // Authorization: Bearer <chave>, Idempotency-Key obrigatória; responder
+  // numa conversa usa conversationId + message (accountId opcional, mas
+  // enviado quando conhecido para desambiguar a conta).
+  if (params.conversationId) {
+    return {
+      conversationId: params.conversationId,
+      ...(params.accountId ? { accountId: params.accountId } : {}),
+      message,
+    };
+  }
   return { accountId: params.accountId || '', to: `+${digits(params.to)}`, message };
+}
+
+// Chave colada nos Secrets pode vir com aspas, espaços ou prefixo Bearer:
+// qualquer um deles faz a API responder 401 sem a chave constar como usada.
+export function sanitizeZernioApiKey(raw: string | undefined): string {
+  return String(raw || '').trim().replace(/^["']|["']$/g, '').replace(/^Bearer\s+/i, '').trim();
+}
+
+export function buildZernioSendRequest(params: {
+  apiKey: string; idempotencyKey: string;
+  conversationId: string; accountId?: string; to?: string; text: string;
+}): { url: string; method: string; headers: Record<string, string>; body: string } {
+  return {
+    url: ZERNIO_SEND_URL,
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sanitizeZernioApiKey(params.apiKey)}`,
+      'Idempotency-Key': params.idempotencyKey,
+    },
+    body: JSON.stringify(buildZernioSendPayload(params)),
+  };
 }
 
 // Localiza a conta LinkFoco na lista de contas do Zernio (GET /v2/accounts)

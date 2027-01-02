@@ -26,8 +26,9 @@ import {
   WHATSAPP_SECRET_NAMES, WHATSAPP_WEBHOOK_URL,
 } from '../lib/central-integracoes.ts';
 import {
-  buildZernioSendPayload, findZernioAccount, parseZernioWebhook, verifyZernioSignature,
-  ZERNIO_ACCOUNTS_URL, ZERNIO_SECRET_NAMES, ZERNIO_SEND_URL, ZERNIO_WEBHOOK_URL,
+  findZernioAccount, parseZernioWebhook, verifyZernioSignature,
+  buildZernioSendRequest, sanitizeZernioApiKey,
+  ZERNIO_ACCOUNTS_URL, ZERNIO_SECRET_NAMES, ZERNIO_WEBHOOK_URL,
 } from '../lib/zernio-whatsapp.ts';
 
 export interface PublishDeps {
@@ -97,7 +98,7 @@ export async function testWhatsAppConnection(): Promise<{
   }
   try {
     const response = await fetch(ZERNIO_ACCOUNTS_URL, {
-      headers: { Authorization: `Bearer ${process.env.ZERNIO_API_KEY!.trim()}` },
+      headers: { Authorization: `Bearer ${sanitizeZernioApiKey(process.env.ZERNIO_API_KEY)}` },
       signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) {
@@ -347,22 +348,26 @@ async function sendWhatsAppText(to: string, text: string): Promise<{ ok: boolean
 async function sendZernioText(params: {
   conversationId: string; accountId: string; to: string; text: string;
 }): Promise<{ ok: boolean; wamid?: string; error?: string }> {
-  const apiKey = process.env.ZERNIO_API_KEY?.trim();
+  const apiKey = sanitizeZernioApiKey(process.env.ZERNIO_API_KEY);
   if (!apiKey) {
     return { ok: false, error: 'Resposta pronta, mas não enviada: falta ZERNIO_API_KEY nos Secrets do backend para responder pelo Zernio.' };
   }
   try {
-    const response = await fetch(ZERNIO_SEND_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
-        'Idempotency-Key': crypto.randomUUID(),
-      },
-      body: JSON.stringify(buildZernioSendPayload(params)),
+    const request = buildZernioSendRequest({
+      apiKey, idempotencyKey: crypto.randomUUID(), ...params,
+    });
+    const response = await fetch(request.url, {
+      method: request.method, headers: request.headers, body: request.body,
       signal: AbortSignal.timeout(15000),
     });
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!response.ok) return { ok: false, error: `Zernio recusou o envio (HTTP ${response.status}).` };
+    if (!response.ok) {
+      const detail = String((data as any)?.error?.code || (data as any)?.code || (data as any)?.error || '').slice(0, 120);
+      const hint = response.status === 401
+        ? ' A chave ZERNIO_API_KEY dos Secrets não foi aceita: confira se é a chave ativa deste espaço do Zernio (a antiga constava como nunca usada).'
+        : '';
+      return { ok: false, error: `Zernio recusou o envio (HTTP ${response.status}${detail ? `, ${detail}` : ''}).${hint}` };
+    }
     return { ok: true, wamid: String(data.messageId || data.id || '') };
   } catch {
     return { ok: false, error: 'Falha de rede ao enviar pelo Zernio.' };
