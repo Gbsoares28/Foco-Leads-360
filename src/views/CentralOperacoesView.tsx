@@ -6,6 +6,10 @@ import {
   deriveContractStatus, formatBRL, isInRenewalQueue, type AgentStatus,
 } from '../lib/central-operacoes';
 import { PLANS } from '../lib/plans';
+import {
+  AUTONOMY_LABELS, AUTONOMY_MODES, EDIT_CLASSIFICATION_LABELS,
+  EDIT_REQUEST_STATUSES, EDIT_REQUEST_STATUS_LABELS, FOLLOW_UP_CONTEXT_LABELS,
+} from '../lib/sales-operations';
 import { daysUntilDue, isRenewalAlert, renewalChargeScript, renewalDueLabel, whatsappChargeUrl } from '../lib/renovacao-alerta';
 import { EscritorioVivo } from '../components/EscritorioVivo';
 import { WhatsAppSetupGuide } from '../components/WhatsAppSetupGuide';
@@ -19,6 +23,8 @@ interface CentralState {
   agents: Rec[]; tasks: Rec[]; events: Rec[]; contracts: Rec[]; orders: Rec[];
   meetings: Rec[]; notifications: Rec[]; settings: Rec | null;
   conversations?: Rec[]; messages?: Rec[];
+  editRequests?: Rec[]; followUps?: Rec[]; salesLearnings?: Rec[]; leadScores?: Rec[];
+  qrCodes?: Rec[]; salesAutonomy?: Rec; followUpConfig?: Rec; salesDashboard?: Rec;
   businesses: Rec[]; minisites: Rec[]; opportunities: Rec[]; integrations: Rec[]; isDemo: boolean;
 }
 
@@ -676,9 +682,217 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
     </div>
   );
 
+
+  const salesDashboard = state?.salesDashboard || {};
+  const salesView = (
+    <div className="space-y-4">
+      <div className="bg-white rounded-3xl border border-slate-200 p-4">
+        <h3 className="font-bold text-lg text-[#0B1F3A]">Agente Comercial IA</h3>
+        <p className="text-xs text-slate-500">Conversas com intenção, etapa, plano recomendado, fontes, validações, score e próxima ação. Fluxos novos começam em copiloto; o atendimento já provado continua autônomo até você definir outro modo. Assumir suspende as respostas automáticas do contato.</p>
+        <div className="flex flex-wrap items-end gap-2 mt-3">
+          <label className="text-xs font-semibold text-slate-600">Modo global
+            <select className={inputCls} value={forms.salesGlobalMode ?? (state?.salesAutonomy?.globalMode || '')}
+              onChange={(e) => set('salesGlobalMode', e.target.value)}>
+              <option value="">Padrão (copiloto em fluxos novos)</option>
+              {AUTONOMY_MODES.map((m) => <option key={m} value={m}>{AUTONOMY_LABELS[m]}</option>)}
+            </select>
+          </label>
+          <button className={btnCls} disabled={busy} onClick={() => act({ action: 'sales-autonomia', scope: 'global', mode: forms.salesGlobalMode ?? (state?.salesAutonomy?.globalMode || '') })}>Salvar modo global</button>
+          <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'followup-processar' })}>Processar follow-ups vencidos</button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 mt-4">
+          {([
+            ['Leads', salesDashboard.leads], ['Atendidos', salesDashboard.atendidos],
+            ['Tempo médio de resposta', salesDashboard.tempoMedioRespostaMin != null ? `${salesDashboard.tempoMedioRespostaMin} min` : 'sem dado'],
+            ['Qualificados', salesDashboard.qualificados],
+            ['Prévias enviadas', salesDashboard.previasEnviadas],
+            ['Propostas', salesDashboard.propostas],
+            ['Links de pagamento', salesDashboard.linksPagamento],
+            ['Contratações confirmadas', salesDashboard.contratacoesConfirmadas],
+            ['Conversão', `${Math.round(Number(salesDashboard.conversao || 0) * 100)}%`],
+            ['Receita confirmada', salesDashboard.receitaConfirmadaLabel],
+            ['Follow-ups enviados', salesDashboard.followUpsEnviados],
+            ['Follow-ups pendentes', salesDashboard.followUpsPendentes],
+            ['Assumidos por você', salesDashboard.assumidosPorHumano],
+            ['Respostas aprovadas', salesDashboard.respostasAprovadas],
+            ['Respostas corrigidas', salesDashboard.respostasCorrigidas],
+            ['Dúvidas sem resposta', salesDashboard.duvidasSemResposta],
+            ['Erros evitados pelo validador', salesDashboard.errosEvitados],
+            ['Edições abertas', salesDashboard.edicoesAbertas],
+          ] as Array<[string, unknown]>).map(([label, value]) => (
+            <div key={label} className="bg-slate-50 rounded-2xl p-3">
+              <p className="text-[11px] font-semibold text-slate-500">{label}</p>
+              <p className="text-lg font-extrabold text-[#0B1F3A]">{String(value ?? 0)}</p>
+            </div>
+          ))}
+        </div>
+        <p className="text-[11px] text-slate-400 mt-2">{salesDashboard.nota || 'Contratação e receita contam só com pagamento confirmado. Intenção não é venda.'}</p>
+        <div className="grid sm:grid-cols-3 gap-2 mt-2 text-xs text-slate-600">
+          <p><strong>Planos:</strong> {Object.entries(salesDashboard.planos || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'nenhum ainda'}</p>
+          <p><strong>Objeções:</strong> {Object.entries(salesDashboard.objecoes || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'nenhuma registrada'}</p>
+          <p><strong>Motivos de perda:</strong> {Object.entries(salesDashboard.motivosPerda || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'nenhum registrado'}</p>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-3xl border border-slate-200 p-4">
+        <h4 className="font-bold text-[#0B1F3A]">Conversas e revisão de respostas</h4>
+        <div className="mt-3 space-y-3">
+          {(state?.conversations || []).map((c) => {
+            const draft = c.pendingDraft;
+            const score = c.leadScore || {};
+            const history = (state?.messages || []).filter((m) => Number(m.conversationId) === c.id).slice(-4).reverse();
+            return (
+              <div key={c.id} className="border border-slate-100 rounded-2xl p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-sm text-[#0B1F3A]">{c.businessName || c.contactName || c.phone}</strong>
+                  <span className="text-xs text-slate-500">{c.phone} · {c.optedOut ? 'opt-out' : c.paused ? 'você assumiu' : 'IA ativa'} · modo {c.autonomy?.mode || c.autonomyMode || 'padrão'}{c.autonomy?.source ? ` (${c.autonomy.source})` : ''}</span>
+                  {score.score != null && <span className="rounded-full bg-indigo-100 text-indigo-900 text-[11px] font-bold px-2 py-0.5">Score {score.score} · {score.bandLabel}</span>}
+                </div>
+                {c.salesAgent && (
+                  <p className="text-[12px] text-slate-600 mt-1.5">
+                    Intenções: {(c.salesAgent.intents || []).join(', ')} · etapa {c.salesAgent.stageLabel} · plano recomendado {c.salesAgent.recommendedPlan} · próxima ação {c.salesAgent.nextAction} · fontes {(c.salesAgent.sources || []).join(', ')} · validação {c.salesAgent.validations?.final?.ok ? 'aprovada' : 'bloqueada'}
+                    {score.nextAction ? <><br />Score, próxima ação: {score.nextAction} <span className="text-slate-400">({score.disclaimer})</span></> : null}
+                    {score.reasons?.length ? <><br />Evidências: {score.reasons.join(' · ')}</> : null}
+                  </p>
+                )}
+                <div className="mt-2 space-y-1">
+                  {history.map((m) => (
+                    <p key={m.id} className={`text-[13px] rounded-xl px-3 py-1.5 ${m.direction === 'in' ? 'bg-slate-50' : 'bg-emerald-50'}`}>
+                      <strong>{m.direction === 'in' ? 'Cliente' : 'Equipe'}:</strong> {m.text}
+                      <span className="text-slate-400"> · {fmtDate(m.at || m.createdAt)} · {m.status}</span>
+                    </p>
+                  ))}
+                </div>
+                {draft && (
+                  <div className="mt-2 rounded-2xl bg-amber-50 border border-amber-200 p-3">
+                    <p className="text-xs font-bold text-amber-900">Resposta aguardando revisão ({draft.status})</p>
+                    <textarea className={`${inputCls} mt-2`} rows={3}
+                      value={forms[`draft-${c.id}`] ?? draft.text}
+                      onChange={(e) => set(`draft-${c.id}`, e.target.value)} />
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-aprovar', conversationId: c.id })}>Aprovar resposta</button>
+                      <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-editar', conversationId: c.id, text: forms[`draft-${c.id}`] ?? draft.text })}>Editar resposta</button>
+                      <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-regenerar', conversationId: c.id })}>Regenerar</button>
+                      <button className={btnCls} disabled={busy} onClick={() => act({ action: 'sales-enviar', conversationId: c.id })}>Enviar</button>
+                    </div>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {c.paused
+                    ? <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-devolver', conversationId: c.id })}>Devolver à IA</button>
+                    : <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-assumir', conversationId: c.id })}>Assumir atendimento</button>}
+                  <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-pausar-automacao', conversationId: c.id })}>Pausar automação</button>
+                  <select className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                    value={forms[`mode-${c.id}`] ?? (c.autonomyMode || '')}
+                    onChange={(e) => set(`mode-${c.id}`, e.target.value)}>
+                    <option value="">Modo do lead: padrão</option>
+                    {AUTONOMY_MODES.map((m) => <option key={m} value={m}>{AUTONOMY_LABELS[m]}</option>)}
+                  </select>
+                  <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-autonomia', scope: 'lead', conversationId: c.id, mode: forms[`mode-${c.id}`] ?? (c.autonomyMode || '') })}>Salvar modo do lead</button>
+                  <button className={ghostCls} disabled={busy} onClick={() => act({ action: 'sales-encerrar', conversationId: c.id })}>Encerrar</button>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2 mt-2">
+                  <div className="flex gap-2">
+                    <input className={inputCls} placeholder="Corrigir informação (ex.: nome da empresa)"
+                      value={forms[`fix-${c.id}`] || ''} onChange={(e) => set(`fix-${c.id}`, e.target.value)} />
+                    <button className={ghostCls} disabled={busy || !forms[`fix-${c.id}`]}
+                      onClick={() => act({ action: 'sales-corrigir', conversationId: c.id, field: 'nome_empresa', text: forms[`fix-${c.id}`] })}>Corrigir</button>
+                  </div>
+                  <div className="flex gap-2">
+                    <input className={inputCls} placeholder="Adicionar aprendizado para o agente"
+                      value={forms[`learn-${c.id}`] || ''} onChange={(e) => set(`learn-${c.id}`, e.target.value)} />
+                    <button className={ghostCls} disabled={busy || !forms[`learn-${c.id}`]}
+                      onClick={() => act({ action: 'sales-aprendizado', conversationId: c.id, text: forms[`learn-${c.id}`] })}>Aprendizado</button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          {!(state?.conversations || []).length && <p className="text-sm text-slate-400">Nenhuma conversa ainda. Quando um cliente chamar no WhatsApp da operação, ela aparece aqui para revisão.</p>}
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-3xl border border-slate-200 p-4">
+          <h4 className="font-bold text-[#0B1F3A]">Solicitações de edição</h4>
+          <p className="text-xs text-slate-500">Simples: até 5 ajustes pontuais em elementos existentes e até 15 min. Essencial sem incluída (avulsa pelo catálogo), Negócio 1 por mês, Pro 3 por mês, sem acumular. Pergunta não consome edição.</p>
+          <select className={`${inputCls} mt-2`} value={forms.editBusiness || ''} onChange={(e) => set('editBusiness', e.target.value)}>
+            <option value="">Selecione a empresa</option>
+            {(state?.businesses || []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+          <textarea className={`${inputCls} mt-2`} rows={3} placeholder={'Uma alteração por linha. Ex.:\nTrocar a foto principal\nAtualizar o horário de sábado'}
+            value={forms.editDescription || ''} onChange={(e) => set('editDescription', e.target.value)} />
+          <div className="flex gap-2 mt-2">
+            <input className={inputCls} type="number" min="0" placeholder="Tempo estimado (min)"
+              value={forms.editMinutes || ''} onChange={(e) => set('editMinutes', e.target.value)} />
+            <input className={inputCls} placeholder="Responsável"
+              value={forms.editAssignee || ''} onChange={(e) => set('editAssignee', e.target.value)} />
+          </div>
+          <button className={`${btnCls} mt-2`} disabled={busy || !forms.editDescription}
+            onClick={() => act({ action: 'edicao-criar', businessId: forms.editBusiness ? Number(forms.editBusiness) : null, description: forms.editDescription, estimatedMinutes: Number(forms.editMinutes) || 0, assignee: forms.editAssignee || '' })}>
+            Registrar solicitação
+          </button>
+          <div className="mt-3 space-y-2 max-h-96 overflow-y-auto">
+            {(state?.editRequests || []).map((e) => (
+              <div key={e.id} className="text-[13px] bg-slate-50 rounded-xl p-3">
+                <p><strong>#{e.id} {e.businessName}</strong> · {EDIT_CLASSIFICATION_LABELS[e.classification as keyof typeof EDIT_CLASSIFICATION_LABELS] || e.classification} · {e.included ? 'incluída' : e.amountLabel} · plano {e.planId}</p>
+                <p className="text-slate-600">{e.description}</p>
+                <p className="text-xs text-slate-500">{e.itemCount} item(ns) · estimado {e.estimatedMinutes} min{e.actualMinutes != null ? ` · realizado ${e.actualMinutes} min` : ''} · {fmtDate(e.requestedAt)} · origem {e.source}{e.assignee ? ` · responsável ${e.assignee}` : ''}{e.siteUrl ? ` · ${e.siteUrl}` : ''}</p>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  <select className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold"
+                    value={forms[`edit-status-${e.id}`] ?? e.status}
+                    onChange={(ev) => set(`edit-status-${e.id}`, ev.target.value)}>
+                    {EDIT_REQUEST_STATUSES.map((st) => <option key={st} value={st}>{EDIT_REQUEST_STATUS_LABELS[st]}</option>)}
+                  </select>
+                  <input className="w-28 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs" type="number" min="0"
+                    placeholder="Min realizados" value={forms[`edit-actual-${e.id}`] ?? (e.actualMinutes ?? '')}
+                    onChange={(ev) => set(`edit-actual-${e.id}`, ev.target.value)} />
+                  <button className={ghostCls} disabled={busy} onClick={() => act({
+                    action: 'edicao-atualizar', editRequestId: e.id,
+                    status: forms[`edit-status-${e.id}`] ?? e.status,
+                    actualMinutes: forms[`edit-actual-${e.id}`] === '' || forms[`edit-actual-${e.id}`] == null ? undefined : Number(forms[`edit-actual-${e.id}`]),
+                  })}>Atualizar</button>
+                </div>
+              </div>
+            ))}
+            {!(state?.editRequests || []).length && <p className="text-sm text-slate-400">Nenhuma solicitação de edição ainda.</p>}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-3xl border border-slate-200 p-4">
+          <h4 className="font-bold text-[#0B1F3A]">Follow-ups e aprendizados</h4>
+          <p className="text-xs text-slate-500">Intervalos {(state?.followUpConfig?.intervalHours || []).join('/')}h, até {state?.followUpConfig?.maxAttempts} tentativas, envio das {state?.followUpConfig?.sendStartHour}h às {state?.followUpConfig?.sendEndHour}h (Brasília). Fora da janela de 24h só template autorizado ou pendência sinalizada.</p>
+          <div className="mt-3 space-y-2 max-h-72 overflow-y-auto">
+            {(state?.followUps || []).map((f) => (
+              <div key={f.id} className="text-[13px] bg-slate-50 rounded-xl p-3">
+                <p><strong>{f.businessName || f.phone}</strong> · {FOLLOW_UP_CONTEXT_LABELS[f.context as keyof typeof FOLLOW_UP_CONTEXT_LABELS] || f.context} · {f.status}</p>
+                <p className="text-slate-600">{f.message}</p>
+                <p className="text-xs text-slate-500">Tentativas feitas: {f.attemptsDone || 0}{f.nextAt ? ` · próxima: ${fmtDate(f.nextAt)}` : ''}{f.reason ? ` · ${f.reason}` : ''}{f.cancelReason ? ` · ${f.cancelReason}` : ''}</p>
+                {['pendente', 'aguardando', 'pendencia_manual'].includes(String(f.status)) && (
+                  <button className={`${ghostCls} mt-1`} disabled={busy} onClick={() => act({ action: 'followup-cancelar', followUpId: f.id })}>Cancelar follow-up</button>
+                )}
+              </div>
+            ))}
+            {!(state?.followUps || []).length && <p className="text-sm text-slate-400">Nenhum follow-up agendado.</p>}
+          </div>
+          <h5 className="font-bold text-sm text-[#0B1F3A] mt-4">Correções e aprendizados</h5>
+          <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto">
+            {(state?.salesLearnings || []).map((l) => (
+              <p key={l.id} className="text-[13px] bg-indigo-50 rounded-xl px-3 py-2">
+                <strong>{l.kind === 'correcao' ? 'Correção' : 'Aprendizado'}{l.businessName ? ` · ${l.businessName}` : ''}:</strong> {l.text}
+                <span className="text-slate-400"> · {fmtDate(l.createdAt)}</span>
+              </p>
+            ))}
+            {!(state?.salesLearnings || []).length && <p className="text-sm text-slate-400">Nada registrado ainda.</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   const tabs = [
     ['escritorio', 'Escritório'], ['empresas', 'Empresas e fluxo'],
-    ['whatsapp', 'WhatsApp com IA'],
+    ['whatsapp', 'WhatsApp com IA'], ['agente', 'Agente Comercial IA'],
     ['renovacoes', 'Renovações e cobranças'], ['integracoes', 'Integrações'],
     ['configuracoes', 'Configurações'],
   ] as const;
@@ -724,6 +938,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
         {tab === 'escritorio' && (viewMode === 'escritorio' ? office : list)}
         {tab === 'empresas' && companies}
         {tab === 'whatsapp' && whatsappView}
+        {tab === 'agente' && salesView}
         {tab === 'renovacoes' && renewalsView}
         {tab === 'integracoes' && integrations}
         {tab === 'configuracoes' && settingsView}

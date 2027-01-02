@@ -26,10 +26,16 @@ import {
   WHATSAPP_SECRET_NAMES, WHATSAPP_WEBHOOK_URL,
 } from '../lib/central-integracoes.ts';
 import {
-  buildSalesFallbackReply, buildSalesPrompt, decideSalesReply,
+  buildSalesFallbackReply, buildSalesPrompt, decideSalesReply, detectSalesIntents,
   extractPricesCents, mergeSalesMemory, pickExpression, validateSalesReply,
   type SalesContextInput, type SalesDecision, type SalesLeadMemory,
 } from '../lib/sales-agent.ts';
+import {
+  buildEditRequest, buildPostSaleAnswer, computeLeadScore, editMonthKey,
+  editRequestClientText, followUpContextFor, leadScoreHistoryEntry,
+  normalizeFollowUpConfig, normalizeSalesAutonomy, planFollowUp, postSaleTopic,
+  resolveAutonomy, type AutonomyResolution,
+} from '../lib/sales-operations.ts';
 import {
   findZernioAccount, parseZernioWebhook, verifyZernioSignature,
   buildZernioSendRequest, sanitizeZernioApiKey,
@@ -403,6 +409,9 @@ interface ConversationContext {
   agenda: ReturnType<typeof normalizeAgenda>;
   meetings: CentralRecord[];
   history: CentralRecord[];
+  orders?: CentralRecord[];
+  editRequests?: CentralRecord[];
+  qrCount?: number;
 }
 
 interface SalesStructured {
@@ -437,7 +446,7 @@ async function buildReply(params: {
     category: String((ctx.business as any)?.category || ''),
     neighborhood: String((ctx.business as any)?.neighborhood || ''),
     city: String((ctx.business as any)?.city || ''),
-    manualNameCorrection: (sourceMetadata.salesNameCorrection as any) || null,
+    manualNameCorrection: (params.conversation.nameCorrection as any) || (sourceMetadata.salesNameCorrection as any) || null,
     previewUrl,
     hasWebsite: Boolean((ctx.business as any)?.website),
     hasInstagramOnly: Boolean((ctx.business as any)?.instagram) && !(ctx.business as any)?.website,
@@ -575,6 +584,69 @@ async function buildReply(params: {
       'priscila', 'pagamento', undefined, checkout.checkoutUrl || undefined,
     );
   }
+  // Pós-venda e edição (Sprint 2): resposta só com dado real do contrato,
+  // da página e das solicitações. Edição pedida na conversa vira registro
+  // de solicitação, nunca execução sem permissão nem confirmação antes
+  // da conclusão real.
+  const isClient = Boolean(ctx.contract);
+  if (isClient && ['alteracao', 'edicao', 'pos_venda', 'upgrade', 'qr', 'catalogo'].includes(decision.primaryIntent)) {
+    const topic = postSaleTopic(params.inboundText, decision.intents);
+    const monthKey = editMonthKey();
+    const editsUsedThisMonth = (ctx.editRequests || []).filter((e) =>
+      e.businessId === ctx.business?.id && e.monthKey === monthKey
+      && e.included === true && e.classification === 'simples'
+      && e.status !== 'cancelada').length;
+    const isEditQuestion = /\b(quantas|quantos|posso|como funciona|tenho direito|incluida|incluidas)\b/i
+      .test(params.inboundText.normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+    if ((decision.primaryIntent === 'alteracao' || decision.primaryIntent === 'edicao') && !isEditQuestion) {
+      const record = buildEditRequest({
+        businessId: ctx.business?.id ?? null,
+        businessName,
+        clientName: String(params.conversation.contactName || ''),
+        siteSlug: String(ctx.minisite?.slug || ''),
+        siteUrl: ctx.minisite ? `${PUBLIC_BASE}/site/${ctx.minisite.slug}` : '',
+        planId: ctx.contract?.planId,
+        description: params.inboundText.slice(0, 2000),
+        items: [{ description: params.inboundText.slice(0, 300), existingElement: true }],
+        estimatedMinutes: 10,
+        usedThisMonth: editsUsedThisMonth,
+        source: 'conversa',
+        conversationId: params.conversation.id,
+      });
+      const saved = await insertCentral('editRequests', {
+        isDemo: params.isDemo, businessId: record.businessId, agentKey: 'monique',
+        status: record.status, payload: { ...record },
+      }).catch(() => null);
+      await logCentralEvent({
+        isDemo: params.isDemo, businessId: record.businessId, agentKey: 'monique',
+        stage: 'pos_venda', action: 'Solicitação de edição registrada pela conversa',
+        result: `${businessName}: ${record.classification} (${record.amountLabel}), status ${record.status}. Nenhuma mudança executada sem permissão.`,
+        metadata: { editRequestId: saved?.id ?? null },
+      }).catch(() => undefined);
+      return finalize(editRequestClientText(record), 'monique', 'edicao-registrada');
+    }
+    if (topic !== 'desconhecido' || decision.primaryIntent === 'pos_venda') {
+      const answer = buildPostSaleAnswer(topic, {
+        businessName,
+        planId: ctx.contract?.planId,
+        planLabel: String(ctx.contract?.planLabel || ''),
+        periodicity: String(ctx.contract?.periodicity || ''),
+        contractStatus: String(ctx.contract?.status || ''),
+        amountCents: num(ctx.contract?.amountCents),
+        nextDueAt: (ctx.contract?.nextDueAt as string) || null,
+        lastPaymentAt: (ctx.contract?.lastPaymentAt as string) || null,
+        siteSlug: String(ctx.minisite?.slug || ''),
+        siteStatus: String(ctx.minisite?.status || ''),
+        siteUrl: ctx.minisite ? `${PUBLIC_BASE}/site/${ctx.minisite.slug}` : '',
+        previewUrl,
+        checkoutUrl: String(ctx.order?.checkoutUrl || ''),
+        orderStatus: String(ctx.order?.status || ''),
+        editsUsedThisMonth,
+        qrCount: ctx.qrCount,
+      });
+      return finalize(answer.text, 'monique', answer.needsHuman ? 'humano' : 'pos-venda');
+    }
+  }
   if (intent === 'agendar') {
     const chosen = slots.find((slot) => {
       const label = formatSlotBR(slot).toLowerCase();
@@ -664,12 +736,16 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
     return candidate && (candidate === phone || candidate.endsWith(phone.slice(-10)) || phone.endsWith(candidate.slice(-10)));
   }) || null;
   let conversation = state.conversations.find((c) => digits(c.phone) === phone) || null;
+  const isNewConversation = !conversation;
   if (!conversation) {
     conversation = await insertCentral('conversations', {
       isDemo, businessId: business?.id ?? null, agentKey: 'monique', status: 'ativa',
       payload: {
         phone, contactName: inbound.contactName || '', businessName: business?.name || '',
         paused: false, optedOut: false, lastInboundAt: null, windowExpiresAt: null,
+        // Fluxo novo do Sprint 2: começa em copiloto sem desligar o
+        // atendimento já provado das conversas existentes.
+        sprint2Flow: true,
       },
     });
   }
@@ -694,6 +770,9 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
       contactName: inbound.contactName || conversation.contactName || '',
       businessName: business?.name || conversation.businessName || '',
       lastMessage: inbound.text.slice(0, 300),
+      channel: inbound.channel || conversation.channel || 'meta',
+      zernioConversationId: inbound.zernioConversationId || conversation.zernioConversationId || '',
+      zernioAccountId: inbound.zernioAccountId || conversation.zernioAccountId || '',
     },
   });
   const aiEnabled = ((settings.whatsappAi || {}) as { enabled?: boolean }).enabled !== false;
@@ -714,6 +793,77 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
   const minisite = business ? state.minisites.find((m) => m.businessId === business.id) || null : null;
   const contract = business ? state.contracts.find((c) => c.businessId === business.id && c.status !== 'cancelado') || null : null;
   const order = business ? state.orders.find((o) => o.businessId === business.id && o.status === 'pendente') || null : null;
+  const history = state.messages.filter((m) => num(m.conversationId) === conversation!.id);
+
+  // Autonomia (Sprint 2): lead, etapa, global. Conversa nova começa em
+  // copiloto; conversa existente mantém o autônomo já provado até o
+  // Gabriel definir outro modo. A decisão fica no painel e em evento.
+  const autonomyConfig = normalizeSalesAutonomy(settings.salesAutonomy);
+  const preIntents = detectSalesIntents(inbound.text);
+  const previousStage = String(((conversation.salesAgent || {}) as Record<string, unknown>).stage || '');
+  const autonomy: AutonomyResolution = resolveAutonomy({
+    config: autonomyConfig,
+    leadMode: conversation.autonomyMode,
+    stage: previousStage || undefined,
+    isNewConversation: isNewConversation || conversation.sprint2Flow === true,
+    paused: conversation.paused === true,
+    optedOut: conversation.optedOut === true,
+    primaryIntent: preIntents.primary,
+    confidence: preIntents.confidence,
+  });
+  const previousAutonomy = (conversation.autonomy || {}) as Record<string, unknown>;
+  const autonomyRecord = { ...autonomy, at: nowIso };
+  if (previousAutonomy.mode !== autonomy.mode || previousAutonomy.source !== autonomy.source) {
+    await logCentralEvent({
+      isDemo, businessId: business?.id ?? conversation.businessId, agentKey: 'monique',
+      stage: 'atendimento', action: 'Modo de autonomia do Agente Comercial',
+      result: `${business?.name || phone}: modo ${autonomy.mode} (origem: ${autonomy.source}). ${autonomy.reason}`,
+      metadata: { autonomy: autonomyRecord },
+    }).catch(() => undefined);
+  }
+
+  // Lead score dinâmico com evidências e histórico, sem atributo sensível.
+  const score = computeLeadScore({
+    intents: preIntents.intents,
+    stage: previousStage,
+    inboundCount: history.filter((m) => m.direction === 'in').length + 1,
+    previewSent: Boolean(((conversation.salesMemory || {}) as Record<string, unknown>).linksSent),
+    askedPrice: preIntents.intents.includes('preco'),
+    askedPayment: preIntents.intents.includes('pagamento'),
+    meetingScheduled: state.meetings.some((m) => m.businessId === business?.id && m.status === 'confirmada'),
+    checkoutSent: Boolean(order?.checkoutUrl),
+    hasContract: Boolean(contract),
+    paymentConfirmed: Boolean(contract?.firstPaidAt),
+    objections: preIntents.intents.filter((i) => i.startsWith('objecao_')),
+    daysSinceLastInbound: 0,
+    optedOut: conversation.optedOut === true || preIntents.primary === 'opt_out',
+    disinterest: preIntents.primary === 'desinteresse',
+    humanRequested: preIntents.primary === 'humano',
+  });
+  await insertCentral('leadScores', {
+    isDemo, businessId: business?.id ?? conversation.businessId, agentKey: 'monique',
+    status: score.band,
+    payload: {
+      conversationId: conversation.id, phone,
+      businessName: business?.name || conversation.businessName || '',
+      ...leadScoreHistoryEntry(score), evidence: score.evidence,
+      disclaimer: score.disclaimer,
+    },
+  }).catch(() => undefined);
+
+  if (autonomy.decision === 'nao_responder' && autonomy.mode === 'manual'
+    && !['opt_out', 'humano'].includes(preIntents.primary)) {
+    await updateCentral('conversations', conversation.id, isDemo, {
+      payload: { autonomy: autonomyRecord, leadScore: score },
+    });
+    await logCentralEvent({
+      isDemo, businessId: business?.id ?? conversation.businessId, agentKey: 'monique',
+      stage: 'atendimento', action: 'Mensagem registrada no modo manual',
+      result: `${business?.name || phone}: "${inbound.text.slice(0, 160)}". IA não respondeu; atendimento com o Gabriel.`,
+    });
+    return { handled: false, reason: 'Modo manual: IA registrou e não respondeu.' };
+  }
+
   const reply = await buildReply({
     isDemo, conversation, inboundText: inbound.text,
     ctx: {
@@ -721,10 +871,29 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
       sheet: (settings.commercialSheet || {}) as Record<string, unknown>,
       agenda: normalizeAgenda(settings.agenda),
       meetings: state.meetings,
-      history: state.messages.filter((m) => num(m.conversationId) === conversation!.id),
+      history,
+      orders: state.orders,
+      editRequests: state.editRequests || [],
+      qrCount: (state.qrCodes || []).filter((q) => q.businessId === business?.id).length,
     },
   });
-  const sent = !reply.text
+
+  // Reavalia com etapa, confiança e validação reais da resposta gerada.
+  const finalAutonomy = resolveAutonomy({
+    config: autonomyConfig,
+    leadMode: conversation.autonomyMode,
+    stage: reply.sales.stage,
+    isNewConversation: isNewConversation || conversation.sprint2Flow === true,
+    paused: false,
+    optedOut: false,
+    primaryIntent: reply.sales.primaryIntent,
+    confidence: reply.sales.confidence,
+    validationOk: reply.sales.validations.final.ok && Boolean(reply.text),
+  });
+  const holdForApproval = finalAutonomy.decision === 'aguardar_aprovacao' && Boolean(reply.text);
+  const sent = holdForApproval
+    ? { ok: false, error: 'Resposta aguardando aprovação no painel (Agente Comercial IA).' }
+    : !reply.text
     ? { ok: false, error: 'Resposta bloqueada pelo validador do Sales Agent; conversa pausada para o Gabriel revisar.' }
     : inbound.channel === 'zernio'
     ? await sendZernioText({
@@ -735,16 +904,24 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
     : await sendWhatsAppText(phone, reply.text);
   await insertCentral('messages', {
     isDemo, businessId: business?.id ?? conversation.businessId, agentKey: reply.agentKey,
-    status: sent.ok ? 'enviada' : 'falhou',
+    status: holdForApproval ? 'aguardando_aprovacao' : sent.ok ? 'enviada' : 'falhou',
     payload: {
       conversationId: conversation.id, direction: 'out', wamid: sent.wamid || '',
       phone, text: reply.text, at: new Date().toISOString(), error: sent.error || '',
-      salesAgent: reply.sales,
+      salesAgent: reply.sales, autonomy: { ...finalAutonomy, at: nowIso },
     },
   });
   const patch: Record<string, unknown> = {
     lastReplyAt: new Date().toISOString(), lastMessage: reply.text.slice(0, 300),
     salesMemory: reply.sales.memory, salesAgent: reply.sales,
+    autonomy: { ...finalAutonomy, at: nowIso }, leadScore: score,
+    pendingDraft: holdForApproval
+      ? {
+          text: reply.text, status: 'aguardando_aprovacao',
+          createdAt: nowIso, agentKey: reply.agentKey,
+          salesAgent: reply.sales, autonomy: { ...finalAutonomy, at: nowIso },
+        }
+      : null,
   };
   if (reply.action === 'optout') {
     patch.optedOut = true;
@@ -757,17 +934,276 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
   await updateCentral('conversations', conversation.id, isDemo, {
     agentKey: reply.agentKey, status: reply.action === 'optout' ? 'encerrada' : 'ativa', payload: patch,
   });
+
+  // Follow-up contextualizado agendado, sem disparo indiscriminado:
+  // substitui o pendente anterior e respeita todas as travas na execução.
+  const followUpConfig = normalizeFollowUpConfig(settings.followUp);
+  for (const old of (state.followUps || []).filter((f) =>
+    num(f.conversationId) === conversation!.id && ['pendente', 'aguardando'].includes(String(f.status)))) {
+    await updateCentral('followUps', old.id, isDemo, {
+      status: 'cancelado', payload: { cancelReason: 'Cliente respondeu; follow-up reagendado.' },
+    }).catch(() => undefined);
+  }
+  const followPlan = planFollowUp({
+    context: followUpContextFor({
+      intents: reply.sales.intents, stage: reply.sales.stage,
+      previewSent: reply.text.includes('/demo/'),
+    }),
+    stage: reply.sales.stage,
+    attemptsDone: 0,
+    lastInboundAt: nowIso,
+    lastOutboundAt: nowIso,
+    windowExpiresAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    optedOut: reply.action === 'optout',
+    disinterest: reply.action === 'desinteresse',
+    humanAssumed: patch.paused === true,
+    contracted: Boolean(contract?.firstPaidAt),
+    businessName: String(business?.name || ''),
+    config: followUpConfig,
+  });
+  if (followPlan.eligible && followPlan.action === 'aguardar') {
+    await insertCentral('followUps', {
+      isDemo, businessId: business?.id ?? conversation.businessId, agentKey: 'monique',
+      status: 'pendente',
+      payload: {
+        conversationId: conversation.id, phone,
+        businessName: business?.name || conversation.businessName || '',
+        context: followPlan.context, stage: reply.sales.stage,
+        attemptsDone: 0, nextAt: followPlan.nextAt,
+        message: followPlan.message, reason: followPlan.reason,
+      },
+    }).catch(() => undefined);
+  }
+
   await logCentralEvent({
     isDemo, businessId: business?.id ?? conversation.businessId, agentKey: reply.agentKey,
-    stage: 'atendimento', action: sent.ok ? 'IA respondeu no WhatsApp' : 'Resposta da IA não enviada',
-    result: `${business?.name || phone}: cliente disse "${inbound.text.slice(0, 160)}" → ${sent.ok ? `resposta enviada (${reply.agentKey})` : sent.error} [${reply.sales.stageLabel}; intenções: ${reply.sales.intents.join(', ')}; plano: ${reply.sales.recommendedPlan}; próxima ação: ${reply.sales.nextAction}]`,
-    metadata: { salesAgent: reply.sales },
+    stage: 'atendimento',
+    action: holdForApproval
+      ? 'Resposta aguardando aprovação no painel'
+      : sent.ok ? 'IA respondeu no WhatsApp' : 'Resposta da IA não enviada',
+    result: `${business?.name || phone}: cliente disse "${inbound.text.slice(0, 160)}" → ${holdForApproval ? `rascunho pronto no modo ${finalAutonomy.mode}` : sent.ok ? `resposta enviada (${reply.agentKey})` : sent.error} [${reply.sales.stageLabel}; intenções: ${reply.sales.intents.join(', ')}; plano: ${reply.sales.recommendedPlan}; próxima ação: ${reply.sales.nextAction}; score ${score.score} ${score.bandLabel}]`,
+    metadata: { salesAgent: reply.sales, autonomy: finalAutonomy, leadScore: score },
   });
   await setAgent(isDemo, reply.agentKey, {
     currentTask: `WhatsApp: ${business?.name || phone}`, businessName: String(business?.name || ''),
-    lastResult: reply.text.slice(0, 300), nextStep: 'Aguardando resposta no WhatsApp',
+    lastResult: reply.text.slice(0, 300), nextStep: holdForApproval ? 'Aguardando aprovação no painel' : 'Aguardando resposta no WhatsApp',
   }, 'aguardando_resposta');
-  return { handled: sent.ok, reason: sent.ok ? 'Resposta enviada.' : (sent.error || 'Falha no envio.') };
+  return {
+    handled: sent.ok || holdForApproval,
+    reason: holdForApproval ? 'Resposta pronta aguardando aprovação no painel.' : sent.ok ? 'Resposta enviada.' : (sent.error || 'Falha no envio.'),
+  };
+}
+
+// Envio pelo painel (resposta aprovada ou follow-up) reusando o canal da
+// conversa, com as mesmas travas: opt-out e janela de 24h.
+export async function sendConversationText(params: {
+  isDemo: boolean; conversation: CentralRecord; text: string; agentKey?: string;
+  kind?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const { conversation } = params;
+  if (conversation.optedOut === true) {
+    return { ok: false, message: 'Contato em opt-out: envio bloqueado.' };
+  }
+  const lastInboundAt = String(conversation.lastInboundAt || '');
+  if (!whatsappWindowOpen(lastInboundAt || null)) {
+    return {
+      ok: false,
+      message: 'Fora da janela de 24h: só template autorizado ou pendência sinalizada, nenhum envio irregular.',
+    };
+  }
+  const phone = digits(conversation.phone);
+  const sent = conversation.channel === 'zernio' || conversation.zernioConversationId
+    ? await sendZernioText({
+        conversationId: String(conversation.zernioConversationId || ''),
+        accountId: String(conversation.zernioAccountId || process.env.ZERNIO_LINKFOCO_ACCOUNT_ID?.trim() || ''),
+        to: phone, text: params.text,
+      })
+    : await sendWhatsAppText(phone, params.text);
+  await insertCentral('messages', {
+    isDemo: params.isDemo, businessId: conversation.businessId,
+    agentKey: params.agentKey || 'monique',
+    status: sent.ok ? 'enviada' : 'falhou',
+    payload: {
+      conversationId: conversation.id, direction: 'out', wamid: sent.wamid || '',
+      phone, text: params.text, at: new Date().toISOString(), error: sent.error || '',
+      kind: params.kind || 'painel',
+    },
+  });
+  if (sent.ok) {
+    await updateCentral('conversations', conversation.id, params.isDemo, {
+      payload: { lastReplyAt: new Date().toISOString(), lastMessage: params.text.slice(0, 300) },
+    });
+  }
+  return { ok: sent.ok, message: sent.ok ? 'Mensagem enviada.' : (sent.error || 'Falha no envio.') };
+}
+
+// Executa follow-ups vencidos com todas as travas. Em copiloto ou manual
+// vira rascunho ou pendência; fora da janela, nunca envio irregular.
+export async function processDueFollowUps(isDemo: boolean): Promise<{
+  processed: number; sent: number; held: number; summaries: string[];
+}> {
+  const state = await getCentralState(isDemo);
+  const settings = (state.settings || {}) as CentralRecord;
+  const config = normalizeFollowUpConfig(settings.followUp);
+  const autonomyConfig = normalizeSalesAutonomy(settings.salesAutonomy);
+  const now = new Date();
+  const due = (state.followUps || []).filter((f) =>
+    ['pendente', 'aguardando'].includes(String(f.status))
+    && (!f.nextAt || new Date(String(f.nextAt)).getTime() <= now.getTime()));
+  let sent = 0; let held = 0; const summaries: string[] = [];
+  for (const followUp of due.slice(0, 20)) {
+    const conversation = state.conversations.find((c) => c.id === num(followUp.conversationId));
+    if (!conversation) {
+      await updateCentral('followUps', followUp.id, isDemo, {
+        status: 'cancelado', payload: { cancelReason: 'Conversa não encontrada.' },
+      }).catch(() => undefined);
+      continue;
+    }
+    const contract = state.contracts.find((c) =>
+      c.businessId === conversation.businessId && c.status !== 'cancelado');
+    const plan = planFollowUp({
+      context: (followUp.context as never) || 'interesse_nao_concluido',
+      stage: String(followUp.stage || ''),
+      attemptsDone: num(followUp.attemptsDone),
+      lastInboundAt: String(conversation.lastInboundAt || '') || null,
+      lastOutboundAt: String(conversation.lastReplyAt || '') || null,
+      windowExpiresAt: String(conversation.windowExpiresAt || '') || null,
+      optedOut: conversation.optedOut === true,
+      disinterest: conversation.status === 'encerrada',
+      humanAssumed: conversation.paused === true,
+      contracted: Boolean(contract?.firstPaidAt),
+      businessName: String(followUp.businessName || ''),
+      config, now,
+    });
+    if (!plan.eligible || plan.action === 'encerrar') {
+      await updateCentral('followUps', followUp.id, isDemo, {
+        status: 'cancelado', payload: { cancelReason: plan.reason },
+      }).catch(() => undefined);
+      summaries.push(`${followUp.businessName || followUp.phone}: ${plan.reason}`);
+      continue;
+    }
+    if (plan.action === 'aguardar') {
+      await updateCentral('followUps', followUp.id, isDemo, {
+        status: 'pendente', payload: { nextAt: plan.nextAt, reason: plan.reason },
+      }).catch(() => undefined);
+      continue;
+    }
+    if (plan.action === 'pendencia_manual' || plan.action === 'template_autorizado') {
+      await updateCentral('followUps', followUp.id, isDemo, {
+        status: 'pendencia_manual', payload: { reason: plan.reason, message: plan.message },
+      }).catch(() => undefined);
+      held++;
+      summaries.push(`${followUp.businessName || followUp.phone}: ${plan.reason}`);
+      continue;
+    }
+    const autonomy = resolveAutonomy({
+      config: autonomyConfig, leadMode: conversation.autonomyMode,
+      stage: String(followUp.stage || '') || undefined, confidence: 1, validationOk: true,
+    });
+    if (autonomy.decision !== 'enviar') {
+      await updateCentral('conversations', conversation.id, isDemo, {
+        payload: {
+          pendingDraft: {
+            text: plan.message, status: 'aguardando_aprovacao',
+            createdAt: now.toISOString(), agentKey: 'monique', kind: 'follow_up',
+            followUpId: followUp.id,
+          },
+        },
+      }).catch(() => undefined);
+      await updateCentral('followUps', followUp.id, isDemo, {
+        status: 'aguardando_aprovacao', payload: { reason: autonomy.reason },
+      }).catch(() => undefined);
+      held++;
+      summaries.push(`${followUp.businessName || followUp.phone}: follow-up aguardando aprovação (${autonomy.mode}).`);
+      continue;
+    }
+    const result = await sendConversationText({
+      isDemo, conversation, text: plan.message, kind: 'follow_up',
+    });
+    const attemptsDone = num(followUp.attemptsDone) + (result.ok ? 1 : 0);
+    await updateCentral('followUps', followUp.id, isDemo, {
+      status: result.ok ? 'enviado' : 'pendencia_manual',
+      payload: { attemptsDone, sentAt: result.ok ? now.toISOString() : null, reason: result.message },
+    }).catch(() => undefined);
+    if (result.ok) {
+      sent++;
+      if (attemptsDone < config.maxAttempts) {
+        const interval = config.intervalHours[Math.min(attemptsDone, config.intervalHours.length - 1)] || 24;
+        await insertCentral('followUps', {
+          isDemo, businessId: followUp.businessId, agentKey: 'monique', status: 'pendente',
+          payload: {
+            conversationId: conversation.id, phone: followUp.phone,
+            businessName: followUp.businessName, context: followUp.context,
+            stage: followUp.stage, attemptsDone,
+            nextAt: new Date(now.getTime() + interval * 3600_000).toISOString(),
+            message: plan.message,
+            reason: `Próxima tentativa em ${interval}h se não houver retorno.`,
+          },
+        }).catch(() => undefined);
+      }
+    } else held++;
+    summaries.push(`${followUp.businessName || followUp.phone}: ${result.message}`);
+  }
+  if (due.length) {
+    await logCentralEvent({
+      isDemo, agentKey: 'monique', stage: 'follow_up', action: 'Follow-ups processados',
+      result: `${due.length} vencido(s): ${sent} enviado(s), ${held} segurado(s) por trava ou aprovação.`,
+    }).catch(() => undefined);
+  }
+  return { processed: due.length, sent, held, summaries };
+}
+
+// Regenera o rascunho da conversa a partir da última mensagem do cliente,
+// dentro das mesmas rédeas e do validador.
+export async function regenerateConversationDraft(
+  isDemo: boolean, conversationId: number,
+): Promise<{ ok: boolean; message: string }> {
+  const state = await getCentralState(isDemo);
+  const conversation = state.conversations.find((c) => c.id === conversationId);
+  if (!conversation) return { ok: false, message: 'Conversa não encontrada.' };
+  const history = state.messages.filter((m) => num(m.conversationId) === conversation.id);
+  const lastInbound = [...history].reverse().find((m) => m.direction === 'in');
+  if (!lastInbound) return { ok: false, message: 'Sem mensagem do cliente para regenerar a resposta.' };
+  const business = state.businesses.find((b) => b.id === conversation.businessId) || null;
+  const settings = (state.settings || {}) as CentralRecord;
+  const reply = await buildReply({
+    isDemo, conversation, inboundText: String(lastInbound.text || ''),
+    ctx: {
+      business: business as CentralRecord | null,
+      minisite: (state.minisites.find((m) => m.businessId === business?.id) || null) as CentralRecord | null,
+      contract: state.contracts.find((c) => c.businessId === business?.id && c.status !== 'cancelado') || null,
+      order: state.orders.find((o) => o.businessId === business?.id && o.status === 'pendente') || null,
+      sheet: (settings.commercialSheet || {}) as Record<string, unknown>,
+      agenda: normalizeAgenda(settings.agenda),
+      meetings: state.meetings, history,
+      orders: state.orders, editRequests: state.editRequests || [],
+      qrCount: (state.qrCodes || []).filter((q) => q.businessId === business?.id).length,
+    },
+  });
+  if (!reply.text) return { ok: false, message: 'Validador bloqueou a nova resposta; revise manualmente.' };
+  await insertCentral('messages', {
+    isDemo, businessId: conversation.businessId, agentKey: reply.agentKey,
+    status: 'aguardando_aprovacao',
+    payload: {
+      conversationId: conversation.id, direction: 'out', phone: conversation.phone,
+      text: reply.text, at: new Date().toISOString(), salesAgent: reply.sales, kind: 'regenerada',
+    },
+  });
+  await updateCentral('conversations', conversation.id, isDemo, {
+    payload: {
+      pendingDraft: {
+        text: reply.text, status: 'aguardando_aprovacao',
+        createdAt: new Date().toISOString(), agentKey: reply.agentKey, salesAgent: reply.sales,
+      },
+      salesAgent: reply.sales, salesMemory: reply.sales.memory,
+    },
+  });
+  await logCentralEvent({
+    isDemo, businessId: conversation.businessId, agentKey: reply.agentKey,
+    stage: 'atendimento', action: 'Resposta regenerada no painel',
+    result: `${conversation.businessName || conversation.phone}: nova resposta pronta para revisão.`,
+  });
+  return { ok: true, message: 'Nova resposta gerada e aguardando revisão.' };
 }
 
 // ---------- Rotas públicas (webhooks) ----------
