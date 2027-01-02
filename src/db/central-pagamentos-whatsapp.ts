@@ -25,6 +25,10 @@ import {
   validateInfinitepayAmount, whatsappSetupSteps, whatsappWindowOpen,
   WHATSAPP_SECRET_NAMES, WHATSAPP_WEBHOOK_URL,
 } from '../lib/central-integracoes.ts';
+import {
+  buildZernioSendPayload, parseZernioWebhook, verifyZernioSignature,
+  ZERNIO_SECRET_NAMES, ZERNIO_SEND_URL, ZERNIO_WEBHOOK_URL,
+} from '../lib/zernio-whatsapp.ts';
 
 export interface PublishDeps {
   publishMinisiteSnapshot: (p: { minisiteId: number; actorId: number }) => Promise<unknown>;
@@ -46,10 +50,11 @@ export function whatsappConfigured(): boolean {
 export function whatsappSetup() {
   const present: Record<string, boolean> = {};
   for (const name of WHATSAPP_SECRET_NAMES) present[name] = Boolean(process.env[name]?.trim());
+  for (const name of ZERNIO_SECRET_NAMES) present[name] = Boolean(process.env[name]?.trim());
   return {
     configured: whatsappConfigured(),
     missing: whatsappMissing(),
-    webhookUrl: WHATSAPP_WEBHOOK_URL,
+    webhookUrl: ZERNIO_WEBHOOK_URL,
     steps: whatsappSetupSteps(present),
   };
 }
@@ -315,6 +320,33 @@ async function sendWhatsAppText(to: string, text: string): Promise<{ ok: boolean
   }
 }
 
+// Envio pelo canal Zernio (coexistência). Sem ZERNIO_API_KEY, pendência
+// clara registrada na conversa; nunca simula envio.
+async function sendZernioText(params: {
+  conversationId: string; accountId: string; to: string; text: string;
+}): Promise<{ ok: boolean; wamid?: string; error?: string }> {
+  const apiKey = process.env.ZERNIO_API_KEY?.trim();
+  if (!apiKey) {
+    return { ok: false, error: 'Resposta pronta, mas não enviada: falta ZERNIO_API_KEY nos Secrets do backend para responder pelo Zernio.' };
+  }
+  try {
+    const response = await fetch(ZERNIO_SEND_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      body: JSON.stringify(buildZernioSendPayload(params)),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) return { ok: false, error: `Zernio recusou o envio (HTTP ${response.status}).` };
+    return { ok: true, wamid: String(data.messageId || data.id || '') };
+  } catch {
+    return { ok: false, error: 'Falha de rede ao enviar pelo Zernio.' };
+  }
+}
+
 async function aiReply(prompt: string): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return '';
@@ -491,6 +523,7 @@ async function buildReply(params: {
 
 export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
   wamid: string; from: string; text: string; type: string; contactName: string;
+  channel?: 'meta' | 'zernio'; zernioConversationId?: string; zernioAccountId?: string;
 }): Promise<{ handled: boolean; reason: string }> {
   const state = await getCentralState(isDemo);
   const settings = (state.settings || {}) as CentralRecord;
@@ -560,7 +593,13 @@ export async function handleWhatsAppInbound(isDemo: boolean, inbound: {
       history: state.messages.filter((m) => num(m.conversationId) === conversation!.id),
     },
   });
-  const sent = await sendWhatsAppText(phone, reply.text);
+  const sent = inbound.channel === 'zernio'
+    ? await sendZernioText({
+        conversationId: inbound.zernioConversationId || '',
+        accountId: inbound.zernioAccountId || process.env.ZERNIO_LINKFOCO_ACCOUNT_ID?.trim() || '',
+        to: phone, text: reply.text,
+      })
+    : await sendWhatsAppText(phone, reply.text);
   await insertCentral('messages', {
     isDemo, businessId: business?.id ?? conversation.businessId, agentKey: reply.agentKey,
     status: sent.ok ? 'enviada' : 'falhou',
@@ -686,6 +725,35 @@ export function registerCentralWebhookRoutes(app: express.Express, deps: Publish
       }
     } catch (error) {
       console.error('webhook whatsapp', deps.safeServerError(error, 'erro'));
+    }
+  });
+  // Zernio (coexistência do número LinkFoco): envelope próprio, assinatura
+  // quando houver segredo, filtro da conta LinkFoco e echo ignorado.
+  // Nunca responde ao número do adestramento (trava no adaptador).
+  app.post('/api/webhooks/zernio', async (req: Req, res) => {
+    const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+    const signature = verifyZernioSignature({
+      secret: process.env.ZERNIO_WEBHOOK_SECRET?.trim() || '',
+      rawBody,
+      headers: req.headers as Record<string, string | string[] | undefined>,
+    });
+    if (!signature.ok) return res.status(403).json({ error: signature.reason });
+    res.status(200).json({ received: true });
+    try {
+      const parsed = parseZernioWebhook((req.body || {}) as Record<string, unknown>, {
+        linkfocoAccountId: process.env.ZERNIO_LINKFOCO_ACCOUNT_ID?.trim() || '',
+      });
+      if (parsed.kind === 'ignore') return;
+      const m = parsed.message;
+      await handleWhatsAppInbound(false, {
+        wamid: m.messageId, from: m.from, text: m.text, type: m.type,
+        contactName: m.contactName, channel: 'zernio',
+        zernioConversationId: m.conversationId, zernioAccountId: m.accountId,
+      }).catch((error) => {
+        console.error('zernio inbound', deps.safeServerError(error, 'erro'));
+      });
+    } catch (error) {
+      console.error('webhook zernio', deps.safeServerError(error, 'erro'));
     }
   });
 }
