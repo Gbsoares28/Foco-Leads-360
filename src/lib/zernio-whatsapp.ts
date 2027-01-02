@@ -34,7 +34,7 @@ export interface ZernioInbound {
 
 export type ZernioParseResult =
   | { kind: 'inbound'; message: ZernioInbound; warning?: string }
-  | { kind: 'ignore'; reason: string; accountId?: string; from?: string };
+  | { kind: 'ignore'; reason: string; accountId?: string; accountIds?: string[]; accountPhone?: string; from?: string };
 
 // Filtra só a conta do número LinkFoco e ignora echo/próprias: a IA nunca
 // responde a si mesma nem ao número do adestramento por esta rota.
@@ -58,27 +58,43 @@ export function parseZernioWebhook(
   if (direction !== 'incoming') {
     return { kind: 'ignore', reason: 'Mensagem própria/echo (outgoing): IA não responde a si mesma.' };
   }
-  const accountId = String(object.accountId || account.id || '');
-  const expected = String(opts.linkfocoAccountId || '').trim();
+  // Identificadores da conta em qualquer campo documentado: o payload v2
+  // traz data.object.accountId E data.account.id, que podem divergir
+  // (ex.: ID interno × ID mostrado em Connections). Aceita se QUALQUER
+  // um bater com o Secret; antes só o primeiro era lido e a conta certa
+  // era ignorada como "diferente" mesmo com o Secret correto.
+  const cleanId = (v: unknown) => String(v ?? '').trim().replace(/^["']|["']$/g, '');
+  const accountIds = [...new Set([
+    object.accountId, account.id, data.accountId, conversation.accountId,
+    object.account_id, account.accountId,
+  ].map(cleanId).filter(Boolean))];
+  const expected = cleanId(opts.linkfocoAccountId);
+  const accountId = (expected && accountIds.includes(expected)) ? expected : (accountIds[0] || '');
   // Trava dura: conta/número do adestramento nunca passa, mesmo sem filtro.
-  const accountPhone = digits(account.username || object.accountPhoneNumber);
+  // account.username costuma ser o nome de exibição, não o telefone: olhar
+  // também phoneNumber/displayName e campos do objeto/conversa.
+  const accountPhone = [
+    account.phoneNumber, object.accountPhoneNumber, account.username,
+    account.displayName, conversation.accountPhoneNumber, object.recipientPhoneNumber,
+    data.accountPhoneNumber,
+  ].map(digits).find((d) => d.length >= 12) || '';
   if (accountPhone === ADIESTRAMENTO_PHONE) {
-    return { kind: 'ignore', reason: 'Número do adestramento: rota LinkFoco não responde.', accountId };
+    return { kind: 'ignore', reason: 'Número do adestramento: rota LinkFoco não responde.', accountId, accountIds, accountPhone };
   }
   // Filtro da conta: se o telefone da conta é o número LinkFoco, aceita
   // mesmo se o Secret ZERNIO_LINKFOCO_ACCOUNT_ID divergir do payload
   // (ID copiado de outra tela) e avisa para corrigir o Secret. Sem essa
   // prova, accountId diferente continua ignorado.
   let warning: string | undefined;
-  if (expected && accountId !== expected) {
+  if (expected && !accountIds.includes(expected)) {
     if (accountPhone === LINKFOCO_PHONE) {
       warning = 'accountId do payload difere do Secret ZERNIO_LINKFOCO_ACCOUNT_ID, mas o telefone da conta é o número LinkFoco: aceito. Corrija o Secret para o ID desta conta.';
     } else {
-      return { kind: 'ignore', reason: 'Conta Zernio diferente da conta LinkFoco configurada.', accountId };
+      return { kind: 'ignore', reason: 'Conta Zernio diferente da conta LinkFoco configurada.', accountId, accountIds, accountPhone };
     }
   }
   const from = digits(sender.phoneNumber || object.senderPhoneNumber || conversation.participantId || object.senderId);
-  if (!from) return { kind: 'ignore', reason: 'Mensagem sem telefone do remetente.', accountId };
+  if (!from) return { kind: 'ignore', reason: 'Mensagem sem telefone do remetente.', accountId, accountIds, accountPhone };
   if (from === LINKFOCO_PHONE || from === ADIESTRAMENTO_PHONE) {
     return { kind: 'ignore', reason: 'Remetente é número próprio (LinkFoco/adestramento).', accountId, from };
   }

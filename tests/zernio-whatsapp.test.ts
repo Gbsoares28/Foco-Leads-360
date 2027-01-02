@@ -136,3 +136,33 @@ test('zernio: accountId divergente com telefone LinkFoco aceita com aviso; ignor
   assert.match(central, /Mensagem Zernio sem resposta da IA/);
   assert.match(central, /Processa ANTES do 200/);
 });
+
+test('zernio: accountId em qualquer campo documentado; username é nome', () => {
+  // Payload realista: data.object.accountId interno difere do ID de
+  // Connections (data.account.id = Secret) e username é o nome de exibição.
+  const real = inbound({
+    object: { accountId: 'id-interno-objeto' },
+    account: { id: 'acc-linkfoco', username: 'Gabriel Soares — Feed em Foco 360', displayName: 'Gabriel Soares — Feed em Foco 360' },
+  });
+  const r = parseZernioWebhook(real, { linkfocoAccountId: 'acc-linkfoco' });
+  assert.equal(r.kind, 'inbound');
+  if (r.kind === 'inbound') assert.equal(r.message.accountId, 'acc-linkfoco');
+  // Secret com aspas/espaços colados também casa.
+  assert.equal(parseZernioWebhook(real, { linkfocoAccountId: ' "acc-linkfoco" ' }).kind, 'inbound');
+  // Telefone da conta em phoneNumber aceita mesmo com IDs divergentes.
+  const byPhone = inbound({
+    object: { accountId: 'x' },
+    account: { id: 'y', username: 'LinkFoco', phoneNumber: '+55 21 96691-6592' },
+  });
+  assert.equal(parseZernioWebhook(byPhone, { linkfocoAccountId: 'acc-linkfoco' }).kind, 'inbound');
+  // Outra conta de verdade: ignorada registrando IDs e telefone recebidos.
+  const outra = parseZernioWebhook(inbound({
+    object: { accountId: 'id-a' },
+    account: { id: 'id-b', username: 'Outra', phoneNumber: '5521988887777' },
+  }), { linkfocoAccountId: 'acc-linkfoco' });
+  assert.equal(outra.kind, 'ignore');
+  if (outra.kind === 'ignore') {
+    assert.deepEqual(outra.accountIds, ['id-a', 'id-b']);
+    assert.equal(outra.accountPhone, '5521988887777');
+  }
+});

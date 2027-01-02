@@ -772,7 +772,7 @@ export function registerCentralWebhookRoutes(app: express.Express, deps: Publish
         await logCentralEvent({
           isDemo: false, businessId: null, agentKey: 'monique', stage: 'atendimento',
           action: 'Webhook Zernio ignorado',
-          result: `${parsed.reason}${parsed.from ? ` Remetente: ${parsed.from}.` : ''}${parsed.accountId ? ` Conta: ${parsed.accountId}.` : ''}`,
+          result: `${parsed.reason}${parsed.from ? ` Remetente: ${parsed.from}.` : ''}${parsed.accountIds?.length ? ` IDs de conta recebidos: ${parsed.accountIds.join(', ')}.` : parsed.accountId ? ` Conta: ${parsed.accountId}.` : ''}${parsed.accountPhone ? ` Telefone da conta: ${parsed.accountPhone}.` : ''}`,
         }).catch(() => undefined);
         return res.status(200).json({ received: true, ignored: true, reason: parsed.reason });
       }
