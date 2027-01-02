@@ -83,3 +83,20 @@ test('zernio: rota registrada e envio sem credencial não simula', () => {
   assert.match(central, /falta ZERNIO_API_KEY/);
   assert.match(central, /channel: 'zernio'/);
 });
+
+test('zernio: teste de conexão consulta conta Zernio, sem erro Meta; etapa 4 real', async () => {
+  const { findZernioAccount } = await import('../src/lib/zernio-whatsapp.ts');
+  const found = findZernioAccount({ data: [{ id: 'acc1', platform: 'whatsapp', status: 'connected', displayName: 'LinkFoco', phoneNumber: '5521966916592' }] }, 'acc1');
+  assert.deepEqual(found, { found: true, connected: true, displayName: 'LinkFoco', phone: '5521966916592' });
+  assert.equal(findZernioAccount({ data: [] }, 'acc1').found, false);
+  assert.equal(findZernioAccount({ accounts: [{ id: 'acc2', status: 'disconnected' }] }, 'acc2').connected, false);
+  const pendente = whatsappSetupSteps({ ZERNIO_API_KEY: true, ZERNIO_LINKFOCO_ACCOUNT_ID: true });
+  assert.equal(pendente.find((s) => s.id === 'teste-conexao')?.status, 'pendente');
+  assert.match(pendente.find((s) => s.id === 'teste-conexao')?.detail || '', /outro celular/);
+  const done = whatsappSetupSteps({ ZERNIO_API_KEY: true, ZERNIO_LINKFOCO_ACCOUNT_ID: true }, { messageTestDone: true });
+  assert.equal(done.find((s) => s.id === 'teste-conexao')?.status, 'concluida');
+  const central = readFileSync(new URL('../src/db/central-pagamentos-whatsapp.ts', import.meta.url), 'utf8');
+  assert.match(central, /ZERNIO_ACCOUNTS_URL/);
+  assert.doesNotMatch(central, /Meta recusou a consulta/);
+  assert.doesNotMatch(central, /código 190|HTTP 401/);
+});

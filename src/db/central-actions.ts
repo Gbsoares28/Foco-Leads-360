@@ -34,13 +34,13 @@ type Req = express.Request & { profile?: { id: number; role?: string }; isDemoSe
 const str = (v: unknown, max = 2000) => String(v ?? '').trim().slice(0, max);
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
-export function centralIntegrations() {
+export function centralIntegrations(messages: Array<Record<string, unknown>> = []) {
   const has = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()));
   return [
     { id: 'pesquisa-google', name: 'Pesquisa Google Places', status: has('GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY') ? 'conectada' : 'bloqueada', detail: 'Arthur pesquisa empresas na aba Buscar e qualifica na Central.', missing: has('GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY') ? '' : 'Chave do Google Places no backend.' },
     { id: 'gemini', name: 'Gemini (IA)', status: has('GEMINI_API_KEY') ? 'conectada' : 'bloqueada', detail: 'Criação de minisites e textos (Jocélia usa o criador atual).', missing: has('GEMINI_API_KEY') ? '' : 'GEMINI_API_KEY nos Secrets do backend.' },
     { id: 'login-equipe', name: 'Login da equipe (painel)', status: 'conectada', detail: 'Login admin por e-mail e senha validado no backend, com sessão assinada no servidor. É o acesso que você já usa todos os dias; Firebase Auth não é necessário para o painel e não há nada para configurar.', missing: '' },
-    { id: 'whatsapp', name: 'WhatsApp autônomo com IA', status: whatsappConfigured() ? 'conectada' : 'em_teste', detail: whatsappConfigured() ? 'IA conversa sozinha no WhatsApp da operação LinkFoco dentro da janela de 24h (webhook /api/webhooks/whatsapp): apresentação, prévia, planos, agendamento na agenda da plataforma e link de pagamento, com repasses Aurora/Monique/Ana Clara/Priscila e pausa quando você assume. Sem envio em massa nem fora da janela sem modelo aprovado.' : 'Motor pronto; ligação escolhida: coexistência do número real (21) 96691-6592 pelo Zernio, mantendo aplicativo e histórico. Siga as etapas abaixo. Nenhuma conversa é simulada; enquanto isso, a abordagem manual por wa.me continua.', missing: '', setup: whatsappSetup() },
+    { id: 'whatsapp', name: 'WhatsApp autônomo com IA', status: whatsappConfigured() ? 'conectada' : 'em_teste', detail: whatsappConfigured() ? 'IA conversa sozinha no WhatsApp da operação LinkFoco dentro da janela de 24h (webhook /api/webhooks/zernio): apresentação, prévia, planos, agendamento na agenda da plataforma e link de pagamento, com repasses Aurora/Monique/Ana Clara/Priscila e pausa quando você assume. Sem envio em massa nem fora da janela sem modelo aprovado.' : 'Motor pronto; ligação escolhida: coexistência do número real (21) 96691-6592 pelo Zernio, mantendo aplicativo e histórico. Siga as etapas abaixo. Nenhuma conversa é simulada; enquanto isso, a abordagem manual por wa.me continua.', missing: '', setup: whatsappSetup(messages) },
     { id: 'agenda', name: 'Agenda da plataforma (Ana Clara)', status: 'conectada', detail: 'Agenda autônoma e independente dentro do LinkFoco: disponibilidade configurável, reunião online/presencial, reagendar/cancelar e lembrete interno. Google Meet é só uma opção de videochamada — o link é colado/enviado antes do horário, sem depender de conta Google. Aviso a você só de reunião que exige sua participação.', missing: '' },
     { id: 'infinitepay', name: 'InfinitePay Checkout Integrado', status: infinitepayConfigured() ? 'conectada' : 'bloqueada', detail: infinitepayConfigured() ? 'Priscila gera o checkout oficial com preço do servidor; o webhook (/api/webhooks/infinitepay) confirma pela consulta oficial com referência e valor validados, ativa/renova o plano e libera a publicação do Luiz. Aviso repetido não duplica; divergência vai para revisão.' : 'Motor ligado (checkout, webhook /api/webhooks/infinitepay e consulta oficial com validação de referência/valor), aguardando o handle nos Secrets do backend.', missing: infinitepayConfigured() ? '' : 'INFINITEPAY_HANDLE nos Secrets do backend (handle da conta que recebe; INFINITEPAY_API_KEY é opcional).' },
     { id: 'publicacao', name: 'Publicação LinkFoco', status: 'conectada', detail: 'Luiz publica pelo processo atual (snapshot em linkfoco.vercel.app/:slug) com aceite + versão aprovada + pagamento confirmado.', missing: '' },
@@ -75,7 +75,7 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
         await checkRenewals(isDemo).catch(() => undefined);
       }
       const state = await getCentralState(isDemo);
-      res.json({ ...state, integrations: centralIntegrations(), isDemo });
+      res.json({ ...state, integrations: centralIntegrations(state.messages), isDemo });
     } catch (error) {
       res.status(500).json({ error: deps.safeServerError(error, 'Erro ao carregar a Central de Operações. Se as tabelas novas ainda não foram provisionadas, republicar o backend no AI Studio.') });
     }
@@ -120,7 +120,7 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           await logCentralEvent({ isDemo, businessId, agentKey: key, action: 'Tarefa delegada', result: title });
           const run = await executeTask({ isDemo, actorId: req.profile?.id ?? null, task });
           const fresh = await getCentralState(isDemo);
-          return res.json({ ok: true, message: run.summary, taskStatus: run.status, ...fresh, integrations: centralIntegrations(), isDemo });
+          return res.json({ ok: true, message: run.summary, taskStatus: run.status, ...fresh, integrations: centralIntegrations(fresh.messages), isDemo });
         }
         case 'executar-tarefa': {
           const task = await getCentral('tasks', num(body.taskId), isDemo);
@@ -129,7 +129,7 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           await updateCentral('tasks', task.id, isDemo, { status: 'pendente' });
           const run = await executeTask({ isDemo, actorId: req.profile?.id ?? null, task: { ...task, status: 'pendente' } });
           const fresh = await getCentralState(isDemo);
-          return res.json({ ok: true, message: run.summary, taskStatus: run.status, ...fresh, integrations: centralIntegrations(), isDemo });
+          return res.json({ ok: true, message: run.summary, taskStatus: run.status, ...fresh, integrations: centralIntegrations(fresh.messages), isDemo });
         }
         case 'concluir-tarefa': {
           const task = await getCentral('tasks', num(body.taskId), isDemo);
@@ -406,7 +406,7 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           return res.status(400).json({ error: 'Ação desconhecida.' });
       }
       const fresh = await getCentralState(isDemo);
-      res.json({ ok: true, ...fresh, integrations: centralIntegrations(), isDemo, renewalLeadDays });
+      res.json({ ok: true, ...fresh, integrations: centralIntegrations(fresh.messages), isDemo, renewalLeadDays });
     } catch (error) {
       res.status(500).json({ error: deps.safeServerError(error, 'Erro na Central de Operações.') });
     }
