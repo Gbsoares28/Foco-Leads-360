@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Copy, Download, ExternalLink, Plus, Send, Trash2, XCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ApproachScriptPanel } from '../components/ApproachScriptPanel';
+import { WhatsAppSetupGuide } from '../components/WhatsAppSetupGuide';
 import { buildApproachScript } from '../lib/script-origem';
 import { buildPublicMinisiteUrl } from '../lib/slug-utils';
 
@@ -569,11 +570,12 @@ export function OperationsView({ module, onNavigate }: { module: OperationModule
                   {integration.name} · {integration.connected ? 'conectado' : 'não conectado'}
                 </p>
                 <p className="text-xs text-slate-600">{integration.detail}</p>
-                {!integration.connected && (
+                {!integration.connected && !integration.setup && (
                   <p className="text-xs text-slate-500 mt-1">
                     Para conectar, configure as credenciais oficiais nos Secrets do backend (AI Studio) — nunca no navegador.
                   </p>
                 )}
+                {integration.setup && <WhatsAppSetupGuide setup={integration.setup} />}
               </div>
             </div>
           ))}

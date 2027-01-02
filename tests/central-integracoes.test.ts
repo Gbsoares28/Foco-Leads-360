@@ -5,7 +5,7 @@ import {
   agendaSlots, buildInfinitepayCheckoutPayload, detectIntent, displayAgentName,
   isOptOutMessage, meetingConflicts, normalizeAgenda, normalizeInfinitepayHandle,
   parseInfinitepayCheck, parseInfinitepayWebhook, parseWhatsAppWebhook,
-  validateInfinitepayAmount, whatsappWindowOpen,
+  validateInfinitepayAmount, whatsappSetupSteps, whatsappWindowOpen, WHATSAPP_WEBHOOK_URL,
 } from '../src/lib/central-integracoes.ts';
 import { AGENT_DEFINITIONS } from '../src/lib/central-operacoes.ts';
 
@@ -116,4 +116,35 @@ test('cartões de minisites: abrir site/prévia e editar projeto sem vazar', () 
   assert.match(view, /Editar projeto/);
   assert.match(view, /\/minisites\/\$\{item\.id\}\/editar/);
   assert.match(view, /whitespace-nowrap shrink-0/);
+});
+
+test('guia WhatsApp: status real por etapa, sem simular conectado', () => {
+  const none = whatsappSetupSteps({});
+  assert.equal(none.find((s) => s.id === 'app-meta')?.status, 'concluida');
+  assert.equal(none.find((s) => s.id === 'numero-teste')?.status, 'acao_gabriel');
+  assert.equal(none.find((s) => s.id === 'secrets')?.status, 'pendente');
+  assert.match(none.find((s) => s.id === 'secrets')?.detail || '', /WHATSAPP_ACCESS_TOKEN/);
+  assert.equal(none.find((s) => s.id === 'numero-real')?.status, 'acao_gabriel');
+  assert.match(none.find((s) => s.id === 'numero-real')?.detail || '', /96691-6592/);
+  assert.equal(WHATSAPP_WEBHOOK_URL, 'https://linkfoco.vercel.app/api/webhooks/whatsapp');
+
+  const all = whatsappSetupSteps({
+    WHATSAPP_ACCESS_TOKEN: true, WHATSAPP_PHONE_NUMBER_ID: true,
+    WHATSAPP_VERIFY_TOKEN: true, WHATSAPP_APP_SECRET: true,
+  });
+  assert.equal(all.find((s) => s.id === 'secrets')?.status, 'concluida');
+  assert.equal(all.find((s) => s.id === 'webhook')?.status, 'concluida');
+  // Número real continua dependendo dele mesmo com credenciais presentes.
+  assert.equal(all.find((s) => s.id === 'numero-real')?.status, 'acao_gabriel');
+});
+
+test('integrações: login da equipe conectado sem Firebase; WhatsApp com guia', () => {
+  const server = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+  const central = readFileSync(new URL('../src/db/central-actions.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(server, /id: 'firebase', name: 'Firebase Auth'/);
+  assert.match(server, /id: 'login-equipe'.*connected: true/);
+  assert.match(central, /id: 'login-equipe'.*status: 'conectada'/);
+  assert.match(server, /\/api\/integracoes\/whatsapp\/test/);
+  assert.match(server, /setup: whatsappSetup\(\)/);
+  assert.match(central, /setup: whatsappSetup\(\)/);
 });

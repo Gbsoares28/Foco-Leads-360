@@ -71,7 +71,7 @@ import {
 } from './src/db/operations-repositories.ts';
 import { registerCentralRoutes } from './src/db/central-actions.ts';
 import { registerIntelligenceRoutes } from './src/db/intelligence-actions.ts';
-import { registerCentralWebhookRoutes, infinitepayConfigured, whatsappConfigured } from './src/db/central-pagamentos-whatsapp.ts';
+import { registerCentralWebhookRoutes, infinitepayConfigured, testWhatsAppConnection, whatsappConfigured, whatsappSetup } from './src/db/central-pagamentos-whatsapp.ts';
 import {
   candidateUrlsForDetection,
   classifySocialUrl,
@@ -4827,13 +4827,18 @@ app.get('/api/integracoes/status', optionalAuthOrDemo, async (_req: AuthRequest,
       { id: 'google-places', name: 'Google Places', connected: has('GOOGLE_MAPS_API_KEY', 'VITE_GOOGLE_MAPS_API_KEY'), detail: 'Busca de empresas, fichas e diagnósticos do Google.' },
       { id: 'gemini', name: 'Gemini (IA)', connected: has('GEMINI_API_KEY'), detail: 'Criação de minisites, identidade visual e textos.' },
       { id: 'meta-instagram', name: 'Meta / Instagram', connected: has('META_INSTAGRAM_ACCESS_TOKEN', 'META_INSTAGRAM_BUSINESS_ACCOUNT_ID'), detail: 'Importação de perfis comerciais e acervo de mídia.' },
-      { id: 'firebase', name: 'Firebase Auth', connected: has('AUTH_TOKEN_SECRET', 'SESSION_SECRET'), detail: 'Login da equipe no painel.' },
+      { id: 'login-equipe', name: 'Login da equipe (painel)', connected: true, detail: 'Login admin por e-mail e senha validado no backend, com sessão assinada no servidor. É o acesso que você já usa; Firebase Auth não é necessário para o painel e não há nada para configurar.' },
       { id: 'banco', name: 'Banco de dados', connected: has('SQL_HOST', 'SQL_DB_NAME'), detail: 'Empresas, minisites, CRM e operações.' },
-      { id: 'whatsapp', name: 'WhatsApp autônomo com IA', connected: whatsappConfigured(), detail: whatsappConfigured() ? 'IA conversando no WhatsApp da operação LinkFoco dentro da janela de 24h, com pausa manual e opt-out.' : 'Motor pronto; faltam as credenciais da WhatsApp Business Platform nos Secrets do backend (WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET).' },
+      { id: 'whatsapp', name: 'WhatsApp autônomo com IA', connected: whatsappConfigured(), detail: whatsappConfigured() ? 'IA conversando no WhatsApp da operação LinkFoco dentro da janela de 24h, com pausa manual e opt-out.' : 'Motor pronto e aguardando a ligação com a Meta. Siga as etapas abaixo: o número de teste gratuito valida tudo sem custo, depois entra o número real (21) 96691-6592.', setup: whatsappSetup() },
       { id: 'infinitepay', name: 'InfinitePay Checkout Integrado', connected: infinitepayConfigured(), detail: infinitepayConfigured() ? 'Checkout, webhook e confirmação automática ligados à Central.' : 'Motor ligado; falta INFINITEPAY_HANDLE nos Secrets do backend.' },
       { id: 'agenda', name: 'Agenda da plataforma', connected: true, detail: 'Agenda autônoma da Ana Clara dentro do LinkFoco, sem depender de Google Calendar.' },
     ],
   });
+});
+
+app.post('/api/integracoes/whatsapp/test', requireAuth, async (_req: AuthRequest, res) => {
+  const result = await testWhatsAppConnection();
+  res.json(result);
 });
 
 app.get('/api/settings', optionalAuthOrDemo, async (req: AuthRequest, res) => {

@@ -274,3 +274,67 @@ export function formatSlotBR(iso: string): string {
     weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
   });
 }
+
+// ---------- Configuração guiada do WhatsApp autônomo ----------
+// Status real por etapa a partir da presença dos Secrets no backend
+// (só nomes, nunca valores). Nada é simulado como conectado.
+export const WHATSAPP_WEBHOOK_URL = 'https://linkfoco.vercel.app/api/webhooks/whatsapp';
+export const WHATSAPP_SECRET_NAMES = [
+  'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID',
+  'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_APP_SECRET',
+] as const;
+
+export interface WhatsAppSetupStep {
+  id: string;
+  title: string;
+  status: 'concluida' | 'pendente' | 'acao_gabriel';
+  detail: string;
+}
+
+export function whatsappSetupSteps(present: Record<string, boolean>): WhatsAppSetupStep[] {
+  const missing = WHATSAPP_SECRET_NAMES.filter((n) => !present[n]);
+  const configured = Boolean(present.WHATSAPP_ACCESS_TOKEN && present.WHATSAPP_PHONE_NUMBER_ID);
+  const webhookReady = Boolean(present.WHATSAPP_VERIFY_TOKEN && present.WHATSAPP_APP_SECRET);
+  return [
+    {
+      id: 'app-meta',
+      title: '1. App Meta "Foco Leads 360"',
+      status: 'concluida',
+      detail: 'O app já existe (o mesmo do Instagram). Em developers.facebook.com > seu app > Adicionar produto > WhatsApp, a Meta cria a conta WhatsApp Business (WABA) e um número de teste gratuito. Não use o app do atendente do adestramento.',
+    },
+    {
+      id: 'numero-teste',
+      title: '2. Número de teste da Meta',
+      status: configured ? 'concluida' : 'acao_gabriel',
+      detail: 'Em WhatsApp > Configuração da API, a Meta mostra o número de teste, o ID do número (Phone Number ID) e um token temporário. Adicione seu celular como destinatário de teste e confirme o código que chega nele. Isso valida o motor sem custo e sem tocar no número real.',
+    },
+    {
+      id: 'secrets',
+      title: '3. Credenciais nos Secrets do backend',
+      status: missing.length === 0 ? 'concluida' : 'pendente',
+      detail: missing.length === 0
+        ? 'Todas as credenciais estão nos Secrets do backend (AI Studio). Nenhum segredo fica no navegador.'
+        : `Criar nos Secrets do backend (AI Studio), nunca no navegador: ${missing.join(', ')}. O token de produção deve ser de usuário do sistema (permanente), gerado no Gerenciador de Negócios com permissão whatsapp_business_messaging; WHATSAPP_VERIFY_TOKEN é uma senha que você inventa; WHATSAPP_APP_SECRET é o segredo do app em Configurações > Básico.`,
+    },
+    {
+      id: 'webhook',
+      title: '4. Webhook de mensagens',
+      status: webhookReady ? 'concluida' : 'pendente',
+      detail: `Em WhatsApp > Configuração, aponte o webhook para ${WHATSAPP_WEBHOOK_URL}, use o mesmo valor de WHATSAPP_VERIFY_TOKEN como token de verificação e assine o campo messages. O backend valida a assinatura de cada mensagem recebida.`,
+    },
+    {
+      id: 'teste-conexao',
+      title: '5. Teste de conexão',
+      status: configured ? 'pendente' : 'pendente',
+      detail: configured
+        ? 'Credenciais presentes. Use o botão "Testar conexão" para o backend confirmar o número na Meta. Depois, envie uma mensagem do celular de teste para o número e veja a IA responder na aba WhatsApp com IA.'
+        : 'Disponível depois das credenciais: o botão "Testar conexão" confirma o número direto na Meta pelo backend, sem expor o token.',
+    },
+    {
+      id: 'numero-real',
+      title: '6. Número real (21) 96691-6592',
+      status: 'acao_gabriel',
+      detail: 'Depois de validar no número de teste: em WhatsApp > Números de telefone, adicione o (21) 96691-6592 e confirme o código por SMS ou ligação. Atenção: número ativo no aplicativo WhatsApp comum ou Business não registra direto na Cloud API; é preciso encerrar a conta no aplicativo antes ou usar coexistência por um provedor oficial. Nome de exibição passa por análise da Meta; sem verificação de negócio os limites de envio são menores e mensagens fora da janela de 24h exigem modelo aprovado. Dentro da janela de 24h a IA conversa sem modelo.',
+    },
+  ];
+}

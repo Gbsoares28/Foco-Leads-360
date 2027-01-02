@@ -8,6 +8,7 @@ import {
 import { PLANS } from '../lib/plans';
 import { daysUntilDue, isRenewalAlert, renewalChargeScript, renewalDueLabel, whatsappChargeUrl } from '../lib/renovacao-alerta';
 import { EscritorioVivo } from '../components/EscritorioVivo';
+import { WhatsAppSetupGuide } from '../components/WhatsAppSetupGuide';
 
 // Cena 3D (Three.js) carregada sob demanda para não pesar o painel;
 // se WebGL falhar, volta para o escritório vivo em CSS.
@@ -492,7 +493,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
   const integrations = (
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {(state?.integrations || []).map((i) => (
-        <div key={i.id} className="bg-white rounded-3xl border border-slate-200 p-4">
+        <div key={i.id} className={`bg-white rounded-3xl border border-slate-200 p-4 ${i.setup ? 'sm:col-span-2 lg:col-span-3' : ''}`}>
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-bold text-[#0B1F3A] text-sm flex items-center gap-2"><Plug className="w-4 h-4 text-[#0B5FFF]" />{i.name}</h3>
             <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${i.status === 'conectada' ? 'bg-emerald-100 text-emerald-800' : i.status === 'em_teste' ? 'bg-amber-100 text-amber-900' : 'bg-red-100 text-red-800'}`}>
@@ -501,6 +502,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
           </div>
           <p className="text-[13px] text-slate-600 mt-2">{i.detail}</p>
           {i.missing && <p className="text-xs text-red-700 bg-red-50 rounded-xl p-2 mt-2"><strong>Falta:</strong> {i.missing}</p>}
+          {i.setup && <WhatsAppSetupGuide setup={i.setup} />}
         </div>
       ))}
     </div>
