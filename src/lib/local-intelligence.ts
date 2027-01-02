@@ -331,8 +331,4 @@ export function buildApproachText(r: ReportInput): string {
   return `Olá! Aqui é da LinkFoco. Analisamos a presença digital da ${r.businessName}${top ? ` e vimos um ponto que pode estar custando clientes: ${top.label.toLowerCase()} (${top.evidence})` : ' e preparamos um diagnóstico rápido'}. Montei uma prévia de página própria para vocês, com WhatsApp, horários e avaliações. Posso te mostrar?`;
 }
 
-/* ---------- Consumo ---------- */
-export const INTELLIGENCE_LIMITS = { dailyAnalyses: 60, dailyGeoGrids: 10, maxGeoSize: 7, cacheHours: 24 };
-export function usageStatus(usedToday: number, limit: number) {
-  return { used: usedToday, limit, remaining: Math.max(0, limit - usedToday), blocked: usedToday >= limit };
-}
+/* Sem teto artificial de uso: análises e GeoGrid livres para o operador. */

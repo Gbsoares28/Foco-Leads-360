@@ -256,3 +256,22 @@ button { white-space: normal; overflow-wrap: anywhere; }
 .ev3d-legend span { display: inline-flex; align-items: center; gap: 6px; background: rgba(15,23,42,.82); color: #fff; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 4px 10px; }
 .ev3d-legend i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
 @media (max-width: 640px) { .ev3d-canvas { height: 520px; } .ev3d-header h2 { font-size: 18px; } }
+
+/* Local Intelligence — motion */
+@keyframes li-fade-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes li-progress { from { width: 4%; } to { width: 92%; } }
+@keyframes li-gauge { from { stroke-dashoffset: 264; } }
+.li-enter { animation: li-fade-up .45s cubic-bezier(.2,.8,.2,1) both; }
+.li-enter-1 { animation-delay: .05s; } .li-enter-2 { animation-delay: .12s; } .li-enter-3 { animation-delay: .19s; }
+.li-tab-panel { animation: li-fade-up .35s cubic-bezier(.2,.8,.2,1) both; }
+.li-progress-bar { animation: li-progress 6s cubic-bezier(.2,.8,.2,1) both; }
+.li-btn { transition: transform .15s ease, box-shadow .15s ease, background .15s ease; }
+.li-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(11,95,255,.22); }
+.li-btn:active:not(:disabled) { transform: translateY(0) scale(.98); }
+.li-card-hover { transition: transform .2s ease, box-shadow .2s ease; }
+.li-card-hover:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(16,37,61,.10); }
+.li-gauge-arc { transition: stroke-dasharray 1s cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) {
+  .li-enter, .li-tab-panel, .li-progress-bar { animation: none; }
+  .li-btn, .li-card-hover, .li-gauge-arc { transition: none; }
+}
