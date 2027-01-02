@@ -26,8 +26,8 @@ import {
   WHATSAPP_SECRET_NAMES, WHATSAPP_WEBHOOK_URL,
 } from '../lib/central-integracoes.ts';
 import {
-  buildZernioSendPayload, parseZernioWebhook, verifyZernioSignature,
-  ZERNIO_SECRET_NAMES, ZERNIO_SEND_URL, ZERNIO_WEBHOOK_URL,
+  buildZernioSendPayload, findZernioAccount, parseZernioWebhook, verifyZernioSignature,
+  ZERNIO_ACCOUNTS_URL, ZERNIO_SECRET_NAMES, ZERNIO_SEND_URL, ZERNIO_WEBHOOK_URL,
 } from '../lib/zernio-whatsapp.ts';
 
 export interface PublishDeps {
@@ -44,10 +44,32 @@ const PUBLIC_BASE = 'https://linkfoco.vercel.app';
 export function infinitepayConfigured(): boolean {
   return Boolean(normalizeInfinitepayHandle(process.env.INFINITEPAY_HANDLE || ''));
 }
+// Via real atual: Zernio coexistência no número (21) 96691-6592. O token
+// temporário da Meta (número de teste) não é mais consultado aqui.
 export function whatsappConfigured(): boolean {
-  return Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim() && process.env.WHATSAPP_PHONE_NUMBER_ID?.trim());
+  return Boolean(process.env.ZERNIO_API_KEY?.trim() && process.env.ZERNIO_LINKFOCO_ACCOUNT_ID?.trim());
 }
-export function whatsappSetup() {
+export function whatsappMissing(): string[] {
+  const missing: string[] = [];
+  if (!process.env.ZERNIO_API_KEY?.trim()) missing.push('ZERNIO_API_KEY');
+  if (!process.env.ZERNIO_LINKFOCO_ACCOUNT_ID?.trim()) missing.push('ZERNIO_LINKFOCO_ACCOUNT_ID');
+  return missing;
+}
+
+// Etapa 4 concluída quando já há mensagem recebida E respondida pela IA
+// registrada na mesma conversa (produção; demonstração não conta).
+export function whatsappMessageTestDoneFrom(messages: Array<Record<string, unknown>>): boolean {
+  const inbound = new Set(messages.filter((m) => m.direction === 'in' && m.status === 'recebida')
+    .map((m) => String(m.conversationId || '')));
+  return messages.some((m) => m.direction === 'out' && m.status === 'enviada'
+    && inbound.has(String(m.conversationId || '')));
+}
+export async function whatsappMessageTestDone(isDemo = false): Promise<boolean> {
+  const messages = await listCentral('messages', isDemo).catch(() => []);
+  return whatsappMessageTestDoneFrom(messages as Array<Record<string, unknown>>);
+}
+
+export function whatsappSetup(messages: Array<Record<string, unknown>> = [], messageTestDone?: boolean) {
   const present: Record<string, boolean> = {};
   for (const name of WHATSAPP_SECRET_NAMES) present[name] = Boolean(process.env[name]?.trim());
   for (const name of ZERNIO_SECRET_NAMES) present[name] = Boolean(process.env[name]?.trim());
@@ -55,57 +77,57 @@ export function whatsappSetup() {
     configured: whatsappConfigured(),
     missing: whatsappMissing(),
     webhookUrl: ZERNIO_WEBHOOK_URL,
-    steps: whatsappSetupSteps(present),
+    steps: whatsappSetupSteps(present, { messageTestDone: messageTestDone ?? whatsappMessageTestDoneFrom(messages) }),
   };
 }
 
-// Teste real de conexão: o backend consulta o número na Meta com o token
-// dos Secrets. Nenhum segredo volta para o navegador.
+// Teste real de conexão pela via Zernio: Secrets presentes e conta do
+// número LinkFoco conectada na API do Zernio. Sem erro técnico cru na tela
+// e nenhum segredo volta para o navegador.
 export async function testWhatsAppConnection(): Promise<{
   ok: boolean; message: string; displayPhoneNumber?: string;
-  verifiedName?: string; qualityRating?: string; missing?: string[];
+  verifiedName?: string; missing?: string[];
 }> {
   const missing = whatsappMissing();
-  if (!whatsappConfigured()) {
+  if (missing.length) {
     return {
       ok: false, missing,
-      message: `Ainda não dá para testar: faltam ${missing.join(', ')} nos Secrets do backend. Siga as etapas de configuração acima.`,
+      message: `Ainda não dá para testar: faltam ${missing.join(' e ')} nos Secrets do backend. Siga as etapas de configuração acima.`,
     };
   }
-  const version = process.env.WHATSAPP_GRAPH_VERSION?.trim() || process.env.META_GRAPH_API_VERSION?.trim() || 'v21.0';
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID!.trim();
   try {
-    const response = await fetch(
-      `https://graph.facebook.com/${version}/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating`,
-      { headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN!.trim()}` }, signal: AbortSignal.timeout(15000) },
-    );
-    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const response = await fetch(ZERNIO_ACCOUNTS_URL, {
+      headers: { Authorization: `Bearer ${process.env.ZERNIO_API_KEY!.trim()}` },
+      signal: AbortSignal.timeout(15000),
+    });
     if (!response.ok) {
-      const err = (data.error || {}) as Record<string, unknown>;
       return {
         ok: false,
-        message: `A Meta recusou a consulta do número (HTTP ${response.status}${err.code ? `, código ${err.code}` : ''}). Confira se o token é de usuário do sistema com permissão whatsapp_business_messaging e se o Phone Number ID é o do número cadastrado.`,
+        message: 'O Zernio não confirmou a conta agora. Confira se a chave ZERNIO_API_KEY dos Secrets é a deste espaço do Zernio e tente de novo.',
+      };
+    }
+    const account = findZernioAccount(await response.json().catch(() => ({})), process.env.ZERNIO_LINKFOCO_ACCOUNT_ID!.trim());
+    if (!account.found) {
+      return {
+        ok: false,
+        message: 'A conta do número LinkFoco não apareceu no Zernio. Confira se o número (21) 96691-6592 continua conectado em coexistência e se ZERNIO_LINKFOCO_ACCOUNT_ID é o ID dessa conta.',
+      };
+    }
+    if (!account.connected) {
+      return {
+        ok: false,
+        message: 'A conta do número LinkFoco existe no Zernio, mas não está conectada agora. Abra o aplicativo WhatsApp Business do número e reconecte pelo Zernio se ele pedir.',
       };
     }
     return {
       ok: true,
-      message: 'Conexão confirmada na Meta pelo backend. Envie uma mensagem para o número e veja a IA responder na aba WhatsApp com IA.',
-      displayPhoneNumber: String(data.display_phone_number || ''),
-      verifiedName: String(data.verified_name || ''),
-      qualityRating: String(data.quality_rating || ''),
+      message: 'Conectado pelo Zernio em coexistência. Envie uma mensagem de outro celular para o número e veja a IA responder na aba WhatsApp com IA.',
+      displayPhoneNumber: account.phone === '5521966916592' ? '(21) 96691-6592' : account.phone,
+      verifiedName: account.displayName,
     };
   } catch {
-    return { ok: false, message: 'Falha de rede ao consultar a Meta agora. Tente de novo em instantes.' };
+    return { ok: false, message: 'Não consegui consultar o Zernio agora. Tente de novo em instantes.' };
   }
-}
-
-export function whatsappMissing(): string[] {
-  const missing: string[] = [];
-  if (!process.env.WHATSAPP_ACCESS_TOKEN?.trim()) missing.push('WHATSAPP_ACCESS_TOKEN');
-  if (!process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()) missing.push('WHATSAPP_PHONE_NUMBER_ID');
-  if (!process.env.WHATSAPP_VERIFY_TOKEN?.trim()) missing.push('WHATSAPP_VERIFY_TOKEN');
-  if (!process.env.WHATSAPP_APP_SECRET?.trim()) missing.push('WHATSAPP_APP_SECRET');
-  return missing;
 }
 
 async function setAgent(isDemo: boolean, key: string, patch: Record<string, unknown>, status?: string) {

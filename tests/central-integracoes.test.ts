@@ -139,6 +139,6 @@ test('integrações: login da equipe conectado sem Firebase; WhatsApp com guia',
   assert.match(server, /id: 'login-equipe'.*connected: true/);
   assert.match(central, /id: 'login-equipe'.*status: 'conectada'/);
   assert.match(server, /\/api\/integracoes\/whatsapp\/test/);
-  assert.match(server, /setup: whatsappSetup\(\)/);
-  assert.match(central, /setup: whatsappSetup\(\)/);
+  assert.match(server, /setup: whatsappSetup\(\[\], await whatsappMessageTestDone\(\)\)/);
+  assert.match(central, /setup: whatsappSetup\(messages\)/);
 });

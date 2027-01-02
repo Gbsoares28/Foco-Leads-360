@@ -9,6 +9,7 @@ import crypto from 'crypto';
 
 export const ZERNIO_WEBHOOK_URL = 'https://linkfoco.vercel.app/api/webhooks/zernio';
 export const ZERNIO_SEND_URL = 'https://api.zernio.com/v2/messages';
+export const ZERNIO_ACCOUNTS_URL = 'https://api.zernio.com/v2/accounts?limit=50';
 export const ZERNIO_SECRET_NAMES = [
   'ZERNIO_API_KEY', 'ZERNIO_WEBHOOK_SECRET', 'ZERNIO_LINKFOCO_ACCOUNT_ID',
 ] as const;
@@ -136,4 +137,26 @@ export function buildZernioSendPayload(params: {
   const message = params.text.slice(0, 4000);
   if (params.conversationId) return { conversationId: params.conversationId, message };
   return { accountId: params.accountId || '', to: `+${digits(params.to)}`, message };
+}
+
+// Localiza a conta LinkFoco na lista de contas do Zernio (GET /v2/accounts)
+// e diz se ela está conectada. Tolerante aos formatos data[]/accounts[].
+export function findZernioAccount(data: unknown, accountId: string): {
+  found: boolean; connected: boolean; displayName: string; phone: string;
+} {
+  const root = obj(data);
+  const list = (Array.isArray(data) ? data
+    : Array.isArray(root.data) ? root.data
+    : Array.isArray(root.accounts) ? root.accounts : []) as Array<Record<string, unknown>>;
+  const wanted = String(accountId || '').trim();
+  const account = list.find((a) => String(a.id || a._id || a.accountId || '') === wanted)
+    || list.find((a) => digits(a.username || a.phoneNumber || a.displayName) === LINKFOCO_PHONE);
+  if (!account) return { found: false, connected: false, displayName: '', phone: '' };
+  const status = String(account.status || account.connectionStatus || '').toLowerCase();
+  return {
+    found: true,
+    connected: status === 'connected' || status === 'active' || account.connected === true || status === '',
+    displayName: String(account.displayName || account.name || account.username || ''),
+    phone: digits(account.phoneNumber || account.username || ''),
+  };
 }

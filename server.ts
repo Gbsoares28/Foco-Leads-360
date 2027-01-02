@@ -71,7 +71,7 @@ import {
 } from './src/db/operations-repositories.ts';
 import { registerCentralRoutes } from './src/db/central-actions.ts';
 import { registerIntelligenceRoutes } from './src/db/intelligence-actions.ts';
-import { registerCentralWebhookRoutes, infinitepayConfigured, testWhatsAppConnection, whatsappConfigured, whatsappSetup } from './src/db/central-pagamentos-whatsapp.ts';
+import { registerCentralWebhookRoutes, infinitepayConfigured, testWhatsAppConnection, whatsappConfigured, whatsappMessageTestDone, whatsappSetup } from './src/db/central-pagamentos-whatsapp.ts';
 import {
   candidateUrlsForDetection,
   classifySocialUrl,
@@ -4829,7 +4829,7 @@ app.get('/api/integracoes/status', optionalAuthOrDemo, async (_req: AuthRequest,
       { id: 'meta-instagram', name: 'Meta / Instagram', connected: has('META_INSTAGRAM_ACCESS_TOKEN', 'META_INSTAGRAM_BUSINESS_ACCOUNT_ID'), detail: 'Importação de perfis comerciais e acervo de mídia.' },
       { id: 'login-equipe', name: 'Login da equipe (painel)', connected: true, detail: 'Login admin por e-mail e senha validado no backend, com sessão assinada no servidor. É o acesso que você já usa; Firebase Auth não é necessário para o painel e não há nada para configurar.' },
       { id: 'banco', name: 'Banco de dados', connected: has('SQL_HOST', 'SQL_DB_NAME'), detail: 'Empresas, minisites, CRM e operações.' },
-      { id: 'whatsapp', name: 'WhatsApp autônomo com IA', connected: whatsappConfigured(), detail: whatsappConfigured() ? 'IA conversando no WhatsApp da operação LinkFoco dentro da janela de 24h, com pausa manual e opt-out.' : 'Motor pronto e aguardando a ligação com a Meta. Siga as etapas abaixo: o número de teste gratuito valida tudo sem custo, depois entra o número real (21) 96691-6592.', setup: whatsappSetup() },
+      { id: 'whatsapp', name: 'WhatsApp autônomo com IA', connected: whatsappConfigured(), detail: whatsappConfigured() ? 'IA conversando no WhatsApp da operação LinkFoco pelo Zernio em coexistência, dentro da janela de 24h, com pausa manual e opt-out.' : 'Motor pronto; ligação pela coexistência do número real (21) 96691-6592 no Zernio. Siga as etapas abaixo.', setup: whatsappSetup([], await whatsappMessageTestDone()) },
       { id: 'infinitepay', name: 'InfinitePay Checkout Integrado', connected: infinitepayConfigured(), detail: infinitepayConfigured() ? 'Checkout, webhook e confirmação automática ligados à Central.' : 'Motor ligado; falta INFINITEPAY_HANDLE nos Secrets do backend.' },
       { id: 'agenda', name: 'Agenda da plataforma', connected: true, detail: 'Agenda autônoma da Ana Clara dentro do LinkFoco, sem depender de Google Calendar.' },
     ],

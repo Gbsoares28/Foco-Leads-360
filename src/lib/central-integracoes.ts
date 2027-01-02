@@ -291,7 +291,7 @@ export interface WhatsAppSetupStep {
   detail: string;
 }
 
-export function whatsappSetupSteps(present: Record<string, boolean>): WhatsAppSetupStep[] {
+export function whatsappSetupSteps(present: Record<string, boolean>, opts: { messageTestDone?: boolean } = {}): WhatsAppSetupStep[] {
   const zernioReady = Boolean(present.ZERNIO_API_KEY && present.ZERNIO_LINKFOCO_ACCOUNT_ID);
   const webhookReady = Boolean(present.ZERNIO_WEBHOOK_SECRET);
   return [
@@ -318,8 +318,10 @@ export function whatsappSetupSteps(present: Record<string, boolean>): WhatsAppSe
     {
       id: 'teste-conexao',
       title: '4. Teste de conexão',
-      status: 'pendente',
-      detail: 'Com a conta conectada e os Secrets criados, envie uma mensagem de outro celular para o (21) 96691-6592 e veja a IA responder na aba WhatsApp com IA, dentro da janela de 24h, com pausa quando você assume. Mensagens que você enviar pelo aplicativo não disparam a IA.',
+      status: opts.messageTestDone ? 'concluida' : 'pendente',
+      detail: opts.messageTestDone
+        ? 'Teste concluído: já há mensagem recebida e respondida pela IA registrada na aba WhatsApp com IA.'
+        : 'Envie uma mensagem de outro celular para o (21) 96691-6592 e veja a IA responder na aba WhatsApp com IA, dentro da janela de 24h, com pausa quando você assume. Mensagens que você enviar pelo aplicativo não disparam a IA. Esta etapa conclui sozinha quando a primeira resposta for registrada.',
     },
     {
       id: 'numero-real',
