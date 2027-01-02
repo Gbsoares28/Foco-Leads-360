@@ -89,6 +89,28 @@ export function registerIntelligenceRoutes(app: express.Express, deps: Deps) {
     } catch (e) { fail(res, e, 'Erro ao carregar o Local Intelligence. Se as tabelas novas ainda não foram provisionadas, republicar o backend no AI Studio.'); }
   });
 
+  // Histórico recente: excluir um registro ou limpar tudo. Apaga só o
+  // registro do histórico, nunca a empresa nem dados do CRM/minisite.
+  app.delete('/api/intelligence/history/:id', deps.requireAuth, async (req: Req, res) => {
+    try {
+      const isDemo = scope(req);
+      const deleted = await db.delete(intelligenceAnalyses)
+        .where(and(eq(intelligenceAnalyses.id, Number(req.params.id)), eq(intelligenceAnalyses.isDemo, isDemo)))
+        .returning({ id: intelligenceAnalyses.id });
+      if (!deleted.length) return res.status(404).json({ error: 'Registro do histórico não encontrado.' });
+      res.json({ deleted: deleted.length, message: 'Registro removido do histórico. A empresa continua cadastrada.' });
+    } catch (e) { fail(res, e, 'Erro ao excluir do histórico.'); }
+  });
+  app.delete('/api/intelligence/history', deps.requireAuth, async (req: Req, res) => {
+    try {
+      const isDemo = scope(req);
+      const deleted = await db.delete(intelligenceAnalyses)
+        .where(eq(intelligenceAnalyses.isDemo, isDemo))
+        .returning({ id: intelligenceAnalyses.id });
+      res.json({ deleted: deleted.length, message: 'Histórico limpo. As empresas continuam cadastradas.' });
+    } catch (e) { fail(res, e, 'Erro ao limpar o histórico.'); }
+  });
+
   // Discovery: busca Places + filtros combinados + dedupe contra a base.
   app.post('/api/intelligence/discovery', deps.optionalAuthOrDemo, async (req: Req, res) => {
     try {

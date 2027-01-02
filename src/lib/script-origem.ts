@@ -67,7 +67,7 @@ export const LEAD_SCRIPT_VARIANTS: LeadScriptVariant[] = [
   {
     id: 'google_sem_site',
     label: 'Google · ficha sem site',
-    description: 'Encontrado na ficha do Google, sem site — só o link do próprio Google.',
+    description: 'Encontrado na ficha do Google, sem site, só o link do próprio Google.',
   },
   {
     id: 'google_link_simples',
@@ -395,23 +395,23 @@ function openingFor(variant: LeadScriptVariantId, name: string, handle: string):
 function painAndSolution(variant: LeadScriptVariantId): string {
   switch (variant) {
     case 'instagram_so_whatsapp':
-      return 'Isso funciona pra quem já decidiu chamar, mas quem ainda está conhecendo não vê serviços, fotos, avaliações nem endereço antes de decidir — e muita gente desiste no caminho. Eu monto uma página simples e bonita pra colocar nesse link, reunindo tudo num lugar só, com botão direto pro seu WhatsApp.';
+      return 'Isso funciona pra quem já decidiu chamar, mas quem ainda está conhecendo não vê serviços, fotos, avaliações nem endereço antes de decidir, e muita gente desiste no caminho. Eu monto uma página simples e bonita pra colocar nesse link, reunindo tudo num lugar só, com botão direto pro seu WhatsApp.';
     case 'instagram_sem_link':
       return 'Quem chega pelo Instagram e quer saber mais acaba sem ter pra onde clicar. Eu monto uma página simples e bonita pra esse link, com serviços, fotos, avaliações, endereço e botão direto pro seu WhatsApp.';
     case 'instagram_link_curto':
       return 'Ele até organiza os botões, mas não apresenta seu trabalho: quem clica não vê serviços, fotos nem avaliações, e a página não tem a sua cara. Eu monto uma página com a sua identidade pra colocar nesse link, reunindo tudo num lugar só, com botão direto pro seu WhatsApp.';
     case 'instagram_link_personalizado_simples':
-      return 'Quem chega pelo Instagram não vê sua apresentação, seus serviços e suas avaliações antes de chamar — e isso passa uma impressão menor do que o seu trabalho realmente é. Eu monto uma página com a sua identidade pra esse mesmo link, reunindo tudo num lugar só, com botão direto pro seu WhatsApp.';
+      return 'Quem chega pelo Instagram não vê sua apresentação, seus serviços e suas avaliações antes de chamar, e isso passa uma impressão menor do que o seu trabalho realmente é. Eu monto uma página com a sua identidade pra esse mesmo link, reunindo tudo num lugar só, com botão direto pro seu WhatsApp.';
     case 'instagram_site_proprio':
       return 'A ideia não é trocar o que vocês já têm: é ter também uma página rápida, feita pra bio e pra campanhas, que junta WhatsApp, serviços, fotos e avaliações num link só e carrega num toque no celular.';
     case 'google_sem_site':
       return 'Quem pesquisa e compara acaba clicando em quem tem página com fotos, serviços, horário e botão de WhatsApp. Eu monto essa página pra vocês, simples e bonita, pra colocar na ficha do Google e mandar pros clientes.';
     case 'google_link_simples':
-      return 'Quem encontra vocês na pesquisa não vê fotos, serviços, horário nem avaliações antes de decidir — e acaba comparando com quem tem página completa. Eu monto uma página simples e bonita pra colocar nesse link, com botão direto pro WhatsApp de vocês.';
+      return 'Quem encontra vocês na pesquisa não vê fotos, serviços, horário nem avaliações antes de decidir, e acaba comparando com quem tem página completa. Eu monto uma página simples e bonita pra colocar nesse link, com botão direto pro WhatsApp de vocês.';
     case 'google_com_site':
       return 'A ideia não é trocar o que vocês já têm: é ter também uma página rápida de campanha, que junta WhatsApp, fotos, avaliações e como chegar num link só, fácil de mandar pros clientes e de colocar no Instagram.';
     default:
-      return 'A página junta WhatsApp, serviços, fotos, avaliações, horário e como chegar num link só — pra colocar no Instagram, no Google e mandar pros clientes.';
+      return 'A página junta WhatsApp, serviços, fotos, avaliações, horário e como chegar num link só, pra colocar no Instagram, no Google e mandar pros clientes.';
   }
 }
 
@@ -432,7 +432,7 @@ export function buildApproachScript(input: ApproachScriptInput): ApproachScript 
     : 'Oi, tudo bem? 🙂';
   const minisiteUrl = asString(input.minisiteUrl);
   const cta = minisiteUrl
-    ? `Tomei a liberdade de montar uma prévia pra você ver como ficaria: ${minisiteUrl}\n\nAbre no celular e me conta o que achou — dá pra ajustar cores, textos e fotos do seu jeito.`
+    ? `Tomei a liberdade de montar uma prévia pra você ver como ficaria: ${minisiteUrl}\n\nAbre no celular e me conta o que achou, dá pra ajustar cores, textos e fotos do seu jeito.`
     : 'Posso montar uma prévia sem compromisso pra você ver como ficaria?';
   const text = `${greeting}\n\n${opening} ${painAndSolution(variant)}\n\n${cta}`;
   return {

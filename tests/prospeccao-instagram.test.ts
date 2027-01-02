@@ -120,7 +120,7 @@ test('itens não expostos pela API nunca são afirmados como ausentes', () => {
   for (const id of ['postagens', 'videos', 'fotos360', 'respostas']) {
     const found = report.items.find((i) => i.id === id);
     assert.equal(found?.status, 'nao_verificavel', id);
-    assert.match(found?.evidence || '', /Não verificável pela API/);
+    assert.match(found?.evidence || '', /Não deu para verificar pela API/);
     assert.equal(found?.weight, 0, id);
   }
 });
