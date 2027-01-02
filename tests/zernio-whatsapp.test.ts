@@ -61,6 +61,25 @@ test('zernio: assinatura Standard Webhooks e v1; sem segredo aceita', () => {
   assert.equal(verifyZernioSignature({ secret, rawBody: raw, headers: {}, nowSeconds: Number(ts) }).ok, false);
   const legacy = crypto.createHmac('sha256', 'segredo').update(raw).digest('hex');
   assert.equal(verifyZernioSignature({ secret: 'segredo', rawBody: raw, headers: { 'x-zernio-signature': legacy } }).ok, true);
+  // Vetores do formato real: segredo de dashboard sem prefixo whsec_, mas
+  // assinado pelos bytes base64 decodificados (exemplo oficial sempre
+  // decodifica após tirar o prefixo).
+  const bareSecret = key.toString('base64');
+  assert.equal(verifyZernioSignature({ secret: bareSecret, rawBody: raw, headers, nowSeconds: Number(ts) }).ok, true);
+  // Segredo próprio como texto UTF-8 integral (prosa oficial), com e sem whsec_.
+  const utf8Sig = crypto.createHmac('sha256', Buffer.from(secret, 'utf8'))
+    .update(`evt_1.${ts}.`).update(raw).digest('base64');
+  assert.equal(verifyZernioSignature({
+    secret, rawBody: raw, nowSeconds: Number(ts),
+    headers: { 'webhook-id': 'evt_1', 'webhook-timestamp': ts, 'webhook-signature': `v1,${utf8Sig}` },
+  }).ok, true);
+  // v1 assinado pelos bytes decodificados do whsec_ também valida.
+  const legacyDecoded = crypto.createHmac('sha256', key).update(raw).digest('hex');
+  assert.equal(verifyZernioSignature({ secret, rawBody: raw, headers: { 'x-zernio-signature': legacyDecoded } }).ok, true);
+  // Segredo divergente continua recusado em todas as derivações.
+  const wrong = `whsec_${crypto.randomBytes(32).toString('base64')}`;
+  assert.equal(verifyZernioSignature({ secret: wrong, rawBody: raw, headers, nowSeconds: Number(ts) }).ok, false);
+  assert.equal(verifyZernioSignature({ secret: wrong, rawBody: raw, headers: { 'x-zernio-signature': legacyDecoded } }).ok, false);
 });
 
 test('zernio: payload de envio por conversa; guia coexistência', () => {
