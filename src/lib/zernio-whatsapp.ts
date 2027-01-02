@@ -90,9 +90,29 @@ export function parseZernioWebhook(
   };
 }
 
-// Assinatura: v2 Standard Webhooks (webhook-id/timestamp/signature, segredo
-// whsec_ em base64) ou v1 X-Zernio-Signature (hex HMAC do corpo cru).
+// Assinatura: v2 Standard Webhooks (webhook-id/timestamp/signature) ou
+// v1 X-Zernio-Signature (hex HMAC do corpo cru). Docs oficiais:
+// segredo gerado é whsec_ + 32 bytes em base64 e a chave HMAC são os bytes
+// decodificados; segredo próprio sem whsec_ é a chave como texto UTF-8.
+// O exemplo oficial, porém, sempre decodifica base64 após tirar o prefixo,
+// então aceitamos as derivações oficiais da MESMA chave (todas exigem o
+// segredo): bytes base64 decodificados e texto UTF-8 integral. Isso cobre
+// segredo de dashboard sem prefixo assinado pelos bytes decodificados, sem
+// enfraquecer: sem o segredo, nenhuma derivação valida.
 // Sem segredo configurado, aceita (opcional até existir); com segredo, exige.
+function zernioKeyCandidates(secret: string): Buffer[] {
+  const keys: Buffer[] = [];
+  const add = (key: Buffer) => {
+    if (key.length && !keys.some((k) => k.equals(key))) keys.push(key);
+  };
+  const stripped = secret.replace(/^whsec_/, '');
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(stripped) && stripped.length % 4 === 0) {
+    add(Buffer.from(stripped, 'base64'));
+  }
+  add(Buffer.from(secret, 'utf8'));
+  return keys;
+}
+
 export function verifyZernioSignature(params: {
   secret: string;
   rawBody: Buffer;
@@ -102,6 +122,7 @@ export function verifyZernioSignature(params: {
   const secret = String(params.secret || '').trim();
   if (!secret) return { ok: true, reason: 'Sem ZERNIO_WEBHOOK_SECRET: assinatura não exigida ainda.' };
   const header = (name: string) => String(params.headers[name] ?? '').trim();
+  const keys = zernioKeyCandidates(secret);
   const standard = header('webhook-signature');
   if (standard) {
     const id = header('webhook-id');
@@ -110,23 +131,29 @@ export function verifyZernioSignature(params: {
     if (!id || !timestamp || Math.abs(now - Number(timestamp)) > 300) {
       return { ok: false, reason: 'Assinatura Zernio fora da janela de 5 minutos.' };
     }
-    const key = secret.startsWith('whsec_')
-      ? Buffer.from(secret.slice('whsec_'.length), 'base64')
-      : Buffer.from(secret, 'utf8');
-    const expected = crypto.createHmac('sha256', key)
-      .update(`${id}.${timestamp}.`).update(params.rawBody).digest();
-    const ok = standard.split(' ').some((part) => {
-      const received = Buffer.from(part.replace(/^v1,/, ''), 'base64');
-      return received.length === expected.length && crypto.timingSafeEqual(received, expected);
+    const receivedList = standard.split(' ')
+      .map((part) => Buffer.from(part.replace(/^v1,/, ''), 'base64'));
+    const ok = keys.some((key) => {
+      const expected = crypto.createHmac('sha256', key)
+        .update(`${id}.${timestamp}.`).update(params.rawBody).digest();
+      return receivedList.some((received) =>
+        received.length === expected.length && crypto.timingSafeEqual(received, expected));
     });
-    return { ok, reason: ok ? 'Assinatura Standard Webhooks válida.' : 'Assinatura Zernio inválida.' };
+    if (ok) return { ok, reason: 'Assinatura Standard Webhooks válida.' };
+    // Sem cair para o v1 se o header v2 veio: entrega v2 não traz X-Zernio-*.
+    if (!header('x-zernio-signature')) {
+      return { ok: false, reason: 'Assinatura Zernio inválida (Standard Webhooks).' };
+    }
   }
   const legacy = header('x-zernio-signature');
   if (legacy) {
-    const expected = crypto.createHmac('sha256', secret).update(params.rawBody).digest('hex');
-    const a = Buffer.from(legacy.toLowerCase()); const b = Buffer.from(expected);
-    const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
-    return { ok, reason: ok ? 'Assinatura v1 válida.' : 'Assinatura Zernio inválida.' };
+    const received = legacy.toLowerCase().replace(/^sha256=/, '');
+    const ok = keys.some((key) => {
+      const expected = crypto.createHmac('sha256', key).update(params.rawBody).digest('hex');
+      const a = Buffer.from(received); const b = Buffer.from(expected);
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    });
+    return { ok, reason: ok ? 'Assinatura v1 válida.' : 'Assinatura Zernio inválida (v1).' };
   }
   return { ok: false, reason: 'Webhook sem assinatura com segredo configurado.' };
 }
