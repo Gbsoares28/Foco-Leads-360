@@ -448,6 +448,19 @@ export const opsConversations = pgTable('ops_conversations', { ...centralCommonC
 export const opsMessages = pgTable('ops_messages', { ...centralCommonColumns },
   (t) => [index('idx_ops_messages_scope').on(t.isDemo, t.businessId, t.createdAt)]);
 
+// Agente Comercial IA (Sprint 2): solicitações de edição, follow-ups,
+// aprendizados/correções do painel e histórico do lead score. Mesmo
+// padrão payload jsonb; criadas só pelo provisionamento a partir daqui,
+// nunca por DDL em runtime.
+export const opsEditRequests = pgTable('ops_edit_requests', { ...centralCommonColumns },
+  (t) => [index('idx_ops_edit_requests_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsFollowUps = pgTable('ops_follow_ups', { ...centralCommonColumns },
+  (t) => [index('idx_ops_follow_ups_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsSalesLearnings = pgTable('ops_sales_learnings', { ...centralCommonColumns },
+  (t) => [index('idx_ops_sales_learnings_scope').on(t.isDemo, t.businessId, t.createdAt)]);
+export const opsLeadScores = pgTable('ops_lead_scores', { ...centralCommonColumns },
+  (t) => [index('idx_ops_lead_scores_scope').on(t.isDemo, t.businessId, t.createdAt)]);
+
 // LinkFoco Local Intelligence: análises (auditoria/score/geogrid/concorrentes/
 // reputação/protect) e conteúdos, na mesma empresa (business_id) e mesmo
 // padrão payload jsonb da Central. No schema para o provisionamento criar.

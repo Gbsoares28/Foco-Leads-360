@@ -14,8 +14,15 @@ import { checkRenewals, executeTask, processPendingTasks } from './central-engin
 import { normalizeAutonomy } from '../lib/central-operacoes.ts';
 import {
   attemptPublish, checkOrderPayment, confirmOrderPayment, createOrderCheckout,
-  infinitepayConfigured, whatsappConfigured, whatsappMissing, whatsappSetup,
+  infinitepayConfigured, processDueFollowUps, regenerateConversationDraft,
+  sendConversationText, whatsappConfigured, whatsappMissing, whatsappSetup,
 } from './central-pagamentos-whatsapp.ts';
+import {
+  AUTONOMY_LABELS, buildEditRequest, canTransitionEditRequest, draftTransition,
+  editMonthKey, normalizeAutonomyMode, normalizeFollowUpConfig,
+  normalizeSalesAutonomy, type EditRequestStatus,
+} from '../lib/sales-operations.ts';
+import { smartBusinessName, validateSalesReply } from '../lib/sales-agent.ts';
 import {
   meetingConflicts, normalizeAgenda, validateInfinitepayAmount,
 } from '../lib/central-integracoes.ts';
@@ -402,6 +409,278 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           }
           break;
         }
+
+        // ---- Agente Comercial IA (Sprint 2) ----
+        case 'sales-autonomia': {
+          const mode = normalizeAutonomyMode(body.mode);
+          const scopeKind = str(body.scope, 20) || 'global';
+          if (scopeKind === 'lead') {
+            const conversation = await getCentral('conversations', num(body.conversationId), isDemo);
+            if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
+            await updateCentral('conversations', conversation.id, isDemo, {
+              payload: { autonomyMode: mode, autonomyDecidedAt: new Date().toISOString() },
+            });
+            await logCentralEvent({
+              isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento',
+              action: 'Autonomia definida para o lead',
+              result: `${conversation.businessName || conversation.phone}: modo ${mode ? AUTONOMY_LABELS[mode] : 'padrão (global ou fluxo)'} definido no painel.`,
+            });
+            return res.json({ ok: true, message: 'Modo de autonomia do lead salvo.' });
+          }
+          if (!settings.id) return res.status(404).json({ error: 'Configurações não encontradas.' });
+          const current = normalizeSalesAutonomy(settings.salesAutonomy);
+          const next = scopeKind === 'etapa'
+            ? { ...current, perStage: { ...current.perStage, [str(body.stage, 40)]: mode || undefined } }
+            : { ...current, globalMode: mode };
+          if (scopeKind === 'etapa' && !mode) delete (next.perStage as Record<string, unknown>)[str(body.stage, 40)];
+          next.decidedAt = new Date().toISOString();
+          next.decidedBy = 'painel';
+          await updateCentral('settings', settings.id, isDemo, { payload: { salesAutonomy: next } });
+          await logCentralEvent({
+            isDemo, agentKey: 'monique', stage: 'atendimento',
+            action: 'Autonomia do Agente Comercial definida',
+            result: scopeKind === 'etapa'
+              ? `Etapa ${str(body.stage, 40)}: modo ${mode ? AUTONOMY_LABELS[mode] : 'padrão'}.`
+              : `Modo global: ${mode ? AUTONOMY_LABELS[mode] : 'padrão (copiloto em fluxos novos, autônomo no atendimento já provado)'}.`,
+          });
+          return res.json({ ok: true, message: 'Autonomia salva e registrada.' });
+        }
+        case 'sales-aprovar':
+        case 'sales-editar':
+        case 'sales-enviar': {
+          const conversation = await getCentral('conversations', num(body.conversationId), isDemo);
+          if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
+          const draft = (conversation.pendingDraft || null) as Record<string, unknown> | null;
+          const reviewAction = action === 'sales-aprovar' ? 'aprovar' : action === 'sales-editar' ? 'editar' : 'enviar';
+          const transition = draftTransition(draft?.status as never, reviewAction as never);
+          if (!transition.ok) return res.status(409).json({ error: transition.reason });
+          const text = reviewAction === 'editar' ? str(body.text, 4000) : String(draft?.text || '');
+          if (!text) return res.status(400).json({ error: 'Texto da resposta vazio.' });
+          if (reviewAction !== 'aprovar') {
+            const minisite = state.minisites.find((m) => m.businessId === conversation.businessId);
+            const openOrder = state.orders.find((o) => o.businessId === conversation.businessId && o.status === 'pendente');
+            const smart = ((draft?.salesAgent as Record<string, unknown>)?.smartName as never)
+              || smartBusinessName({ name: String(conversation.businessName || '') });
+            const validation = validateSalesReply(text, {
+              smart,
+              previewUrl: minisite ? `https://linkfoco.vercel.app/demo/${minisite.slug}` : '',
+              checkoutUrl: String(openOrder?.checkoutUrl || '') || undefined,
+              orderAmountCents: openOrder ? num(openOrder.amountCents) : undefined,
+            });
+            if (!validation.ok) {
+              return res.status(422).json({
+                error: `Validador bloqueou o texto: ${validation.issues.map((i) => i.message).join(' ')}`,
+              });
+            }
+          }
+          if (reviewAction === 'enviar') {
+            const result = await sendConversationText({
+              isDemo, conversation, text, kind: String(draft?.kind || 'resposta_aprovada'),
+            });
+            if (!result.ok) return res.status(409).json({ error: result.message });
+            if (draft?.followUpId) {
+              await updateCentral('followUps', num(draft.followUpId), isDemo, {
+                status: 'enviado', payload: { sentAt: new Date().toISOString() },
+              }).catch(() => undefined);
+            }
+            await updateCentral('conversations', conversation.id, isDemo, {
+              payload: { pendingDraft: null },
+            });
+            await logCentralEvent({
+              isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento',
+              action: 'Resposta aprovada e enviada pelo painel',
+              result: `${conversation.businessName || conversation.phone}: resposta revisada enviada dentro da janela de 24h.`,
+            });
+            return res.json({ ok: true, message: 'Resposta enviada.' });
+          }
+          await updateCentral('conversations', conversation.id, isDemo, {
+            payload: { pendingDraft: { ...draft, text, status: transition.next, reviewedAt: new Date().toISOString() } },
+          });
+          await logCentralEvent({
+            isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento',
+            action: reviewAction === 'aprovar' ? 'Gabriel aprovou a resposta' : 'Gabriel editou a resposta',
+            result: `${conversation.businessName || conversation.phone}: ${transition.reason}`,
+          });
+          return res.json({ ok: true, message: transition.reason });
+        }
+        case 'sales-regenerar': {
+          const result = await regenerateConversationDraft(isDemo, num(body.conversationId));
+          if (!result.ok) return res.status(409).json({ error: result.message });
+          return res.json({ ok: true, message: result.message });
+        }
+        case 'sales-assumir':
+        case 'sales-devolver':
+        case 'sales-pausar-automacao':
+        case 'sales-encerrar': {
+          const conversation = await getCentral('conversations', num(body.conversationId), isDemo);
+          if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
+          const label = String(conversation.businessName || conversation.phone);
+          if (action === 'sales-assumir') {
+            await updateCentral('conversations', conversation.id, isDemo, {
+              status: 'pausada', payload: { paused: true, humanAssumedAt: new Date().toISOString() },
+            });
+            await logCentralEvent({ isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento', action: 'Gabriel assumiu o atendimento', result: `${label}: respostas automáticas suspensas neste contato.` });
+            return res.json({ ok: true, message: 'Você assumiu. A IA não responde este contato.' });
+          }
+          if (action === 'sales-devolver') {
+            await updateCentral('conversations', conversation.id, isDemo, {
+              status: 'ativa', payload: { paused: false, humanAssumedAt: null },
+            });
+            await logCentralEvent({ isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento', action: 'Atendimento devolvido à IA', result: `${label}: IA volta a responder no modo de autonomia vigente.` });
+            return res.json({ ok: true, message: 'Conversa devolvida à IA.' });
+          }
+          if (action === 'sales-pausar-automacao') {
+            await updateCentral('conversations', conversation.id, isDemo, {
+              payload: { autonomyMode: 'manual', autonomyDecidedAt: new Date().toISOString() },
+            });
+            await logCentralEvent({ isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento', action: 'Automação pausada para o lead', result: `${label}: modo manual até nova definição no painel.` });
+            return res.json({ ok: true, message: 'Automação pausada neste contato (modo manual).' });
+          }
+          for (const f of (state.followUps || []).filter((x) => num(x.conversationId) === conversation.id && ['pendente', 'aguardando'].includes(String(x.status)))) {
+            await updateCentral('followUps', f.id, isDemo, { status: 'cancelado', payload: { cancelReason: 'Conversa encerrada no painel.' } }).catch(() => undefined);
+          }
+          await updateCentral('conversations', conversation.id, isDemo, {
+            status: 'encerrada', payload: { paused: true, pendingDraft: null, closedAt: new Date().toISOString() },
+          });
+          await logCentralEvent({ isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'encerrado', action: 'Conversa encerrada no painel', result: `${label}: conversa encerrada e follow-ups cancelados.` });
+          return res.json({ ok: true, message: 'Conversa encerrada.' });
+        }
+        case 'sales-corrigir':
+        case 'sales-aprendizado': {
+          const conversation = body.conversationId
+            ? await getCentral('conversations', num(body.conversationId), isDemo) : null;
+          const text = str(body.text, 2000);
+          if (!text) return res.status(400).json({ error: 'Escreva a correção ou o aprendizado.' });
+          const kind = action === 'sales-corrigir' ? 'correcao' : 'aprendizado';
+          await insertCentral('salesLearnings', {
+            isDemo, businessId: conversation?.businessId ?? businessId, agentKey: 'monique',
+            status: 'ativo',
+            payload: {
+              kind, text, field: str(body.field, 80),
+              conversationId: conversation?.id ?? null,
+              businessName: String(conversation?.businessName || businessName || ''),
+            },
+          });
+          if (kind === 'correcao' && conversation) {
+            const field = str(body.field, 80);
+            const memory = (conversation.salesMemory || {}) as Record<string, unknown>;
+            const info = { ...((memory.info || {}) as Record<string, unknown>) };
+            if (field) info[field] = text;
+            const payload: Record<string, unknown> = {
+              salesMemory: { ...memory, info },
+            };
+            if (field === 'nome_empresa') {
+              payload.nameCorrection = { communicationName: text, article: str(body.article, 4) || null };
+              payload.businessName = text;
+            }
+            await updateCentral('conversations', conversation.id, isDemo, { payload });
+          }
+          await logCentralEvent({
+            isDemo, businessId: conversation?.businessId ?? businessId, agentKey: 'monique',
+            stage: 'atendimento',
+            action: kind === 'correcao' ? 'Informação corrigida no painel' : 'Aprendizado adicionado',
+            result: text.slice(0, 300),
+          });
+          return res.json({ ok: true, message: kind === 'correcao' ? 'Correção registrada e aplicada à memória do lead.' : 'Aprendizado registrado.' });
+        }
+        case 'edicao-criar': {
+          const business = state.businesses.find((b) => b.id === businessId);
+          const contract = state.contracts.find((c) => c.businessId === businessId && c.status !== 'cancelado');
+          const minisite = state.minisites.find((m) => m.businessId === businessId);
+          const description = str(body.description, 2000);
+          if (!description) return res.status(400).json({ error: 'Descreva a solicitação de edição.' });
+          const items = Array.isArray(body.items)
+            ? (body.items as Array<Record<string, unknown>>).map((i) => ({
+                description: str(i.description, 300),
+                existingElement: i.existingElement !== false,
+                kind: str(i.kind, 30) as never,
+              })).filter((i) => i.description)
+            : description.split('\n').map((d) => d.trim()).filter(Boolean)
+              .map((d) => ({ description: d, existingElement: true }));
+          const monthKey = editMonthKey();
+          const usedThisMonth = (state.editRequests || []).filter((e) =>
+            e.businessId === businessId && e.monthKey === monthKey
+            && e.included === true && e.classification === 'simples'
+            && e.status !== 'cancelada').length;
+          const record = buildEditRequest({
+            businessId,
+            businessName: business?.name || businessName,
+            clientName: str(body.clientName, 200),
+            siteSlug: String(minisite?.slug || ''),
+            siteUrl: minisite ? `https://linkfoco.vercel.app/site/${minisite.slug}` : '',
+            planId: body.planId || contract?.planId,
+            description, items,
+            estimatedMinutes: num(body.estimatedMinutes),
+            usedThisMonth,
+            isQuestion: body.isQuestion === true,
+            source: 'painel',
+            conversationId: body.conversationId ? num(body.conversationId) : null,
+          });
+          const saved = await insertCentral('editRequests', {
+            isDemo, businessId, agentKey: 'monique', status: record.status,
+            payload: { ...record, assignee: str(body.assignee, 120) },
+          });
+          await logCentralEvent({
+            isDemo, businessId, agentKey: 'monique', stage: 'pos_venda',
+            action: 'Solicitação de edição registrada',
+            result: `${record.businessName}: ${record.classification}, ${record.itemCount} item(ns), ${record.amountLabel}, status ${record.status}.`,
+            metadata: { editRequestId: saved.id },
+          });
+          return res.json({ ok: true, message: `Solicitação #${saved.id} registrada: ${record.note}` });
+        }
+        case 'edicao-atualizar': {
+          const edit = await getCentral('editRequests', num(body.editRequestId), isDemo);
+          if (!edit) return res.status(404).json({ error: 'Solicitação de edição não encontrada.' });
+          const nextStatus = (str(body.status, 40) || String(edit.status)) as EditRequestStatus;
+          const transition = canTransitionEditRequest(edit.status as EditRequestStatus, nextStatus);
+          if (!transition.ok) return res.status(409).json({ error: transition.reason });
+          await updateCentral('editRequests', edit.id, isDemo, {
+            status: nextStatus,
+            payload: {
+              assignee: body.assignee !== undefined ? str(body.assignee, 120) : edit.assignee,
+              actualMinutes: body.actualMinutes !== undefined ? num(body.actualMinutes) : edit.actualMinutes,
+              estimatedMinutes: body.estimatedMinutes !== undefined ? num(body.estimatedMinutes) : edit.estimatedMinutes,
+              amountCents: body.amountCents !== undefined ? num(body.amountCents) : edit.amountCents,
+              approval: body.approval !== undefined ? str(body.approval, 20) : edit.approval,
+              completedAt: nextStatus === 'concluida' ? new Date().toISOString() : edit.completedAt,
+            },
+          });
+          await logCentralEvent({
+            isDemo, businessId: edit.businessId, agentKey: 'monique', stage: 'pos_venda',
+            action: 'Solicitação de edição atualizada',
+            result: `${edit.businessName}: status ${nextStatus}${body.actualMinutes !== undefined ? `, tempo realizado ${num(body.actualMinutes)} min` : ''}.`,
+            metadata: { editRequestId: edit.id },
+          });
+          return res.json({ ok: true, message: transition.reason });
+        }
+        case 'followup-config': {
+          if (!settings.id) return res.status(404).json({ error: 'Configurações não encontradas.' });
+          const config = normalizeFollowUpConfig(body.config || body);
+          await updateCentral('settings', settings.id, isDemo, { payload: { followUp: config } });
+          await logCentralEvent({
+            isDemo, agentKey: 'monique', stage: 'follow_up',
+            action: 'Follow-up configurado',
+            result: `Intervalos ${config.intervalHours.join('/')}h, até ${config.maxAttempts} tentativas, envio das ${config.sendStartHour}h às ${config.sendEndHour}h (Brasília), etapas ${config.eligibleStages.join(', ')}.`,
+          });
+          return res.json({ ok: true, message: 'Configuração de follow-up salva.' });
+        }
+        case 'followup-processar': {
+          const run = await processDueFollowUps(isDemo);
+          return res.json({
+            ok: true,
+            message: run.processed
+              ? `${run.processed} follow-up(s) vencido(s): ${run.sent} enviado(s), ${run.held} segurado(s) por trava ou aprovação.`
+              : 'Nenhum follow-up vencido agora.',
+          });
+        }
+        case 'followup-cancelar': {
+          const followUp = await getCentral('followUps', num(body.followUpId), isDemo);
+          if (!followUp) return res.status(404).json({ error: 'Follow-up não encontrado.' });
+          await updateCentral('followUps', followUp.id, isDemo, {
+            status: 'cancelado', payload: { cancelReason: 'Cancelado no painel.' },
+          });
+          return res.json({ ok: true, message: 'Follow-up cancelado.' });
+        }
         default:
           return res.status(400).json({ error: 'Ação desconhecida.' });
       }
@@ -435,7 +714,8 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
         }
         const run = await processPendingTasks({ isDemo, actorId: null, limit: 3 });
         const renewals = await checkRenewals(isDemo);
-        const summary = `${run.processed} tarefa(s) processada(s); ${renewals.due} vencimento(s) na fila.`;
+        const followUps = await processDueFollowUps(isDemo).catch(() => ({ processed: 0, sent: 0, held: 0 }));
+        const summary = `${run.processed} tarefa(s) processada(s); ${renewals.due} vencimento(s) na fila; ${followUps.sent} follow-up(s) enviado(s), ${followUps.held} segurado(s).`;
         if (state.settings?.id) {
           await updateCentral('settings', state.settings.id, isDemo, { payload: {
             scheduler: { enabled: true, lastRunAt: new Date().toISOString(), lastResult: summary },
