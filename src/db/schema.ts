@@ -461,6 +461,19 @@ export const opsSalesLearnings = pgTable('ops_sales_learnings', { ...centralComm
 export const opsLeadScores = pgTable('ops_lead_scores', { ...centralCommonColumns },
   (t) => [index('idx_ops_lead_scores_scope').on(t.isDemo, t.businessId, t.createdAt)]);
 
+// Agente Comercial IA (Sprint 3): base de conhecimento editável,
+// exemplos de voz e estilo e registro das simulações (sem envio real).
+// Aprendizados reusam ops_sales_learnings. Mesmo padrão payload jsonb;
+// criadas só pelo provisionamento a partir daqui, nunca por DDL em
+// runtime. Antes do provisionamento o painel usa as fontes semente do
+// código e as listas novas voltam vazias sem quebrar.
+export const opsSalesKnowledge = pgTable('ops_sales_knowledge', { ...centralCommonColumns },
+  (t) => [index('idx_ops_sales_knowledge_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsVoiceExamples = pgTable('ops_voice_examples', { ...centralCommonColumns },
+  (t) => [index('idx_ops_voice_examples_scope').on(t.isDemo, t.businessId, t.status)]);
+export const opsSalesSimulations = pgTable('ops_sales_simulations', { ...centralCommonColumns },
+  (t) => [index('idx_ops_sales_simulations_scope').on(t.isDemo, t.businessId, t.createdAt)]);
+
 // LinkFoco Local Intelligence: análises (auditoria/score/geogrid/concorrentes/
 // reputação/protect) e conteúdos, na mesma empresa (business_id) e mesmo
 // padrão payload jsonb da Central. No schema para o provisionamento criar.

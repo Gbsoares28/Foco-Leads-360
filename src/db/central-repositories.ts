@@ -4,13 +4,18 @@ import {
   businesses, minisites, opportunities, qrCodes,
   opsAgents, opsContracts, opsConversations, opsEditRequests, opsEvents, opsFollowUps,
   opsLeadScores, opsMeetings, opsMessages, opsNotifications,
-  opsOrders, opsSalesLearnings, opsSettings, opsTasks,
+  opsOrders, opsSalesKnowledge, opsSalesLearnings, opsSalesSimulations,
+  opsSettings, opsTasks, opsVoiceExamples,
 } from './schema.ts';
 import { AGENT_DEFINITIONS, DEFAULT_AUTONOMY, DEFAULT_COMMERCIAL_SHEET, DEFAULT_CRITERIA } from '../lib/central-operacoes.ts';
 import { DEFAULT_AGENDA, displayAgentName } from '../lib/central-integracoes.ts';
 import {
   computeSalesDashboard, normalizeFollowUpConfig, normalizeSalesAutonomy,
 } from '../lib/sales-operations.ts';
+import {
+  defaultKnowledgeEntries, voiceStyleProfile,
+  type KnowledgeEntry, type VoiceExample,
+} from '../lib/sales-knowledge.ts';
 
 type Row = {
   id: number; isDemo: boolean; businessId: number | null; agentKey: string | null;
@@ -41,6 +46,8 @@ const TABLES = {
   conversations: opsConversations, messages: opsMessages,
   editRequests: opsEditRequests, followUps: opsFollowUps,
   salesLearnings: opsSalesLearnings, leadScores: opsLeadScores,
+  salesKnowledge: opsSalesKnowledge, voiceExamples: opsVoiceExamples,
+  salesSimulations: opsSalesSimulations,
 } as const;
 export type CentralTable = keyof typeof TABLES;
 
@@ -161,7 +168,7 @@ export async function ensureCentralSeed(isDemo: boolean) {
 
 export async function getCentralState(isDemo: boolean) {
   await ensureCentralSeed(isDemo);
-  const [agents, tasks, events, contracts, orders, meetings, notifications, settingsRows, conversations, messages, editRequests, followUps, salesLearnings, leadScores] = await Promise.all([
+  const [agents, tasks, events, contracts, orders, meetings, notifications, settingsRows, conversations, messages, editRequests, followUps, salesLearnings, leadScores, salesKnowledgeRows, voiceExamples, salesSimulations] = await Promise.all([
     listCentral('agents', isDemo), listCentral('tasks', isDemo),
     listCentral('events', isDemo), listCentral('contracts', isDemo),
     listCentral('orders', isDemo), listCentral('meetings', isDemo),
@@ -173,7 +180,22 @@ export async function getCentralState(isDemo: boolean) {
     listCentral('followUps', isDemo).catch(() => []),
     listCentral('salesLearnings', isDemo).catch(() => []),
     listCentral('leadScores', isDemo).catch(() => []),
+    // Tabelas do Sprint 3: antes do provisionamento, lista vazia e a
+    // base usa só as fontes semente do código, sem quebrar o painel.
+    listCentral('salesKnowledge', isDemo).catch(() => []),
+    listCentral('voiceExamples', isDemo).catch(() => []),
+    listCentral('salesSimulations', isDemo).catch(() => []),
   ]);
+  // Base de conhecimento: entradas do painel mais as fontes semente
+  // (regras, catálogo, checkout, documentação e scripts). No conflito
+  // de tópico, a busca resolve pela prioridade de fontes.
+  const storedKnowledge = salesKnowledgeRows.map((row) => ({
+    ...(row as Record<string, unknown>),
+    id: String(row.id),
+    entryId: String(row.id),
+    status: String((row as Record<string, unknown>).entryStatus || row.status || 'ativo'),
+  })) as unknown as KnowledgeEntry[];
+  const salesKnowledge = [...storedKnowledge, ...defaultKnowledgeEntries()];
   const businessRows = await db.select().from(businesses)
     .where(eq(businesses.isDemo, isDemo)).orderBy(asc(businesses.name)).limit(500);
   const minisiteRows = await db.select({
@@ -195,6 +217,11 @@ export async function getCentralState(isDemo: boolean) {
     tasks, events: events.slice(0, 300), contracts, orders, meetings, notifications,
     conversations, messages: messages.slice(0, 300),
     editRequests, followUps, salesLearnings, leadScores: leadScores.slice(0, 300),
+    salesKnowledge,
+    salesKnowledgeStored: salesKnowledgeRows,
+    voiceExamples,
+    voiceProfile: voiceStyleProfile(voiceExamples as unknown as VoiceExample[]),
+    salesSimulations: salesSimulations.slice(0, 100),
     qrCodes: qrRows,
     salesAutonomy: normalizeSalesAutonomy(settings?.salesAutonomy),
     followUpConfig: normalizeFollowUpConfig(settings?.followUp),

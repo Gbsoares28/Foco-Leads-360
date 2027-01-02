@@ -127,9 +127,10 @@ export function businessWithPreposition(
 }
 
 function titleCaseWord(word: string): string {
-  // Sigla toda em caixa alta vira nome legível: CAVET -> Cavet. Siglas
-  // curtas (RJ, SP, BR) e palavras com dígito ficam como estão.
-  if (/^[A-ZÀ-Þ]{4,}$/.test(word)) {
+  // Sigla toda em caixa alta vira nome legível: CAVET -> Cavet e
+  // "NOSSO PET FAVORITO" -> "Nosso Pet Favorito". Siglas curtas de
+  // lugar (RJ, SP, BR) e palavras com dígito ficam como estão.
+  if (/^[A-ZÀ-Þ]{3,}$/.test(word) && !['RJ', 'SP', 'BR', 'QR'].includes(word)) {
     return word.charAt(0) + word.slice(1).toLowerCase();
   }
   return word;
@@ -340,6 +341,16 @@ export function smartBusinessName(input: SmartBusinessNameInput): SmartBusinessN
     normalizedName = cleanDisplay(embeddedMatch[2]);
   }
 
+  // A categoria cadastrada também diz o artigo do descritor: clínica
+  // veterinária faz "a Cavet" mesmo sem descritor no nome.
+  if (!descriptorArticle && input.category) {
+    const category = norm(input.category);
+    if (/\b(clinica|barbearia|padaria|farmacia|academia|loja|escola|pizzaria|hamburgueria)\b/.test(category)) {
+      descriptorArticle = 'a';
+    } else if (/\b(pet shop|restaurante|salao|mercado|hotel|estudio|studio|bar|cafe)\b/.test(category)) {
+      descriptorArticle = 'o';
+    }
+  }
   const inferred = embedded
     ? { article: embedded, confidence: 0.95 }
     : inferArticle(normalizedName, descriptorArticle);
