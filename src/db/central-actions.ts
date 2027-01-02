@@ -24,6 +24,14 @@ import {
 } from '../lib/sales-operations.ts';
 import { smartBusinessName, validateSalesReply } from '../lib/sales-agent.ts';
 import {
+  applyKnowledgeAction, applyLearningAction, buildKnowledgeEntry,
+  buildLearning, compareVoiceStyle, editKnowledgeEntry,
+  loadSimulatorContext, searchKnowledge, simulateSalesConversation,
+  simulatorCorrectionToLearning,
+  type KnowledgeEntry, type KnowledgeKind, type LearningKind,
+  type SalesLearning, type VoiceExample,
+} from '../lib/sales-knowledge.ts';
+import {
   meetingConflicts, normalizeAgenda, validateInfinitepayAmount,
 } from '../lib/central-integracoes.ts';
 import crypto from 'crypto';
@@ -496,6 +504,35 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           await updateCentral('conversations', conversation.id, isDemo, {
             payload: { pendingDraft: { ...draft, text, status: transition.next, reviewedAt: new Date().toISOString() } },
           });
+          // Voice & Style Learning: editar a sugestão da IA registra a
+          // comparação com a resposta do Gabriel como exemplo pendente
+          // de aprovação, sem aplicar nada de forma automática.
+          if (reviewAction === 'editar' && draft?.text && String(draft.text) !== text) {
+            const comparison = compareVoiceStyle({
+              aiSuggestion: String(draft.text), gabrielReply: text,
+            });
+            const intent = String(((draft.salesAgent || {}) as Record<string, unknown>).primaryIntent || '');
+            await insertCentral('voiceExamples', {
+              isDemo, businessId: conversation.businessId, agentKey: 'monique',
+              status: 'pendente',
+              payload: {
+                aiSuggestion: String(draft.text), gabrielReply: text, intent,
+                exampleStatus: 'pendente', conversationId: conversation.id,
+                comparison, createdAt: new Date().toISOString(), reviewedBy: '',
+              },
+            }).catch(() => undefined);
+            const voiceLearning = buildLearning({
+              kind: 'voz_estilo', text: comparison.learningText, source: 'voz',
+              businessId: conversation.businessId,
+              businessName: String(conversation.businessName || ''),
+              conversationId: conversation.id, intent,
+              actor: { role: req.profile?.role },
+            });
+            await insertCentral('salesLearnings', {
+              isDemo, businessId: conversation.businessId, agentKey: 'monique',
+              status: voiceLearning.status, payload: { ...voiceLearning },
+            }).catch(() => undefined);
+          }
           await logCentralEvent({
             isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento',
             action: reviewAction === 'aprovar' ? 'Gabriel aprovou a resposta' : 'Gabriel editou a resposta',
@@ -516,8 +553,20 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
           if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
           const label = String(conversation.businessName || conversation.phone);
           if (action === 'sales-assumir') {
+            // Guarda a última sugestão da IA para comparar com a
+            // resposta que o Gabriel enviar ao assumir (voz e estilo).
+            const lastAi = [...state.messages].reverse().find((m) =>
+              num(m.conversationId) === conversation.id && m.direction === 'out');
             await updateCentral('conversations', conversation.id, isDemo, {
-              status: 'pausada', payload: { paused: true, humanAssumedAt: new Date().toISOString() },
+              status: 'pausada',
+              payload: {
+                paused: true, humanAssumedAt: new Date().toISOString(),
+                voiceCapture: {
+                  aiSuggestion: String((conversation.pendingDraft as Record<string, unknown> | null)?.text || lastAi?.text || ''),
+                  intent: String(((conversation.salesAgent || {}) as Record<string, unknown>).primaryIntent || ''),
+                  at: new Date().toISOString(),
+                },
+              },
             });
             await logCentralEvent({ isDemo, businessId: conversation.businessId, agentKey: 'monique', stage: 'atendimento', action: 'Gabriel assumiu o atendimento', result: `${label}: respostas automáticas suspensas neste contato.` });
             return res.json({ ok: true, message: 'Você assumiu. A IA não responde este contato.' });
@@ -551,15 +600,20 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
             ? await getCentral('conversations', num(body.conversationId), isDemo) : null;
           const text = str(body.text, 2000);
           if (!text) return res.status(400).json({ error: 'Escreva a correção ou o aprendizado.' });
-          const kind = action === 'sales-corrigir' ? 'correcao' : 'aprendizado';
+          const kind = action === 'sales-corrigir' ? 'correcao' : 'novo_aprendizado';
+          // Sprint 3: aprendizado nasce pendente de aprovação. Tema
+          // comercial sensível só aprova com papel administrativo.
+          const learning = buildLearning({
+            kind: kind as LearningKind, text, source: 'painel',
+            businessId: conversation?.businessId ?? businessId,
+            businessName: String(conversation?.businessName || businessName || ''),
+            conversationId: conversation?.id ?? null,
+            actor: { role: req.profile?.role },
+          });
           await insertCentral('salesLearnings', {
             isDemo, businessId: conversation?.businessId ?? businessId, agentKey: 'monique',
-            status: 'ativo',
-            payload: {
-              kind, text, field: str(body.field, 80),
-              conversationId: conversation?.id ?? null,
-              businessName: String(conversation?.businessName || businessName || ''),
-            },
+            status: learning.status,
+            payload: { ...learning, field: str(body.field, 80) },
           });
           if (kind === 'correcao' && conversation) {
             const field = str(body.field, 80);
@@ -680,6 +734,358 @@ export function registerCentralRoutes(app: express.Express, deps: Deps) {
             status: 'cancelado', payload: { cancelReason: 'Cancelado no painel.' },
           });
           return res.json({ ok: true, message: 'Follow-up cancelado.' });
+        }
+        // ---- Agente Comercial IA (Sprint 3): conhecimento, aprendizado,
+        // voz e estilo e simulador. Nada aqui envia mensagem real.
+        case 'kb-criar': {
+          const title = str(body.title, 200);
+          const entryBody = str(body.body, 6000);
+          if (!title || !entryBody) return res.status(400).json({ error: 'Informe título e conteúdo da entrada.' });
+          const built = buildKnowledgeEntry({
+            kind: (str(body.kind, 30) || 'texto') as KnowledgeKind,
+            title, body: entryBody, topic: str(body.topic, 80),
+            tags: Array.isArray(body.tags) ? body.tags.map((t) => str(t, 60))
+              : str(body.tags, 500).split(',').map((t) => t.trim()).filter(Boolean),
+            businessId: body.businessId ? num(body.businessId) : null,
+            origin: 'painel', actor: { role: req.profile?.role },
+          });
+          const saved = await insertCentral('salesKnowledge', {
+            isDemo, businessId: built.entry.businessId, agentKey: 'monique',
+            status: built.entry.status,
+            payload: { ...built.entry, entryStatus: built.entry.status },
+          });
+          await logCentralEvent({
+            isDemo, businessId: built.entry.businessId, agentKey: 'monique', stage: 'atendimento',
+            action: 'Entrada da base de conhecimento criada',
+            result: `${built.entry.title} (${built.entry.tier}, ${built.entry.status}). ${built.warnings.join(' ')}`,
+            metadata: { knowledgeId: saved.id },
+          });
+          return res.json({
+            ok: true,
+            message: built.entry.status === 'ativo'
+              ? 'Entrada ativa na base de conhecimento.'
+              : `Entrada registrada aguardando aprovação administrativa. ${built.warnings.join(' ')}`,
+          });
+        }
+        case 'kb-editar': {
+          const entryId = str(body.entryId, 80);
+          const stored = num(entryId)
+            ? await getCentral('salesKnowledge', num(entryId), isDemo) : null;
+          const patch = {
+            title: body.title !== undefined ? str(body.title, 200) : undefined,
+            body: body.body !== undefined ? str(body.body, 6000) : undefined,
+            topic: body.topic !== undefined ? str(body.topic, 80) : undefined,
+            tags: body.tags !== undefined
+              ? (Array.isArray(body.tags) ? body.tags.map((t) => str(t, 60))
+                : str(body.tags, 500).split(',').map((t) => t.trim()).filter(Boolean))
+              : undefined,
+          };
+          if (!stored) {
+            // Entrada semente do sistema: editar cria a entrada do
+            // painel no mesmo tópico, que passa a disputar o conflito
+            // pela prioridade de fontes sem apagar a semente.
+            const builtinEntry = (state.salesKnowledge as KnowledgeEntry[])
+              .find((e) => String(e.id) === entryId);
+            if (!builtinEntry) return res.status(404).json({ error: 'Entrada não encontrada.' });
+            const built = buildKnowledgeEntry({
+              kind: builtinEntry.kind,
+              title: patch.title ?? builtinEntry.title,
+              body: patch.body ?? builtinEntry.body,
+              topic: patch.topic ?? builtinEntry.topic,
+              tags: patch.tags ?? builtinEntry.tags,
+              businessId: builtinEntry.businessId,
+              origin: 'painel', actor: { role: req.profile?.role },
+            });
+            await insertCentral('salesKnowledge', {
+              isDemo, businessId: built.entry.businessId, agentKey: 'monique',
+              status: built.entry.status,
+              payload: { ...built.entry, entryStatus: built.entry.status, overridesBuiltin: entryId },
+            });
+            return res.json({
+              ok: true,
+              message: built.entry.status === 'ativo'
+                ? 'Entrada do painel criada e ativa no lugar da semente neste tópico.'
+                : `Entrada do painel registrada aguardando aprovação administrativa. ${built.warnings.join(' ')}`,
+            });
+          }
+          const current = {
+            ...(stored as Record<string, unknown>),
+            id: String(stored.id),
+            status: String(stored.entryStatus || stored.status || 'ativo'),
+          } as unknown as KnowledgeEntry;
+          const edited = editKnowledgeEntry(current, patch, { role: req.profile?.role });
+          await updateCentral('salesKnowledge', stored.id, isDemo, {
+            status: edited.entry.status,
+            payload: { ...edited.entry, entryStatus: edited.entry.status },
+          });
+          await logCentralEvent({
+            isDemo, businessId: stored.businessId, agentKey: 'monique', stage: 'atendimento',
+            action: 'Entrada da base de conhecimento editada',
+            result: `${edited.entry.title}: nova versão ${edited.entry.version}, status ${edited.entry.status}. ${edited.warnings.join(' ')}`,
+            metadata: { knowledgeId: stored.id },
+          });
+          return res.json({
+            ok: true,
+            message: `Entrada atualizada para a versão ${edited.entry.version} (${edited.entry.status}). ${edited.warnings.join(' ')}`,
+          });
+        }
+        case 'kb-acao': {
+          const stored = await getCentral('salesKnowledge', num(body.entryId), isDemo);
+          if (!stored) return res.status(404).json({ error: 'Entrada do painel não encontrada. Entrada semente se edita criando a versão do painel.' });
+          const current = {
+            ...(stored as Record<string, unknown>),
+            id: String(stored.id),
+            status: String(stored.entryStatus || stored.status || 'ativo'),
+          } as unknown as KnowledgeEntry;
+          const result = applyKnowledgeAction(
+            current, str(body.knowledgeAction, 30) as never,
+            { role: req.profile?.role },
+            { version: body.version ? num(body.version) : undefined },
+          );
+          if (!result.ok) return res.status(403).json({ error: result.reason });
+          await updateCentral('salesKnowledge', stored.id, isDemo, {
+            status: result.entry.status,
+            payload: { ...result.entry, entryStatus: result.entry.status },
+          });
+          await logCentralEvent({
+            isDemo, businessId: stored.businessId, agentKey: 'monique', stage: 'atendimento',
+            action: 'Base de conhecimento atualizada',
+            result: `${result.entry.title}: ${result.reason}`,
+            metadata: { knowledgeId: stored.id },
+          });
+          return res.json({ ok: true, message: result.reason });
+        }
+        case 'kb-buscar': {
+          const hits = searchKnowledge(str(body.query, 500),
+            state.salesKnowledge as KnowledgeEntry[], {
+              businessId: body.businessId ? num(body.businessId) : null,
+              limit: 10,
+            });
+          return res.json({
+            ok: true,
+            message: hits.length
+              ? `${hits.filter((h) => h.authoritative).length} fonte(s) autoritativa(s) encontrada(s).`
+              : 'Nenhuma fonte encontrada para essa busca. Adicione tags ou uma entrada nova.',
+            knowledgeHits: hits.map((hit) => ({
+              id: hit.entry.id, title: hit.entry.title, tier: hit.entry.tier,
+              score: hit.score, authoritative: hit.authoritative,
+              supersededBy: hit.supersededBy || null, sourceLabel: hit.sourceLabel,
+            })),
+          });
+        }
+        case 'aprendizado-criar': {
+          const text = str(body.text, 4000);
+          if (!text) return res.status(400).json({ error: 'Escreva o aprendizado.' });
+          const conversation = body.conversationId
+            ? await getCentral('conversations', num(body.conversationId), isDemo) : null;
+          const learning = buildLearning({
+            kind: (str(body.kind, 40) || 'novo_aprendizado') as LearningKind,
+            text, source: 'painel',
+            businessId: conversation?.businessId ?? businessId,
+            businessName: String(conversation?.businessName || businessName || ''),
+            conversationId: conversation?.id ?? null,
+            intent: str(body.intent, 60),
+            actor: { role: req.profile?.role },
+          });
+          await insertCentral('salesLearnings', {
+            isDemo, businessId: learning.businessId, agentKey: 'monique',
+            status: learning.status, payload: { ...learning },
+          });
+          return res.json({
+            ok: true,
+            message: learning.requiresAdminApproval
+              ? `Aprendizado registrado pendente: tema sensível (${learning.sensitiveTopics.join(', ')}) só aprova com papel administrativo.`
+              : 'Aprendizado registrado pendente de aprovação.',
+          });
+        }
+        case 'aprendizado-acao': {
+          const stored = await getCentral('salesLearnings', num(body.learningId), isDemo);
+          if (!stored) return res.status(404).json({ error: 'Aprendizado não encontrado.' });
+          const current = {
+            ...(stored as Record<string, unknown>),
+            id: String(stored.id),
+            // Registro antigo do Sprint 2 não tinha ciclo de aprovação.
+            kind: String(stored.kind) === 'aprendizado' ? 'novo_aprendizado' : stored.kind,
+            status: ['pendente', 'aprovado', 'rejeitado', 'arquivado'].includes(String(stored.status))
+              ? stored.status : 'pendente',
+            sensitiveCommercial: Boolean(stored.sensitiveCommercial),
+            sensitiveTopics: Array.isArray(stored.sensitiveTopics) ? stored.sensitiveTopics : [],
+            requiresAdminApproval: Boolean(stored.requiresAdminApproval),
+            version: num(stored.version) || 1,
+            versions: Array.isArray(stored.versions) && stored.versions.length
+              ? stored.versions
+              : [{ version: 1, text: String(stored.text || ''), editedBy: 'painel', editedAt: String(stored.createdAt || '') }],
+          } as unknown as SalesLearning;
+          const result = applyLearningAction(
+            current, str(body.learningAction, 30) as never,
+            { role: req.profile?.role },
+            {
+              text: body.text !== undefined ? str(body.text, 4000) : undefined,
+              version: body.version ? num(body.version) : undefined,
+            },
+          );
+          if (!result.ok) return res.status(403).json({ error: result.reason });
+          await updateCentral('salesLearnings', stored.id, isDemo, {
+            status: result.learning.status, payload: { ...result.learning },
+          });
+          await logCentralEvent({
+            isDemo, businessId: stored.businessId, agentKey: 'monique', stage: 'atendimento',
+            action: 'Aprendizado do Agente Comercial atualizado',
+            result: `${result.learning.kind}: ${result.reason}`,
+            metadata: { learningId: stored.id },
+          });
+          return res.json({ ok: true, message: result.reason });
+        }
+        case 'voz-registrar': {
+          const conversation = body.conversationId
+            ? await getCentral('conversations', num(body.conversationId), isDemo) : null;
+          const capture = (conversation?.voiceCapture || {}) as Record<string, unknown>;
+          const aiSuggestion = str(body.aiSuggestion, 4000) || String(capture.aiSuggestion || '');
+          const gabrielReply = str(body.gabrielReply, 4000);
+          if (!aiSuggestion || !gabrielReply) {
+            return res.status(400).json({ error: 'Informe a sugestão da IA e a resposta enviada pelo Gabriel.' });
+          }
+          const comparison = compareVoiceStyle({ aiSuggestion, gabrielReply });
+          const intent = str(body.intent, 60) || String(capture.intent || '');
+          const example = await insertCentral('voiceExamples', {
+            isDemo, businessId: conversation?.businessId ?? businessId, agentKey: 'monique',
+            status: 'pendente',
+            payload: {
+              aiSuggestion, gabrielReply, intent, exampleStatus: 'pendente',
+              conversationId: conversation?.id ?? null, comparison,
+              createdAt: new Date().toISOString(), reviewedBy: '',
+            },
+          });
+          const voiceLearning = buildLearning({
+            kind: 'voz_estilo', text: comparison.learningText, source: 'voz',
+            businessId: conversation?.businessId ?? businessId,
+            businessName: String(conversation?.businessName || businessName || ''),
+            conversationId: conversation?.id ?? null, intent,
+            actor: { role: req.profile?.role },
+          });
+          await insertCentral('salesLearnings', {
+            isDemo, businessId: voiceLearning.businessId, agentKey: 'monique',
+            status: voiceLearning.status, payload: { ...voiceLearning },
+          }).catch(() => undefined);
+          await logCentralEvent({
+            isDemo, businessId: conversation?.businessId ?? businessId, agentKey: 'monique',
+            stage: 'atendimento', action: 'Exemplo de voz registrado',
+            result: `Similaridade ${Math.round(comparison.similarity * 100)}%. ${comparison.structureNotes.join(' ')} Exemplo pendente de aprovação.`,
+            metadata: { voiceExampleId: example.id },
+          });
+          return res.json({
+            ok: true,
+            message: 'Exemplo de voz registrado pendente de aprovação. Aprovado, ele vira referência das próximas respostas.',
+            voiceComparison: comparison,
+          });
+        }
+        case 'voz-acao': {
+          const stored = await getCentral('voiceExamples', num(body.exampleId), isDemo);
+          if (!stored) return res.status(404).json({ error: 'Exemplo de voz não encontrado.' });
+          const nextStatus = str(body.voiceAction, 20) === 'aprovar' ? 'aprovado'
+            : str(body.voiceAction, 20) === 'arquivar' ? 'arquivado' : 'pendente';
+          await updateCentral('voiceExamples', stored.id, isDemo, {
+            status: nextStatus,
+            payload: { exampleStatus: nextStatus, reviewedBy: req.profile?.role || 'painel' },
+          });
+          return res.json({
+            ok: true,
+            message: nextStatus === 'aprovado'
+              ? 'Exemplo de voz aprovado: alimenta as próximas respostas como referência.'
+              : `Exemplo de voz ${nextStatus}.`,
+          });
+        }
+        case 'simulador-executar': {
+          const message = str(body.message, 2000);
+          if (!message) return res.status(400).json({ error: 'Escreva a mensagem do cliente no simulador.' });
+          const business = businessId
+            ? state.businesses.find((b) => b.id === businessId) || null : null;
+          const minisite = business
+            ? state.minisites.find((m) => m.businessId === business.id) || null : null;
+          const contract = business
+            ? state.contracts.find((c) => c.businessId === business.id && c.status !== 'cancelado') || null : null;
+          const conversation = business
+            ? state.conversations.find((c) => c.businessId === business.id) || null : null;
+          const context = loadSimulatorContext({
+            business: business as Record<string, unknown> | null,
+            minisite: minisite as Record<string, unknown> | null,
+            contract: contract as Record<string, unknown> | null,
+            conversation: conversation as Record<string, unknown> | null,
+            messages: state.messages as Array<Record<string, unknown>>,
+            testData: (body.testData || null) as Record<string, unknown> | null,
+          });
+          const simulation = simulateSalesConversation({
+            context, message,
+            knowledge: state.salesKnowledge as KnowledgeEntry[],
+            learnings: (state.salesLearnings as Array<Record<string, unknown>>)
+              .map((l) => ({ ...l, id: String(l.id) })) as unknown as SalesLearning[],
+            voiceExamples: (state.voiceExamples as Array<Record<string, unknown>>)
+              .map((v) => ({
+                ...v, id: String(v.id),
+                status: String(v.exampleStatus || v.status || 'pendente'),
+              })) as unknown as VoiceExample[],
+          });
+          await insertCentral('salesSimulations', {
+            isDemo, businessId: context.businessId, agentKey: 'monique',
+            status: 'simulado',
+            payload: {
+              businessName: context.businessName, message,
+              reply: simulation.reply, intent: simulation.intent,
+              stage: simulation.stage, plan: simulation.plan,
+              scriptId: simulation.scriptId, sources: simulation.sources,
+              nextAction: simulation.nextAction, sent: false,
+              validations: simulation.validations,
+              score: simulation.score.score,
+              createdAt: new Date().toISOString(),
+            },
+          }).catch(() => undefined);
+          await logCentralEvent({
+            isDemo, businessId: context.businessId, agentKey: 'monique', stage: 'atendimento',
+            action: 'Simulação comercial executada',
+            result: `${context.businessName}: intenção ${simulation.intent}, etapa ${simulation.stageLabel}, plano ${simulation.planLabel}. Nenhum envio real.`,
+          }).catch(() => undefined);
+          return res.json({
+            ok: true,
+            message: 'Simulação pronta. Nenhum envio real foi feito.',
+            simulation: {
+              reply: simulation.reply, intent: simulation.intent,
+              intents: simulation.intents, stage: simulation.stage,
+              stageLabel: simulation.stageLabel, plan: simulation.plan,
+              planLabel: simulation.planLabel, scriptId: simulation.scriptId,
+              sources: simulation.sources, nextAction: simulation.nextAction,
+              validations: simulation.validations, score: simulation.score,
+              planOfAction: simulation.planOfAction, sent: false,
+              businessName: context.businessName,
+              smartName: context.smartName,
+              facts: context.facts,
+              knowledgeHits: simulation.knowledgeHits.map((hit) => ({
+                title: hit.entry.title, tier: hit.entry.tier,
+                authoritative: hit.authoritative, sourceLabel: hit.sourceLabel,
+              })),
+            },
+          });
+        }
+        case 'simulador-correcao': {
+          const correction = str(body.correction, 4000);
+          if (!correction) return res.status(400).json({ error: 'Escreva a correção da simulação.' });
+          const learning = simulatorCorrectionToLearning({
+            correction,
+            simulation: {
+              intent: str(body.intent, 60), scriptId: str(body.scriptId, 60),
+              context: { businessId, businessName },
+            } as never,
+            actor: { role: req.profile?.role },
+          });
+          await insertCentral('salesLearnings', {
+            isDemo, businessId: learning.businessId, agentKey: 'monique',
+            status: learning.status, payload: { ...learning },
+          });
+          return res.json({
+            ok: true,
+            message: learning.requiresAdminApproval
+              ? `Correção registrada pendente: tema sensível (${learning.sensitiveTopics.join(', ')}) só aprova com papel administrativo.`
+              : 'Correção enviada ao aprendizado, pendente de aprovação.',
+          });
         }
         default:
           return res.status(400).json({ error: 'Ação desconhecida.' });

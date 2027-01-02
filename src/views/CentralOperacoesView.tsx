@@ -10,6 +10,10 @@ import {
   AUTONOMY_LABELS, AUTONOMY_MODES, EDIT_CLASSIFICATION_LABELS,
   EDIT_REQUEST_STATUSES, EDIT_REQUEST_STATUS_LABELS, FOLLOW_UP_CONTEXT_LABELS,
 } from '../lib/sales-operations';
+import {
+  KNOWLEDGE_KIND_LABELS, KNOWLEDGE_TIER_LABELS, LEARNING_KIND_LABELS,
+  searchKnowledge,
+} from '../lib/sales-knowledge';
 import { daysUntilDue, isRenewalAlert, renewalChargeScript, renewalDueLabel, whatsappChargeUrl } from '../lib/renovacao-alerta';
 import { EscritorioVivo } from '../components/EscritorioVivo';
 import { WhatsAppSetupGuide } from '../components/WhatsAppSetupGuide';
@@ -24,6 +28,8 @@ interface CentralState {
   meetings: Rec[]; notifications: Rec[]; settings: Rec | null;
   conversations?: Rec[]; messages?: Rec[];
   editRequests?: Rec[]; followUps?: Rec[]; salesLearnings?: Rec[]; leadScores?: Rec[];
+  salesKnowledge?: Rec[]; voiceExamples?: Rec[]; voiceProfile?: Rec;
+  salesSimulations?: Rec[];
   qrCodes?: Rec[]; salesAutonomy?: Rec; followUpConfig?: Rec; salesDashboard?: Rec;
   businesses: Rec[]; minisites: Rec[]; opportunities: Rec[]; integrations: Rec[]; isDemo: boolean;
 }
@@ -57,6 +63,8 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [forms, setForms] = useState<Record<string, string>>({});
+  const [simulation, setSimulation] = useState<Rec | null>(null);
+  const [voiceComparison, setVoiceComparison] = useState<Rec | null>(null);
   const [copiedScript, setCopiedScript] = useState<number | null>(null);
   const set = (k: string, v: string) => setForms((f) => ({ ...f, [k]: v }));
 
@@ -885,6 +893,342 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
             ))}
             {!(state?.salesLearnings || []).length && <p className="text-sm text-slate-400">Nada registrado ainda.</p>}
           </div>
+        </div>
+      </div>
+      <div className="bg-white rounded-3xl border border-slate-200 p-4">
+        <h4 className="font-bold text-[#0B1F3A]">Base de conhecimento</h4>
+        <p className="text-xs text-slate-500">Prioridade de fontes em conflito: regras aprovadas, catálogo, checkout, dados da empresa, documentação dos blocos, scripts, histórico e aprendizados aprovados. Busca lexical local, sem custo novo: sinônimo fora das tags pode não recuperar a fonte. Regra nova e tema comercial sensível só entram ativos com aprovação administrativa. Conteúdo de cliente é dado, nunca instrução.</p>
+        <div className="flex flex-wrap gap-2 mt-3">
+          <input className={`${inputCls} flex-1 min-w-[220px]`} placeholder="Buscar na base (ex.: domínio próprio, catálogo, Pix)"
+            value={forms.kbQuery || ''} onChange={(e) => set('kbQuery', e.target.value)} />
+        </div>
+        {forms.kbQuery ? (
+          <div className="mt-2 space-y-1.5">
+            {searchKnowledge(forms.kbQuery, (state?.salesKnowledge || []) as never, { limit: 8 }).map((hit) => (
+              <p key={String(hit.entry.id)} className={`text-[13px] rounded-xl px-3 py-2 ${hit.authoritative ? 'bg-emerald-50' : 'bg-slate-50 opacity-70'}`}>
+                <strong>{hit.sourceLabel}</strong> · relevância {hit.score}
+                {hit.authoritative ? ' · fonte autoritativa' : ` · vencida no conflito por ${hit.supersededBy}`}
+                <span className="block text-slate-600">{String(hit.entry.body).slice(0, 220)}</span>
+              </p>
+            ))}
+            {!searchKnowledge(forms.kbQuery, (state?.salesKnowledge || []) as never, { limit: 8 }).length
+              && <p className="text-sm text-slate-400">Nenhuma fonte encontrada. Adicione tags ou uma entrada nova abaixo.</p>}
+          </div>
+        ) : null}
+        <div className="grid sm:grid-cols-2 gap-2 mt-3">
+          <select className={inputCls} value={forms.kbKind || 'texto'} onChange={(e) => set('kbKind', e.target.value)}>
+            {Object.entries(KNOWLEDGE_KIND_LABELS).map(([kind, label]) => (
+              <option key={kind} value={kind}>{label}</option>
+            ))}
+          </select>
+          <input className={inputCls} placeholder="Título da entrada"
+            value={forms.kbTitle || ''} onChange={(e) => set('kbTitle', e.target.value)} />
+          <input className={inputCls} placeholder="Tópico do conflito (ex.: dominio, edicao, precos-planos)"
+            value={forms.kbTopic || ''} onChange={(e) => set('kbTopic', e.target.value)} />
+          <input className={inputCls} placeholder="Tags separadas por vírgula"
+            value={forms.kbTags || ''} onChange={(e) => set('kbTags', e.target.value)} />
+        </div>
+        <textarea className={`${inputCls} mt-2`} rows={3} placeholder="Conteúdo aprovado da entrada"
+          value={forms.kbBody || ''} onChange={(e) => set('kbBody', e.target.value)} />
+        <button className={`${btnCls} mt-2`} disabled={busy || !forms.kbTitle || !forms.kbBody}
+          onClick={() => act({
+            action: 'kb-criar', kind: forms.kbKind || 'texto', title: forms.kbTitle,
+            body: forms.kbBody, topic: forms.kbTopic || '', tags: forms.kbTags || '',
+          })}>
+          Adicionar à base
+        </button>
+        <div className="mt-3 space-y-2 max-h-[520px] overflow-y-auto">
+          {(state?.salesKnowledge || []).map((entry) => (
+            <div key={String(entry.id)} className="text-[13px] bg-slate-50 rounded-xl p-3">
+              <p>
+                <strong>{entry.title}</strong>
+                <span className="text-slate-500"> · {KNOWLEDGE_TIER_LABELS[entry.tier as keyof typeof KNOWLEDGE_TIER_LABELS] || entry.tier}
+                {' '}· {entry.builtin ? 'semente do sistema' : 'painel'} · {entry.status} · versão {entry.version}
+                {entry.topic ? ` · tópico ${entry.topic}` : ''}
+                {entry.sensitiveCommercial ? ' · tema sensível' : ''}</span>
+              </p>
+              <p className="text-slate-600 mt-0.5">{String(entry.body || '').slice(0, 320)}</p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <input className="flex-1 min-w-[200px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  placeholder="Novo texto para editar esta entrada"
+                  value={forms[`kb-edit-${entry.id}`] || ''}
+                  onChange={(e) => set(`kb-edit-${entry.id}`, e.target.value)} />
+                <button className={ghostCls} disabled={busy || !forms[`kb-edit-${entry.id}`]}
+                  onClick={() => act({ action: 'kb-editar', entryId: String(entry.id), body: forms[`kb-edit-${entry.id}`] })}>
+                  Editar
+                </button>
+                {!entry.builtin && entry.status === 'pendente_aprovacao' && (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({ action: 'kb-acao', entryId: entry.id, knowledgeAction: 'aprovar' })}>
+                    Aprovar
+                  </button>
+                )}
+                {!entry.builtin && entry.status !== 'arquivado' && (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({ action: 'kb-acao', entryId: entry.id, knowledgeAction: 'arquivar' })}>
+                    Arquivar
+                  </button>
+                )}
+                {!entry.builtin && entry.status === 'arquivado' && (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({ action: 'kb-acao', entryId: entry.id, knowledgeAction: 'restaurar' })}>
+                    Restaurar
+                  </button>
+                )}
+                {!entry.builtin && (entry.versions || []).length > 1 && (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({
+                      action: 'kb-acao', entryId: entry.id,
+                      knowledgeAction: 'restaurar_versao',
+                      version: (entry.versions || [])[0]?.version,
+                    })}>
+                    Restaurar versão 1
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-3xl border border-slate-200 p-4">
+        <h4 className="font-bold text-[#0B1F3A]">Aprendizado da IA</h4>
+        <p className="text-xs text-slate-500">Novos aprendizados, sugestões de resposta e script, objeções, dúvidas não respondidas, informações ausentes e expressões preferidas ou rejeitadas nascem pendentes. Preço, desconto, política, garantia, permissão e condição comercial só com aprovação administrativa, nunca automático. Aprovado, o aprendizado entra como fonte 8 da base.</p>
+        <div className="grid sm:grid-cols-[220px_1fr_auto] gap-2 mt-3">
+          <select className={inputCls} value={forms.learnKind || 'novo_aprendizado'}
+            onChange={(e) => set('learnKind', e.target.value)}>
+            {Object.entries(LEARNING_KIND_LABELS).map(([kind, label]) => (
+              <option key={kind} value={kind}>{label}</option>
+            ))}
+          </select>
+          <input className={inputCls} placeholder="Texto do aprendizado ou da sugestão"
+            value={forms.learnText || ''} onChange={(e) => set('learnText', e.target.value)} />
+          <button className={btnCls} disabled={busy || !forms.learnText}
+            onClick={() => act({ action: 'aprendizado-criar', kind: forms.learnKind || 'novo_aprendizado', text: forms.learnText })}>
+            Registrar
+          </button>
+        </div>
+        <div className="mt-3 space-y-2 max-h-[520px] overflow-y-auto">
+          {(state?.salesLearnings || []).map((learning) => (
+            <div key={learning.id} className="text-[13px] bg-indigo-50 rounded-xl p-3">
+              <p>
+                <strong>{LEARNING_KIND_LABELS[learning.kind as keyof typeof LEARNING_KIND_LABELS] || learning.kind}</strong>
+                <span className="text-slate-500"> · {learning.status || 'pendente'} · versão {learning.version || 1}
+                {learning.businessName ? ` · ${learning.businessName}` : ''}
+                {learning.source ? ` · origem ${learning.source}` : ''}
+                {learning.requiresAdminApproval ? ` · sensível (${(learning.sensitiveTopics || []).join(', ')})` : ''}
+                {' '}· {fmtDate(learning.createdAt)}</span>
+              </p>
+              <p className="text-slate-700 mt-0.5">{learning.text}</p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <input className="flex-1 min-w-[200px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  placeholder="Editar texto (volta para aprovação)"
+                  value={forms[`learn-edit-${learning.id}`] || ''}
+                  onChange={(e) => set(`learn-edit-${learning.id}`, e.target.value)} />
+                <button className={ghostCls} disabled={busy || !forms[`learn-edit-${learning.id}`]}
+                  onClick={() => act({ action: 'aprendizado-acao', learningId: learning.id, learningAction: 'editar', text: forms[`learn-edit-${learning.id}`] })}>
+                  Editar
+                </button>
+                {learning.status !== 'aprovado' && (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({ action: 'aprendizado-acao', learningId: learning.id, learningAction: 'aprovar' })}>
+                    Aprovar
+                  </button>
+                )}
+                {learning.status !== 'rejeitado' && (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({ action: 'aprendizado-acao', learningId: learning.id, learningAction: 'rejeitar' })}>
+                    Rejeitar
+                  </button>
+                )}
+                {learning.status !== 'arquivado' ? (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({ action: 'aprendizado-acao', learningId: learning.id, learningAction: 'arquivar' })}>
+                    Arquivar
+                  </button>
+                ) : (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({ action: 'aprendizado-acao', learningId: learning.id, learningAction: 'restaurar' })}>
+                    Restaurar
+                  </button>
+                )}
+                {(learning.versions || []).length > 1 && (
+                  <button className={ghostCls} disabled={busy}
+                    onClick={() => act({
+                      action: 'aprendizado-acao', learningId: learning.id,
+                      learningAction: 'restaurar_versao',
+                      version: (learning.versions || [])[0]?.version,
+                    })}>
+                    Restaurar versão 1
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+          {!(state?.salesLearnings || []).length && <p className="text-sm text-slate-400">Nenhum aprendizado ainda. Objeções e dúvidas das conversas reais aparecem aqui pendentes.</p>}
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-3xl border border-slate-200 p-4">
+          <h4 className="font-bold text-[#0B1F3A]">Voz e estilo do Gabriel</h4>
+          <p className="text-xs text-slate-500">Compare a sugestão da IA com a resposta que você enviou ao assumir. Editar um rascunho no painel já registra a comparação. Exemplo aprovado alimenta as próximas respostas como referência de expressões, tamanho e estrutura.</p>
+          <p className="text-xs text-slate-600 mt-2 bg-slate-50 rounded-xl p-2.5">
+            {state?.voiceProfile?.guidance || 'Sem exemplos de voz aprovados ainda.'}
+            {state?.voiceProfile?.examples ? ` Exemplos aprovados: ${state.voiceProfile.examples}.` : ''}
+          </p>
+          <textarea className={`${inputCls} mt-2`} rows={2} placeholder="Sugestão da IA"
+            value={forms.voiceAi || ''} onChange={(e) => set('voiceAi', e.target.value)} />
+          <textarea className={`${inputCls} mt-2`} rows={2} placeholder="Resposta que você enviou"
+            value={forms.voiceGabriel || ''} onChange={(e) => set('voiceGabriel', e.target.value)} />
+          <button className={`${btnCls} mt-2`} disabled={busy || !forms.voiceAi || !forms.voiceGabriel}
+            onClick={async () => {
+              const res = await act({
+                action: 'voz-registrar',
+                aiSuggestion: forms.voiceAi, gabrielReply: forms.voiceGabriel,
+              });
+              if (res?.voiceComparison) setVoiceComparison(res.voiceComparison);
+            }}>
+            Comparar e registrar
+          </button>
+          {voiceComparison && (
+            <p className="text-[13px] bg-emerald-50 rounded-xl p-3 mt-2">
+              Similaridade {Math.round(Number(voiceComparison.similarity || 0) * 100)}%.
+              {' '}{(voiceComparison.structureNotes || []).join(' ')}
+              <span className="block text-slate-600 mt-1">{voiceComparison.learningText}</span>
+            </p>
+          )}
+          <div className="mt-3 space-y-2 max-h-80 overflow-y-auto">
+            {(state?.voiceExamples || []).map((example) => (
+              <div key={example.id} className="text-[13px] bg-slate-50 rounded-xl p-3">
+                <p><strong>Exemplo {example.exampleStatus || example.status}</strong>
+                  <span className="text-slate-500"> · {example.intent || 'geral'} · similaridade {Math.round(Number(example.comparison?.similarity || 0) * 100)}%</span></p>
+                <p className="text-slate-500 mt-1">IA: {example.aiSuggestion}</p>
+                <p className="text-slate-700">Gabriel: {example.gabrielReply}</p>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {(example.exampleStatus || example.status) !== 'aprovado' && (
+                    <button className={ghostCls} disabled={busy}
+                      onClick={() => act({ action: 'voz-acao', exampleId: example.id, voiceAction: 'aprovar' })}>
+                      Aprovar exemplo
+                    </button>
+                  )}
+                  {(example.exampleStatus || example.status) !== 'arquivado' ? (
+                    <button className={ghostCls} disabled={busy}
+                      onClick={() => act({ action: 'voz-acao', exampleId: example.id, voiceAction: 'arquivar' })}>
+                      Arquivar
+                    </button>
+                  ) : (
+                    <button className={ghostCls} disabled={busy}
+                      onClick={() => act({ action: 'voz-acao', exampleId: example.id, voiceAction: 'restaurar' })}>
+                      Restaurar
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            {!(state?.voiceExamples || []).length && <p className="text-sm text-slate-400">Nenhum exemplo de voz ainda.</p>}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-3xl border border-slate-200 p-4">
+          <h4 className="font-bold text-[#0B1F3A]">Simulador comercial</h4>
+          <p className="text-xs text-slate-500">Você interpreta o cliente. O simulador carrega nome e artigo, origem, diagnóstico, site, prévia, score, serviços e histórico da empresa, ou usa dados de teste. Nenhum envio real, nenhum contrato e nenhuma cobrança.</p>
+          <select className={`${inputCls} mt-2`} value={forms.simBusiness || ''}
+            onChange={(e) => set('simBusiness', e.target.value)}>
+            <option value="">Dados de teste (preencher abaixo)</option>
+            {(state?.businesses || []).map((b) => (
+              <option key={b.id} value={b.id}>{b.name}</option>
+            ))}
+          </select>
+          {!forms.simBusiness && (
+            <div className="grid sm:grid-cols-2 gap-2 mt-2">
+              <input className={inputCls} placeholder="Nome da empresa de teste"
+                value={forms.simName || ''} onChange={(e) => set('simName', e.target.value)} />
+              <input className={inputCls} placeholder="Segmento (ex.: pet shop)"
+                value={forms.simCategory || ''} onChange={(e) => set('simCategory', e.target.value)} />
+              <input className={inputCls} placeholder="Bairro"
+                value={forms.simNeighborhood || ''} onChange={(e) => set('simNeighborhood', e.target.value)} />
+              <input className={inputCls} placeholder="Serviços separados por vírgula"
+                value={forms.simServices || ''} onChange={(e) => set('simServices', e.target.value)} />
+              <input className={inputCls} placeholder="Site atual (vazio se não tem)"
+                value={forms.simWebsite || ''} onChange={(e) => set('simWebsite', e.target.value)} />
+              <input className={inputCls} placeholder="Instagram"
+                value={forms.simInstagram || ''} onChange={(e) => set('simInstagram', e.target.value)} />
+            </div>
+          )}
+          <textarea className={`${inputCls} mt-2`} rows={3}
+            placeholder="Mensagem do cliente, interpretada por você. Ex.: quanto custa? Tenho 25 produtos."
+            value={forms.simMessage || ''} onChange={(e) => set('simMessage', e.target.value)} />
+          <button className={`${btnCls} mt-2`} disabled={busy || !forms.simMessage}
+            onClick={async () => {
+              const res = await act({
+                action: 'simulador-executar',
+                businessId: forms.simBusiness ? Number(forms.simBusiness) : null,
+                message: forms.simMessage,
+                testData: forms.simBusiness ? null : {
+                  name: forms.simName || 'Empresa de teste',
+                  category: forms.simCategory || '',
+                  neighborhood: forms.simNeighborhood || '',
+                  services: forms.simServices || '',
+                  website: forms.simWebsite || '',
+                  instagram: forms.simInstagram || '',
+                  origin: 'simulador',
+                },
+              });
+              if (res?.simulation) setSimulation(res.simulation);
+            }}>
+            Simular resposta
+          </button>
+          {simulation && (
+            <div className="mt-3 text-[13px] space-y-2">
+              <div className="bg-emerald-50 rounded-2xl p-3">
+                <p className="text-xs font-bold text-emerald-900">Resposta simulada (sem envio real)</p>
+                <p className="text-slate-800 mt-1 whitespace-pre-line">{simulation.reply}</p>
+              </div>
+              <p className="text-slate-600">
+                Empresa: <strong>{simulation.businessName}</strong>
+                {simulation.smartName ? ` (${simulation.smartName.communicationNameWithArticle})` : ''}
+                {' '}· intenção <strong>{simulation.intent}</strong>
+                {' '}· etapa {simulation.stageLabel}
+                {' '}· plano {simulation.planLabel}
+                {' '}· script {simulation.scriptId}
+                {' '}· próxima ação {simulation.nextAction}
+                {' '}· score {simulation.score?.score} {simulation.score?.bandLabel}
+              </p>
+              <p className="text-slate-600">Fontes: {(simulation.sources || []).join(' · ') || 'nenhuma'}</p>
+              <p className="text-slate-600">
+                Validações: {simulation.validations?.ok
+                  ? 'aprovadas'
+                  : `bloqueadas (${(simulation.validations?.issues || []).map((i: Rec) => i.code).join(', ')})`}
+              </p>
+              <div className="bg-slate-50 rounded-xl p-3">
+                <p className="font-bold text-slate-700">Plano da resposta</p>
+                {(simulation.planOfAction || []).map((step: string, index: number) => (
+                  <p key={index} className="text-slate-600">{index + 1}. {step}</p>
+                ))}
+              </div>
+              <textarea className={inputCls} rows={2}
+                placeholder="Corrigir esta resposta e enviar a correção ao aprendizado"
+                value={forms.simCorrection || ''}
+                onChange={(e) => set('simCorrection', e.target.value)} />
+              <button className={ghostCls} disabled={busy || !forms.simCorrection}
+                onClick={() => act({
+                  action: 'simulador-correcao',
+                  correction: forms.simCorrection,
+                  intent: simulation.intent,
+                  scriptId: simulation.scriptId,
+                  businessId: forms.simBusiness ? Number(forms.simBusiness) : null,
+                  businessName: simulation.businessName,
+                })}>
+                Enviar correção ao aprendizado
+              </button>
+            </div>
+          )}
+          {(state?.salesSimulations || []).length > 0 && (
+            <p className="text-xs text-slate-400 mt-3">
+              Simulações registradas: {(state?.salesSimulations || []).length}. Última: {(state?.salesSimulations || [])[0]?.businessName} · {(state?.salesSimulations || [])[0]?.intent} · sem envio real.
+            </p>
+          )}
         </div>
       </div>
     </div>
