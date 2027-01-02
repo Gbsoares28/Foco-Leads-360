@@ -136,7 +136,9 @@ test('seleção de avaliações e média geral sob controle do operador', () => 
     { authorName: 'Bruno', rating: 4, relativeTime: 'há 2 semanas', text: 'Bom', reviewUri: 'https://g.co/2' },
     { authorName: 'Carla', rating: 5, relativeTime: 'há 1 mês', text: 'Excelente' },
   ];
-  assert.equal(selectGoogleReviews(reviews, undefined).length, 3);
+  // Padrão novo (2027-01-01): só 5 estrelas; todas só se ele habilitar.
+  assert.equal(selectGoogleReviews(reviews, undefined).length, 2);
+  assert.equal(selectGoogleReviews(reviews, undefined, false).length, 3);
   assert.deepEqual(
     selectGoogleReviews(reviews, [googleReviewKey(reviews[0]), googleReviewKey(reviews[2])]).map(
       (r) => r.authorName
@@ -149,7 +151,7 @@ test('seleção de avaliações e média geral sob controle do operador', () => 
   assert.equal(showRatingAverage({ showRatingAverage: false }), false);
   const renderer = readFileSync('src/components/MinisiteRenderer.tsx', 'utf8');
   assert.match(renderer, /showAverage && rating !== null/);
-  assert.match(renderer, /selectGoogleReviews\(allReviewItems, selectedReviewKeys\)/);
+  assert.match(renderer, /selectGoogleReviews\(allReviewItems, selectedReviewKeys, onlyFiveStars\(reviewsControlContent\)\)/);
 });
 
 test('importação pelo link e varredura Google no servidor', () => {

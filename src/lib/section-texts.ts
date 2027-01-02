@@ -22,6 +22,8 @@ export interface SectionTextInput {
   features?: string[];
   neighborhood?: string;
   city?: string;
+  /** Variação da regeneração: cada clique avança e traz textos novos. */
+  variant?: number;
 }
 
 export type SegmentKey =
@@ -65,7 +67,8 @@ export function generateSectionTexts(input: SectionTextInput): SectionTexts {
   const services = (input.services || []).map(clean).filter(Boolean);
   const features = new Set((input.features || []).map((f) => clean(f).toLowerCase()));
   const place = clean(input.neighborhood) || clean(input.city);
-  const seed = hashSeed(`${name}|${segment}|${services.join(',')}|${place}`);
+  const variant = Math.max(0, Math.floor(input.variant || 0));
+  const seed = hashSeed(`${name}|${segment}|${services.join(',')}|${place}`) + variant * 7919;
   const pick = <T,>(options: T[]): T => options[seed % options.length];
 
   const serviceList = services.slice(0, 3).join(', ');
@@ -169,7 +172,7 @@ export function generateSectionTexts(input: SectionTextInput): SectionTexts {
     tilesTitle: title,
     tilesSubtitle: subtitle,
     manual: false,
-    generatedFrom: segment,
+    generatedFrom: `${segment}:${variant}`,
   };
 }
 

@@ -1279,12 +1279,21 @@ export function googleReviewKey(review: ReviewLike): string {
  */
 export function selectGoogleReviews<T extends ReviewLike>(
   reviews: T[] | undefined | null,
-  selectedKeys: string[] | undefined | null
+  selectedKeys: string[] | undefined | null,
+  onlyFiveStars?: boolean
 ): T[] {
-  const list = Array.isArray(reviews) ? reviews : [];
+  const all = Array.isArray(reviews) ? reviews : [];
+  // Padrão do Gabriel: só avaliações 5 estrelas; outras só se ele habilitar
+  // (onlyFiveStars === false no editor). Nunca negativa automaticamente.
+  const list = onlyFiveStars === false ? all : all.filter((r) => Number((r as { rating?: number }).rating) >= 5);
   if (!Array.isArray(selectedKeys)) return list;
   const wanted = new Set(selectedKeys);
   return list.filter((rev) => wanted.has(googleReviewKey(rev)));
+}
+
+/** Só 5 estrelas salvo se o operador habilitar mostrar as demais. */
+export function onlyFiveStars(content: Record<string, unknown> | undefined | null): boolean {
+  return content?.onlyFiveStars !== false;
 }
 
 /** A média geral aparece salvo se o operador desligar explicitamente. */
