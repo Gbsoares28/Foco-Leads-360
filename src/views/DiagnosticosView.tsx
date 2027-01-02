@@ -147,7 +147,7 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
         healthScore: result.report.score, opportunity: 0, confidence: 0,
         problems: problems as any, services: [],
       };
-      const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/foco-leads-360-logo.png`);
+      const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/linkfoco-logo-transparent.svg`);
       const bytes = buildDiagnosticPdf({
         analysis: {
           businessName: result.place.name,
@@ -162,7 +162,7 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
         logoJpeg,
       });
       const file = new File([bytes.buffer as ArrayBuffer], diagnosticPdfFilename(result.place.name), { type: 'application/pdf' });
-      const text = `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro. Preparei o diagnóstico da ${result.place.name} em PDF. Posso te mostrar a prévia sem compromisso?`;
+      const text = `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco. Preparei o diagnóstico da ${result.place.name} em PDF. Posso te mostrar a prévia sem compromisso?`;
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ title: 'Diagnóstico LinkFoco', text, files: [file] }).catch(() => undefined);
         setPdfMsg('Compartilhamento aberto com o PDF anexado. O botão de WhatsApp dentro do PDF já identifica a empresa no retorno.');

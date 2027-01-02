@@ -94,11 +94,11 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
   const reportHtml = () => buildPremiumReportHtml({
     analysis, geo, selection: reportSel, proposalTier,
     edits: { title: reportEdits.title || undefined, summary: reportEdits.summary || undefined, contact: reportEdits.contact || undefined },
-    logoUrl: `${window.location.origin}/brand/foco-leads-360-logo.png`,
+    logoUrl: `${window.location.origin}/brand/linkfoco-logo-transparent.svg`,
     dateLabel: new Date().toLocaleDateString('pt-BR'),
   });
   const buildPdfFile = async () => {
-    const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/foco-leads-360-logo.png`);
+    const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/linkfoco-logo-transparent.svg`);
     const bytes = buildDiagnosticPdf({
       analysis, geo, selection: reportSel, proposalTier,
       edits: { title: reportEdits.title || undefined, summary: reportEdits.summary || undefined, contact: reportEdits.contact || undefined },
@@ -116,7 +116,7 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
   });
   const shareReport = () => run(async () => {
     const file = await buildPdfFile();
-    const text = `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro. Preparei o diagnóstico da ${analysis?.businessName || 'empresa'} em PDF, com o que vale ajustar e uma proposta simples. Posso te mostrar a prévia sem compromisso?`;
+    const text = `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco. Preparei o diagnóstico da ${analysis?.businessName || 'empresa'} em PDF, com o que vale ajustar e uma proposta simples. Posso te mostrar a prévia sem compromisso?`;
     if (navigator.canShare?.({ files: [file] })) {
       await navigator.share({ title: 'Diagnóstico LinkFoco', text, files: [file] }).catch(() => undefined);
       setMsg('Compartilhamento aberto com o PDF anexado.');

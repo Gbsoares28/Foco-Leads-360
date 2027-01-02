@@ -32,16 +32,6 @@ export function LoginScreen() {
         </div>
 
         <div className="mt-12 space-y-6 max-w-md">
-          <div className="border-t border-slate-200 pt-6">
-            <h2 className="text-sm font-semibold text-[#0B1F3A]">
-              Fluxo principal de operação interna
-            </h2>
-            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-              Cole o link de uma empresa no Google Maps, valide os dados oficiais, gere um minisite
-              estruturado com inteligência artificial e publique demonstrações ou sites diretamente
-              no domínio do sistema.
-            </p>
-          </div>
           <div className="flex items-center gap-3 text-xs text-slate-600">
             <ShieldCheck className="w-4 h-4 text-[#0B5FFF] shrink-0" />
             <span>Acesso exclusivo para o administrador autorizado da Feed em Foco 360</span>

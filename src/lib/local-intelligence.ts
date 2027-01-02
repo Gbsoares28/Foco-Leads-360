@@ -305,7 +305,7 @@ export const PLAN_SALES = [
 ];
 export function buildReportText(r: ReportInput): string {
   const lines = [
-    `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂`,
+    `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco 🙂`,
     '',
     `Preparei um diagnóstico rápido da ${r.businessName}${r.city ? `, aí em ${r.city}` : ''}. Hoje a saúde digital está em ${r.healthScore} de 100.`,
     '',
@@ -328,7 +328,7 @@ export function buildProposals(r: ReportInput) {
     annualLabel: `R$ ${(plan.priceCents * 10 / 100).toFixed(2).replace('.', ',')}/ano no anual, que sai por 10 meses`,
     benefits: PLAN_SALES[i].benefits,
     text: [
-      `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂`,
+      `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco 🙂`,
       '',
       `Montei a proposta ${['Essencial', 'Intermediária', 'Completa'][i]} pra ${r.businessName}, no plano ${plan.label} por ${plan.priceLabel} por mês (${PLAN_SALES[i].pixLabel}, ou até 12x no cartão). No anual sai por 10 meses.`,
       `No diagnóstico, a saúde digital ficou em ${r.healthScore} de 100. Os pontos que mais pesam hoje: ${r.problems.filter((p) => ['critico', 'alta'].includes(p.priority)).slice(0, 3).map((p) => p.label.toLowerCase()).join(', ') || 'oportunidades de melhoria que identifiquei na análise'}.`,
@@ -343,7 +343,7 @@ export function buildApproachText(r: ReportInput): string {
   const top = r.problems.find((p) => p.priority === 'critico') || r.problems.find((p) => p.priority === 'alta');
   const semSite = r.problems.some((p) => /site/i.test(p.label) && p.priority !== 'conforme');
   const lines = [
-    'Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂',
+    'Oi, tudo bem? Aqui é o Gabriel, da LinkFoco 🙂',
     '',
     semSite
       ? `Vi o perfil da ${r.businessName} e notei que hoje quem procura vocês no Google ou no Instagram cai direto no WhatsApp ou fica sem uma página completa pra conhecer. Isso funciona pra quem já decidiu chamar, mas quem ainda está conhecendo não vê serviços, fotos, avaliações nem endereço antes de decidir, e muita gente desiste no caminho.`
