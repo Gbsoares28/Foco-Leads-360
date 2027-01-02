@@ -3,6 +3,7 @@
 // botão de WhatsApp clicável (anotação de link no PDF) com mensagem
 // personalizada citando a empresa que recebeu o documento.
 import type { ReportSectionId } from './report-premium.ts';
+import { LINKFOCO_LOGO_JPEG, linkfocoLogoBytes } from './linkfoco-logo.ts';
 
 export const LINKFOCO_CONTACT = {
   name: 'Gabriel Soares',
@@ -82,6 +83,8 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   const summary = semTravessao(input.edits?.summary) ||
     `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco. Dei uma olhada na presença digital da ${businessName} e preparei este diagnóstico com o que já está funcionando, o que vale ajustar e o caminho mais simples para transformar quem encontra vocês na internet em cliente no WhatsApp.`;
   const waUrl = whatsappReturnUrl(businessName);
+  // Logo oficial sempre embutida: nunca depende de asset/cache do aparelho.
+  const logoJpeg = input.logoJpeg ?? { bytes: linkfocoLogoBytes(), width: LINKFOCO_LOGO_JPEG.width, height: LINKFOCO_LOGO_JPEG.height };
 
   const pages: Page[] = [];
   let page: Page = { ops: [], annots: [] };
@@ -183,15 +186,13 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
     const titleLines = wrap(title, CONTENT_W - 48, titleSize, true).slice(0, 3);
     const sub = [place.category, [place.neighborhood, place.city].filter(Boolean).join(', '), input.dateLabel].filter(Boolean).join(' · ');
     const logoH = 44;
-    const logoW = input.logoJpeg
-      ? Math.min(190, logoH * (input.logoJpeg.width / Math.max(1, input.logoJpeg.height)))
-      : 168;
+    const logoW = Math.min(190, logoH * (logoJpeg.width / Math.max(1, logoJpeg.height)));
     const coverH = 24 + (logoH + 16) + 18 + titleLines.length * (titleSize + 6) + (sub ? 22 : 6) + 20;
     ensure(coverH + 18);
     const top = y;
     rect(MARGIN, top, CONTENT_W, coverH, NAVY, null, 18);
     rect(MARGIN + 24, top + 24, logoW + 24, logoH + 16, [1, 1, 1], null, 12);
-    if (input.logoJpeg) {
+    if (logoJpeg) {
       page.ops.push(`q ${logoW.toFixed(1)} 0 0 ${logoH} ${(MARGIN + 36).toFixed(1)} ${(PAGE_H - top - 24 - 8 - logoH).toFixed(1)} cm /Logo Do Q`);
     } else {
       text('Link', MARGIN + 40, top + 38, 24, true, BLUE);
@@ -370,7 +371,7 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   if (sel.contato) {
     const contactTitle = 'Quer ver a prévia pronta?';
     const contactText = semTravessao(input.edits?.contact) ||
-      `Me chama no WhatsApp que eu monto uma prévia sem compromisso pra você ver como ficaria. Atendo ${LINKFOCO_CONTACT.region}.`;
+      `Me chama no WhatsApp que eu monto uma prévia sem compromisso pra você ver como ficaria.`;
     const textLines = wrap(contactText, CONTENT_W - 70, 10.5).slice(0, 3);
     const h = 20 + 28 + textLines.length * 15 + 16 + 42 + 14 + 16 + 18;
     ensure(h + 10);
@@ -396,12 +397,12 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   const fontRegular = addObject('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const fontBold = addObject('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   let logoObject = 0;
-  if (input.logoJpeg) {
-    const header = `<< /Type /XObject /Subtype /Image /Width ${input.logoJpeg.width} /Height ${input.logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${input.logoJpeg.bytes.length} >>\nstream\n`;
-    const merged = new Uint8Array(header.length + input.logoJpeg.bytes.length + 10);
+  if (logoJpeg) {
+    const header = `<< /Type /XObject /Subtype /Image /Width ${logoJpeg.width} /Height ${logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoJpeg.bytes.length} >>\nstream\n`;
+    const merged = new Uint8Array(header.length + logoJpeg.bytes.length + 10);
     merged.set([...header].map((c) => c.charCodeAt(0)), 0);
-    merged.set(input.logoJpeg.bytes, header.length);
-    merged.set([...'\nendstream'].map((c) => c.charCodeAt(0)), header.length + input.logoJpeg.bytes.length);
+    merged.set(logoJpeg.bytes, header.length);
+    merged.set([...'\nendstream'].map((c) => c.charCodeAt(0)), header.length + logoJpeg.bytes.length);
     logoObject = addObject(merged);
   }
   const pageObjectIds: number[] = [];
@@ -447,30 +448,6 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   return out;
 }
 
-/** Logo oficial convertida para JPEG sobre branco, pronta para embutir no PDF. */
-export async function loadLogoJpeg(url: string): Promise<DiagnosticPdfInput['logoJpeg']> {
-  try {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    await new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error('logo')); img.src = url; });
-    const width = 900;
-    const height = Math.max(1, Math.round((width * img.naturalHeight) / Math.max(1, img.naturalWidth)));
-    const canvas = document.createElement('canvas');
-    canvas.width = width; canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
-    const base64 = canvas.toDataURL('image/jpeg', 0.92).split(',')[1] || '';
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return { bytes, width, height };
-  } catch {
-    return null;
-  }
-}
 
 export function diagnosticPdfFilename(businessName: string): string {
   const slug = semTravessao(businessName).normalize('NFD').replace(/[\u0300-\u036f]/g, '')

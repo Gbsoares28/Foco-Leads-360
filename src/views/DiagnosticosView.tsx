@@ -17,7 +17,7 @@ import {
   type GoogleHealthStatus,
 } from '../lib/google-health';
 import { buildProposals } from '../lib/local-intelligence';
-import { buildDiagnosticPdf, diagnosticPdfFilename, loadLogoJpeg } from '../lib/report-pdf';
+import { buildDiagnosticPdf, diagnosticPdfFilename } from '../lib/report-pdf';
 import { defaultReportSelection } from '../lib/report-premium';
 
 interface BusinessOption {
@@ -147,7 +147,6 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
         healthScore: result.report.score, opportunity: 0, confidence: 0,
         problems: problems as any, services: [],
       };
-      const logoJpeg = await loadLogoJpeg(`${window.location.origin}/brand/linkfoco-logo-transparent.svg`);
       const bytes = buildDiagnosticPdf({
         analysis: {
           businessName: result.place.name,
@@ -159,7 +158,7 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
         selection: { ...defaultReportSelection(), oportunidade: false, concorrentes: false, geogrid: false, reputacao: false, servicos: false, metodologia: false },
         proposalTier: 'Intermediária',
         dateLabel: new Date().toLocaleDateString('pt-BR'),
-        logoJpeg,
+        
       });
       const file = new File([bytes.buffer as ArrayBuffer], diagnosticPdfFilename(result.place.name), { type: 'application/pdf' });
       const text = `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco. Preparei o diagnóstico da ${result.place.name} em PDF. Posso te mostrar a prévia sem compromisso?`;

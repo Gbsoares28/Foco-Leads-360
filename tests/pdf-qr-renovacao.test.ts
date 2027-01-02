@@ -43,7 +43,6 @@ test('PDF longo gera arquivo válido, intro Gabriel da LinkFoco, sem Rio de Jane
     selection: defaultReportSelection(),
     proposalTier: 'Intermediária',
     dateLabel: '02/01/2027',
-    logoJpeg: { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), width: 900, height: 300 },
   });
   const raw = Buffer.from(pdf).toString('latin1');
   assert.ok(raw.startsWith('%PDF'));
@@ -53,12 +52,21 @@ test('PDF longo gera arquivo válido, intro Gabriel da LinkFoco, sem Rio de Jane
   assert.ok((raw.match(/\/Type \/Page[^s]/g) || []).length >= 2);
 });
 
-test('logo oficial LinkFoco nos geradores e bloco do login removido', () => {
-  for (const file of ['src/views/DiagnosticosView.tsx', 'src/views/LocalIntelligencePanel.tsx']) {
+test('logo oficial LinkFoco embutida no codigo, sem asset em cache, e bloco do login removido', () => {
+  const pdf = buildDiagnosticPdf({ analysis: longAnalysis, selection: defaultReportSelection(), proposalTier: 'Intermediária' });
+  const raw = Buffer.from(pdf).toString('latin1');
+  assert.match(raw, /\/Subtype \/Image/);
+  assert.ok(pdf.length > 40000, 'logo embutida presente no arquivo');
+  for (const file of ['src/views/DiagnosticosView.tsx', 'src/views/LocalIntelligencePanel.tsx', 'src/lib/report-pdf.ts']) {
     const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-    assert.match(src, /linkfoco-logo-transparent\.svg/);
     assert.doesNotMatch(src, /foco-leads-360-logo\.png/);
+    assert.doesNotMatch(src, /loadLogoJpeg/);
   }
+  const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /linkfoco-v4/);
+  const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
+  assert.match(main, /updateViaCache: 'none'/);
+  assert.match(main, /controllerchange/);
   const login = readFileSync(new URL('../src/components/LoginScreen.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(login, /Fluxo principal de operação interna/);
 });
