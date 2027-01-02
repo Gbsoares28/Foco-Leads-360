@@ -4,15 +4,15 @@
 // análise recente; conteúdo externo tratado como dado não confiável (nunca
 // instrução para a IA — aqui nem há prompt com conteúdo externo).
 import type express from 'express';
-import { and, desc, eq, gte } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { businesses, intelligenceAnalyses, intelligenceContents, proposals } from './schema.ts';
 import { createBusinessRecord, getBusinessById, listBusinesses, updateBusinessGoogleData } from './repositories.ts';
 import { getPlaceDetailsById, searchPlacesByText, type GooglePlaceCandidate } from '../lib/google-places.ts';
 import {
-  INTELLIGENCE_LIMITS, applyDiscoveryFilters, buildApproachText, buildGeoGrid, buildProposals,
+  applyDiscoveryFilters, buildApproachText, buildGeoGrid, buildProposals,
   buildReportText, buildSwot, contentIdeas, diffSnapshot, findDuplicate, geoIndicators,
-  opportunityScore, recommendServices, reviewReplySuggestion, runFullAudit, usageStatus,
+  opportunityScore, recommendServices, reviewReplySuggestion, runFullAudit,
   type CompetitorRow, type SiteAuditInput,
 } from '../lib/local-intelligence.ts';
 
@@ -50,12 +50,6 @@ export function registerIntelligenceRoutes(app: express.Express, deps: Deps) {
   const fail = (res: express.Response, e: unknown, msg: string) =>
     res.status(500).json({ error: deps.safeServerError(e, msg) });
 
-  async function usedToday(isDemo: boolean, kind?: string) {
-    const start = new Date(); start.setHours(0, 0, 0, 0);
-    const rows = await db.select().from(intelligenceAnalyses)
-      .where(and(eq(intelligenceAnalyses.isDemo, isDemo), gte(intelligenceAnalyses.createdAt, start)));
-    return kind ? rows.filter((r) => (r.payload as Record<string, unknown>)?.kind === kind).length : rows.length;
-  }
   async function saveAnalysis(isDemo: boolean, businessId: number | null, kind: string, payload: Record<string, unknown>) {
     const [row] = await db.insert(intelligenceAnalyses)
       .values({ isDemo, businessId, agentKey: kind, status: 'concluida', payload: { kind, ...payload } })
@@ -90,16 +84,6 @@ export function registerIntelligenceRoutes(app: express.Express, deps: Deps) {
           avgOpportunity: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
           priorityOpportunities: scores.filter((s) => s >= 80).length,
         },
-        usage: {
-          analyses: usageStatus(await usedToday(isDemo), INTELLIGENCE_LIMITS.dailyAnalyses),
-          geogrids: usageStatus(await usedToday(isDemo, 'geogrid'), INTELLIGENCE_LIMITS.dailyGeoGrids),
-          cacheHours: INTELLIGENCE_LIMITS.cacheHours,
-        },
-        dependencies: [
-          { id: 'gbp-admin', label: 'Auditoria administrativa / responder avaliações / publicar no Google', status: 'dependente', detail: 'Exige Google Business Profile API com autorização do dono da ficha. Hoje: auditoria externa com dados públicos + sugestões para aprovação/publicação manual.' },
-          { id: 'geogrid-real', label: 'Ranking real do Maps/Local Pack', status: 'dependente', detail: 'Sem fonte licenciada de SERP local; GeoGrid usa estimativa rotulada da Places API, nunca posição fictícia.' },
-          { id: 'pagespeed', label: 'Core Web Vitals (PageSpeed)', status: 'parcial', detail: 'Auditoria de site usa HTML público real (HTTPS/título/meta/schema/CTA/mobile). Vitals exigem chave PageSpeed Insights.' },
-        ],
         history: analyses.slice(0, 20).map((a) => ({ id: a.id, businessId: a.businessId, kind: (a.payload as any)?.kind, createdAt: a.createdAt, businessName: (a.payload as any)?.businessName || '' })),
       });
     } catch (e) { fail(res, e, 'Erro ao carregar o Local Intelligence. Se as tabelas novas ainda não foram provisionadas, republicar o backend no AI Studio.'); }
@@ -166,14 +150,6 @@ export function registerIntelligenceRoutes(app: express.Express, deps: Deps) {
     try {
       const isDemo = scope(req);
       const businessId = numOrNull(req.body?.businessId);
-      const force = req.body?.force === true;
-      if (!force && businessId) {
-        const cached = await latestAnalysis(isDemo, businessId, 'audit');
-        if (cached && Date.now() - new Date(cached.createdAt).getTime() < INTELLIGENCE_LIMITS.cacheHours * 3600_000)
-          return res.json({ ...(cached.payload as object), cached: true, analysisId: cached.id });
-      }
-      if ((await usedToday(isDemo)) >= INTELLIGENCE_LIMITS.dailyAnalyses)
-        return res.status(429).json({ error: `Limite diário de análises (${INTELLIGENCE_LIMITS.dailyAnalyses}) atingido. Análises recentes continuam disponíveis no histórico.` });
 
       let business: any = null;
       if (businessId) { business = await getBusinessById(businessId); if (!business || business.isDemo !== isDemo) return res.status(404).json({ error: 'Empresa não encontrada.' }); }
@@ -242,12 +218,10 @@ export function registerIntelligenceRoutes(app: express.Express, deps: Deps) {
     } catch (e) { fail(res, e, 'Erro ao analisar a empresa.'); }
   });
 
-  // GeoGrid estimado (rotulado) com limites de consumo.
+  // GeoGrid por ponto geográfico.
   app.post('/api/intelligence/geogrid', deps.optionalAuthOrDemo, async (req: Req, res) => {
     try {
       const isDemo = scope(req);
-      if ((await usedToday(isDemo, 'geogrid')) >= INTELLIGENCE_LIMITS.dailyGeoGrids)
-        return res.status(429).json({ error: `Limite diário de GeoGrid (${INTELLIGENCE_LIMITS.dailyGeoGrids}) atingido para controlar consumo da Places API.` });
       const businessId = numOrNull(req.body?.businessId);
       let business: any = businessId ? await getBusinessById(businessId) : null;
       const placeId = str(req.body?.placeId, 300) || business?.googlePlaceId || '';
@@ -270,7 +244,7 @@ export function registerIntelligenceRoutes(app: express.Express, deps: Deps) {
       const payload = { businessName: place.name, businessId, keyword, size, radiusKm, center: place.location, points, indicators, analyzedAt: new Date().toISOString() };
       const saved = await saveAnalysis(isDemo, businessId, 'geogrid', payload as any);
       res.json({ ...payload, analysisId: saved.id, requestsUsed: points.length });
-    } catch (e) { fail(res, e, 'Erro ao gerar o GeoGrid estimado.'); }
+    } catch (e) { fail(res, e, 'Erro ao gerar o GeoGrid.'); }
   });
 
   // Ficha única: empresa + análises + conteúdos + propostas (CRM existente).

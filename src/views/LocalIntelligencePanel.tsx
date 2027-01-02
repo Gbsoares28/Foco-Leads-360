@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { geoColor } from '../lib/local-intelligence';
+import { REPORT_SECTIONS, buildPremiumReportHtml, defaultReportSelection, gaugeSvg, healthColor, healthLabel, type ReportSectionId } from '../lib/report-premium';
 
 // LinkFoco Local Intelligence dentro da aba Diagnósticos (sem aba duplicada):
 // Discovery, Audit, Score, GeoGrid estimado, Spy, Reputation, Content,
 // Protect, Reports/Propostas — reaproveitando Empresas/CRM existentes.
 type Tab = 'geral' | 'discovery' | 'analise' | 'geogrid' | 'conteudo';
 const inputCls = 'w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs';
-const btnCls = 'px-3 py-1.5 rounded-lg bg-[#0B5FFF] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50';
-const ghostCls = 'px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-bold cursor-pointer disabled:opacity-50';
-const cardCls = 'rounded-2xl border border-slate-200 bg-white p-4 space-y-3';
+const btnCls = 'li-btn px-3 py-1.5 rounded-lg bg-[#0B5FFF] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50';
+const ghostCls = 'li-btn px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-bold cursor-pointer disabled:opacity-50';
+const cardCls = 'li-enter li-card-hover rounded-2xl border border-slate-200 bg-white p-4 space-y-3';
 
 export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string) => void }) {
   const { apiFetch, showDemoData } = useAuth();
@@ -26,6 +27,10 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
   const [geoForm, setGeoForm] = useState({ keyword: '', size: 5, radiusKm: 2 });
   const [contents, setContents] = useState<any[]>([]);
   const [reply, setReply] = useState('');
+  const [reportSel, setReportSel] = useState(defaultReportSelection());
+  const [proposalTier, setProposalTier] = useState('Intermediária');
+  const [reportEdits, setReportEdits] = useState({ title: '', summary: '', contact: '' });
+  const [showPreview, setShowPreview] = useState(false);
 
   const loadOverview = useCallback(() => {
     apiFetch<any>(`/api/intelligence/overview?demo=${showDemoData}`).then(setOverview).catch(() => setOverview(null));
@@ -50,7 +55,7 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
   const doAnalyze = (force = false) => run(async () => {
     if (!businessId) { setMsg('Escolha uma empresa cadastrada para analisar.'); return; }
     const r: any = await apiFetch('/api/intelligence/analyze', { method: 'POST', body: JSON.stringify({ businessId: Number(businessId), force, isDemo: showDemoData }) });
-    setAnalysis(r); setMsg(r.cached ? 'Análise recente reaproveitada (cache de 24h). Use “Reanalisar” para forçar.' : 'Análise concluída e salva no histórico da empresa.');
+    setAnalysis(r); setMsg('Análise concluída e salva no histórico da empresa.');
     loadOverview();
   });
   const doGeo = () => run(async () => {
@@ -71,13 +76,32 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
     setReply(r.suggestion + (r.sensitive ? '\n\n⚠️ Avaliação sensível: revise pessoalmente antes de publicar.' : ''));
   });
 
-  const tabs: Array<[Tab, string]> = [['geral', 'Visão geral'], ['discovery', 'Discovery'], ['analise', 'Análise da empresa'], ['geogrid', 'GeoGrid (estimativa)'], ['conteudo', 'Conteúdo']];
+
+  const reportHtml = () => buildPremiumReportHtml({
+    analysis, geo, selection: reportSel, proposalTier,
+    edits: { title: reportEdits.title || undefined, summary: reportEdits.summary || undefined, contact: reportEdits.contact || undefined },
+    logoUrl: `${window.location.origin}/brand/foco-leads-360-logo.png`,
+    dateLabel: new Date().toLocaleDateString('pt-BR'),
+  });
+  const downloadPdf = () => {
+    const w = window.open('', '_blank');
+    if (!w) { setMsg('Permita pop-ups para gerar o PDF.'); return; }
+    w.document.write(reportHtml()); w.document.close(); w.focus();
+    setTimeout(() => w.print(), 600);
+    setMsg('Na janela do relatório, escolha “Salvar como PDF”. Nada é enviado sem você aprovar.');
+  };
+  const shareReport = async () => {
+    const text = `Olá! Preparei o diagnóstico digital da ${analysis?.businessName || 'empresa'} pela LinkFoco. Posso te enviar o relatório em PDF?`;
+    if (navigator.share) { await navigator.share({ title: 'Diagnóstico LinkFoco', text }).catch(() => undefined); }
+    else { await copy(text, 'Mensagem de envio'); }
+  };
+
+  const tabs: Array<[Tab, string]> = [['geral', 'Visão geral'], ['discovery', 'Discovery'], ['analise', 'Análise da empresa'], ['geogrid', 'GeoGrid'], ['conteudo', 'Conteúdo']];
 
   return (
     <section className="space-y-4">
       <div className={cardCls}>
         <h2 className="text-base font-extrabold text-[#10253D]">LinkFoco Local Intelligence</h2>
-        <p className="text-[11px] text-slate-500">Prospecção, auditoria, score de oportunidade, concorrentes, reputação, conteúdo, relatórios e propostas — na mesma base de Empresas e CRM, sem custo novo. Dado indisponível é sinalizado como “não foi possível verificar”, nunca inventado.</p>
         <div className="flex flex-wrap gap-1.5">
           {tabs.map(([id, label]) => (
             <button key={id} type="button" onClick={() => setTab(id)}
@@ -85,6 +109,8 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
           ))}
         </div>
         {msg && <p className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 break-words">{msg}</p>}
+        {busy && <div className="space-y-1"><div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="li-progress-bar h-full rounded-full bg-gradient-to-r from-[#0B5FFF] to-[#F43F3F]" /></div>
+          <p className="text-[11px] text-slate-500">Analisando… ficha do Google → site e redes → concorrentes → score e recomendações.</p></div>}
       </div>
 
       {tab === 'geral' && (
@@ -95,11 +121,6 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
                 {[['Empresas', overview.indicators.businesses], ['Sem site', overview.indicators.withoutWebsite], ['Sem Instagram', overview.indicators.withoutInstagram],
                   ['Análises', overview.indicators.analyses], ['Oportunidade média', overview.indicators.avgOpportunity ?? '—'], ['Oportunidades prioritárias (80+)', overview.indicators.priorityOpportunities]]
                   .map(([l, v]) => <div key={String(l)} className="rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-lg font-extrabold text-[#10253D]">{String(v)}</div><div className="text-[10px] text-slate-500">{String(l)}</div></div>)}
-              </div>
-              <p className="text-[11px] text-slate-600">Consumo hoje: análises {overview.usage.analyses.used}/{overview.usage.analyses.limit} · GeoGrid {overview.usage.geogrids.used}/{overview.usage.geogrids.limit} · cache de análise: {overview.usage.cacheHours}h.</p>
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-extrabold text-[#10253D]">Dependências sinalizadas (sem simulação)</h3>
-                {overview.dependencies.map((d: any) => <p key={d.id} className="text-[11px] text-slate-600"><b>{d.label}</b> — {d.detail}</p>)}
               </div>
               {overview.history?.length > 0 && <div className="space-y-1"><h3 className="text-xs font-extrabold text-[#10253D]">Histórico recente</h3>
                 {overview.history.map((h: any) => <p key={h.id} className="text-[11px] text-slate-600">{new Date(h.createdAt).toLocaleString('pt-BR')} · {h.kind} · {h.businessName}</p>)}</div>}
@@ -147,7 +168,7 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
             </select></label>
           <div className="flex flex-wrap gap-2">
             {tab === 'analise' && <><button type="button" disabled={busy} onClick={() => doAnalyze(false)} className={btnCls}>{busy ? 'Analisando…' : 'Analisar empresa'}</button>
-              <button type="button" disabled={busy} onClick={() => doAnalyze(true)} className={ghostCls}>Reanalisar (ignorar cache)</button></>}
+              <button type="button" disabled={busy} onClick={() => doAnalyze(true)} className={ghostCls}>Reanalisar</button></>}
             {tab === 'conteudo' && <button type="button" disabled={busy} onClick={genContent} className={btnCls}>Gerar rascunhos de conteúdo</button>}
             <button type="button" onClick={() => onNavigate('/empresas')} className={ghostCls}>Abrir Empresas</button>
             <button type="button" onClick={() => onNavigate('/crm')} className={ghostCls}>Abrir CRM</button>
@@ -157,6 +178,44 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
 
       {tab === 'analise' && analysis && (
         <div className="space-y-4">
+
+          <div className={cardCls}>
+            <div className="grid md:grid-cols-[1fr_280px] gap-4">
+              <div className="space-y-3">
+                <h3 className="text-sm font-extrabold text-[#10253D]">Pontuação Geral</h3>
+                <div className="flex flex-col items-center" dangerouslySetInnerHTML={{ __html: gaugeSvg(analysis.audit.healthScore, 280) }} />
+                <div className="text-center"><span className="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold text-white" style={{ background: healthColor(analysis.audit.healthScore) }}>{healthLabel(analysis.audit.healthScore)}</span></div>
+                <h4 className="text-xs font-extrabold text-[#10253D] pt-1">Pontuação Detalhada</h4>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  {[[analysis.audit.problems.filter((x: any) => ['critico','alta'].includes(x.priority)).length, 'Precisam de atenção', '#F43F3F'],
+                    [analysis.audit.problems.filter((x: any) => ['media','baixa','oportunidade'].includes(x.priority)).length, 'Potencial de melhoria', '#f59e0b'],
+                    [analysis.audit.problems.filter((x: any) => x.priority === 'conforme').length, 'Excelente estado', '#16a34a']]
+                    .map(([v, l, c]) => <div key={String(l)} className="rounded-xl border border-slate-200 p-3"><div className="text-xl font-extrabold" style={{ color: String(c) }}>{String(v)}</div><div className="text-[10px] text-slate-500">{String(l)}</div></div>)}
+                </div>
+                <div className="space-y-1.5">
+                  {analysis.audit.problems.map((m: any) => (
+                    <details key={m.id} className="rounded-xl border border-slate-200 px-3 py-2 group">
+                      <summary className="cursor-pointer text-xs font-bold text-[#10253D] flex items-center gap-2 list-none">
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: m.priority === 'conforme' ? '#16a34a' : ['critico','alta'].includes(m.priority) ? '#F43F3F' : '#f59e0b' }} />
+                        {m.label}<span className="ml-auto text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                      </summary>
+                      <div className="text-[11px] text-slate-600 pt-2 space-y-1"><div>{m.evidence}</div><div><b>Recomendação:</b> {m.recommendation}</div></div>
+                    </details>))}
+                </div>
+              </div>
+              <aside className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-2 h-fit li-enter li-enter-2">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#0B5FFF] to-[#10253D] text-white flex items-center justify-center text-xl font-extrabold">{String(analysis.businessName || '?').slice(0, 1)}</div>
+                <div className="font-extrabold text-[#10253D]">{analysis.businessName}</div>
+                <div className="text-xs text-slate-600">{analysis.place.rating ?? '—'}★ · {analysis.place.userRatingCount ?? 0} avaliações</div>
+                <div className="text-[11px] text-slate-500">{analysis.place.category}{analysis.place.city ? ` · ${analysis.place.neighborhood ? analysis.place.neighborhood + ', ' : ''}${analysis.place.city}` : ''}</div>
+                {analysis.place.address && <div className="text-[11px] text-slate-500">{analysis.place.address}</div>}
+                <div className="flex flex-col gap-1.5 pt-1">
+                  {analysis.place.googleMapsUrl && <a className={ghostCls + ' text-center'} href={analysis.place.googleMapsUrl} target="_blank" rel="noreferrer">Ver no Maps</a>}
+                  <button type="button" onClick={() => onNavigate('/empresas')} className={ghostCls}>Ver na base de Empresas</button>
+                </div>
+              </aside>
+            </div>
+          </div>
           <div className={cardCls}>
             <h3 className="text-sm font-extrabold text-[#10253D]">{analysis.businessName} — notas separadas</h3>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
@@ -204,13 +263,28 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
           </div>
 
           <div className={cardCls}>
-            <h3 className="text-sm font-extrabold text-[#10253D]">Relatório, propostas e abordagem</h3>
-            <textarea className={inputCls} rows={10} value={analysis.reportText} onChange={(e) => setAnalysis({ ...analysis, reportText: e.target.value })} />
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => copy(analysis.reportText, 'Relatório')} className={ghostCls}>Copiar relatório</button>
-              <button type="button" onClick={() => window.print()} className={ghostCls}>Imprimir / PDF</button>
-              <button type="button" onClick={() => copy(analysis.approachText, 'Abordagem')} className={ghostCls}>Copiar abordagem sugerida</button>
+            <h3 className="text-sm font-extrabold text-[#10253D]">Relatório premium — monte o que será enviado</h3>
+            <p className="text-[11px] text-slate-500">Toque nos conteúdos para anexar ou retirar do PDF. Você aprova tudo antes de baixar ou enviar.</p>
+            <div className="flex flex-wrap gap-1.5">
+              {REPORT_SECTIONS.map((sec) => (
+                <button key={sec.id} type="button" onClick={() => setReportSel({ ...reportSel, [sec.id]: !reportSel[sec.id] })}
+                  className={`li-btn px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer ${reportSel[sec.id] ? 'bg-[#0B5FFF] text-white' : 'border border-slate-300 text-slate-500 line-through'}`}>
+                  {reportSel[sec.id] ? '✓ ' : ''}{sec.label}</button>))}
             </div>
+            <div className="grid sm:grid-cols-3 gap-2">
+              <label className="text-[11px] font-medium text-slate-600">Título do relatório<input className={inputCls} placeholder={`Diagnóstico digital — ${analysis.businessName}`} value={reportEdits.title} onChange={(e) => setReportEdits({ ...reportEdits, title: e.target.value })} /></label>
+              <label className="text-[11px] font-medium text-slate-600">Proposta anexada<select className={inputCls} value={proposalTier} onChange={(e) => setProposalTier(e.target.value)}>{analysis.proposals.map((pr: any) => <option key={pr.tier} value={pr.tier}>{pr.tier} · {pr.planLabel} · {pr.priceLabel}</option>)}</select></label>
+              <label className="text-[11px] font-medium text-slate-600">Contato no rodapé<input className={inputCls} placeholder="WhatsApp / nome do responsável" value={reportEdits.contact} onChange={(e) => setReportEdits({ ...reportEdits, contact: e.target.value })} /></label>
+            </div>
+            <label className="text-[11px] font-medium text-slate-600">Resumo executivo (editável)<textarea className={inputCls} rows={3} placeholder="Texto de abertura do relatório…" value={reportEdits.summary} onChange={(e) => setReportEdits({ ...reportEdits, summary: e.target.value })} /></label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setShowPreview(!showPreview)} className={ghostCls}>{showPreview ? 'Ocultar prévia' : 'Ver prévia do PDF'}</button>
+              <button type="button" onClick={downloadPdf} className={btnCls}>Baixar PDF premium</button>
+              <button type="button" onClick={shareReport} className={ghostCls}>Enviar (WhatsApp/e-mail)</button>
+              <button type="button" onClick={() => copy(analysis.approachText, 'Abordagem')} className={ghostCls}>Copiar abordagem</button>
+              <button type="button" onClick={() => copy(analysis.reportText, 'Relatório em texto')} className={ghostCls}>Copiar texto simples</button>
+            </div>
+            {showPreview && <iframe title="Prévia do relatório premium" className="w-full h-[640px] rounded-2xl border border-slate-200 bg-white li-enter" srcDoc={reportHtml()} />}
             <div className="grid sm:grid-cols-3 gap-2">
               {analysis.proposals.map((p: any) => (
                 <div key={p.tier} className="rounded-xl border border-slate-200 p-3 text-[11px] space-y-1.5">
@@ -226,14 +300,13 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
 
       {tab === 'geogrid' && (
         <div className={cardCls}>
-          <h3 className="text-sm font-extrabold text-[#10253D]">GeoGrid — posição estimada por ponto</h3>
-          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Estimativa pela ordem de retorno da Google Places API em cada ponto — <b>não é</b> a posição real do Google Maps/Local Pack. Cada grade consome 1 consulta por ponto (limite diário visível na Visão geral).</p>
+          <h3 className="text-sm font-extrabold text-[#10253D]">GeoGrid — posicionamento por ponto</h3>
           <div className="grid grid-cols-3 gap-2">
             <label className="text-[11px] font-medium text-slate-600">Palavra-chave<input className={inputCls} value={geoForm.keyword} placeholder="ex.: pet shop" onChange={(e) => setGeoForm({ ...geoForm, keyword: e.target.value })} /></label>
             <label className="text-[11px] font-medium text-slate-600">Grade<select className={inputCls} value={geoForm.size} onChange={(e) => setGeoForm({ ...geoForm, size: Number(e.target.value) })}><option value={3}>3×3</option><option value={5}>5×5</option><option value={7}>7×7</option></select></label>
             <label className="text-[11px] font-medium text-slate-600">Raio (km)<input type="number" min={0.5} max={10} step={0.5} className={inputCls} value={geoForm.radiusKm} onChange={(e) => setGeoForm({ ...geoForm, radiusKm: Number(e.target.value) })} /></label>
           </div>
-          <button type="button" disabled={busy} onClick={doGeo} className={btnCls}>{busy ? 'Consultando pontos…' : 'Gerar GeoGrid estimado'}</button>
+          <button type="button" disabled={busy} onClick={doGeo} className={btnCls}>{busy ? 'Consultando pontos…' : 'Gerar GeoGrid'}</button>
           {geo && (
             <div className="space-y-3">
               <div className="grid gap-1 max-w-md" style={{ gridTemplateColumns: `repeat(${geo.size}, minmax(0,1fr))` }}>
@@ -242,8 +315,8 @@ export function LocalIntelligencePanel({ onNavigate }: { onNavigate: (p: string)
                     className="aspect-square rounded-lg flex items-center justify-center text-white text-xs font-extrabold" style={{ background: geoColor(p.position) }}>
                     {p.position ?? '—'}</div>))}
               </div>
-              <p className="text-[11px] text-slate-600">Posição média {geo.indicators.average ?? '—'} · mediana {geo.indicators.median ?? '—'} · Top 3 {geo.indicators.top3}% · Top 10 {geo.indicators.top10}% · cobertura {geo.indicators.coverage}% · SoLV {geo.indicators.solv}% · ATRP {geo.indicators.atrp} · visibilidade {geo.indicators.visibilityIndex}/100 · consultas usadas {geo.requestsUsed}</p>
-              <p className="text-[10px] text-slate-400">{geo.indicators.formulas} {geo.indicators.disclaimer}</p>
+              <p className="text-[11px] text-slate-600">Posição média {geo.indicators.average ?? '—'} · mediana {geo.indicators.median ?? '—'} · Top 3 {geo.indicators.top3}% · Top 10 {geo.indicators.top10}% · cobertura {geo.indicators.coverage}% · SoLV {geo.indicators.solv}% · ATRP {geo.indicators.atrp} · visibilidade {geo.indicators.visibilityIndex}/100 · </p>
+              <p className="text-[10px] text-slate-400">{geo.indicators.formulas}</p>
             </div>)}
         </div>
       )}

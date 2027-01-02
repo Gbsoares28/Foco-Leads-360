@@ -100,5 +100,28 @@ test('estrutura: tabelas no schema, rotas registradas, sem DDL em runtime', () =
   assert.doesNotMatch(actions, /CREATE TABLE|ALTER TABLE/);
   assert.match(actions, /\/api\/intelligence\/geogrid/);
   const panel = readFileSync(new URL('../src/views/LocalIntelligencePanel.tsx', import.meta.url), 'utf8');
-  assert.match(panel, /não é.*posição real|não é<\/b> a posição real/);
+  assert.doesNotMatch(panel, /Dependências sinalizadas/);
+});
+
+import { buildPremiumReportHtml, defaultReportSelection } from '../src/lib/report-premium.ts';
+
+test('relatório premium respeita seleções e traz logo/gauge', () => {
+  const analysis = { businessName: 'Pet Shop Exemplo', place: { rating: 4.8, userRatingCount: 120, category: 'Pet shop', city: 'Rio de Janeiro', neighborhood: 'Tijuca' },
+    audit: { healthScore: 62, problems: [{ id: 'a', label: 'Sem site próprio', priority: 'critico', evidence: 'Só Instagram.', recommendation: 'Publicar minisite.' }] },
+    opportunity: { score: 81, label: 'Oportunidade muito alta', criteria: [] }, competitors: [], services: [],
+    proposals: [{ tier: 'Intermediária', planLabel: 'Negócio', priceLabel: 'R$ 59,90/mês', annualLabel: 'R$ 599,00/ano', benefits: ['Minisite'] }] };
+  const sel = defaultReportSelection(); sel.proposta = false; sel.problemas = false;
+  const html = buildPremiumReportHtml({ analysis, selection: sel, proposalTier: 'Intermediária', logoUrl: 'https://linkfoco.vercel.app/brand/foco-leads-360-logo.png' });
+  assert.match(html, /foco-leads-360-logo\.png/);
+  assert.match(html, /Saúde digital da empresa/);
+  assert.doesNotMatch(html, /PROPOSTA INTERMEDIÁRIA/);
+  assert.doesNotMatch(html, /Sem site próprio/);
+  const full = buildPremiumReportHtml({ analysis, selection: defaultReportSelection(), proposalTier: 'Intermediária', logoUrl: 'x.png' });
+  assert.match(full, /PROPOSTA INTERMEDIÁRIA/);
+});
+test('sem tetos artificiais nem textos removidos na tela', () => {
+  const panel = readFileSync(new URL('../src/views/LocalIntelligencePanel.tsx', import.meta.url), 'utf8');
+  const actions = readFileSync(new URL('../src/db/intelligence-actions.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(panel, /Dependências sinalizadas|Consumo hoje|Estimativa pela ordem de retorno/);
+  assert.doesNotMatch(actions, /dailyAnalyses|dailyGeoGrids|Limite diário/);
 });
