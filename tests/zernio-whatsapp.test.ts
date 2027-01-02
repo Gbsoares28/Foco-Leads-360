@@ -39,7 +39,8 @@ test('zernio: envelope v2 vira mensagem do motor', () => {
 test('zernio: echo/própria, outra conta, adestramento e teste são ignorados', () => {
   assert.equal(parseZernioWebhook(inbound({ object: { direction: 'outgoing' } })).kind, 'ignore');
   assert.equal(parseZernioWebhook({ ...inbound(), type: 'message.sent' }).kind, 'ignore');
-  assert.equal(parseZernioWebhook(inbound(), { linkfocoAccountId: 'outra-conta' }).kind, 'ignore');
+  // accountId divergente, mas telefone da conta é o LinkFoco: aceita com aviso.
+  assert.equal(parseZernioWebhook(inbound(), { linkfocoAccountId: 'outra-conta' }).kind, 'inbound');
   assert.equal(parseZernioWebhook(inbound({ account: { username: '5521965107060' } })).kind, 'ignore');
   assert.equal(parseZernioWebhook(inbound({ object: { senderPhoneNumber: '5521966916592' }, body: {} })).kind, 'inbound'); // sender.phoneNumber manda
   const own = inbound(); (own.data.sender as Record<string, unknown>).phoneNumber = '5521966916592';
@@ -118,4 +119,20 @@ test('zernio: teste de conexão consulta conta Zernio, sem erro Meta; etapa 4 re
   assert.match(central, /ZERNIO_ACCOUNTS_URL/);
   assert.doesNotMatch(central, /Meta recusou a consulta/);
   assert.doesNotMatch(central, /código 190|HTTP 401/);
+});
+
+test('zernio: accountId divergente com telefone LinkFoco aceita com aviso; ignorado traz motivo', () => {
+  const r = parseZernioWebhook(inbound(), { linkfocoAccountId: 'id-copiado-errado' });
+  assert.equal(r.kind, 'inbound');
+  if (r.kind === 'inbound') assert.match(r.warning || '', /ZERNIO_LINKFOCO_ACCOUNT_ID/);
+  const outra = parseZernioWebhook(
+    inbound({ account: { id: 'outra', username: '5521988887777' }, object: { accountId: 'outra' } }),
+    { linkfocoAccountId: 'acc-linkfoco' },
+  );
+  assert.equal(outra.kind, 'ignore');
+  if (outra.kind === 'ignore') assert.equal(outra.accountId, 'outra');
+  const central = readFileSync(new URL('../src/db/central-pagamentos-whatsapp.ts', import.meta.url), 'utf8');
+  assert.match(central, /Webhook Zernio ignorado/);
+  assert.match(central, /Mensagem Zernio sem resposta da IA/);
+  assert.match(central, /Processa ANTES do 200/);
 });
