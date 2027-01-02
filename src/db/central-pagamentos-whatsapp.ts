@@ -760,22 +760,50 @@ export function registerCentralWebhookRoutes(app: express.Express, deps: Publish
       headers: req.headers as Record<string, string | string[] | undefined>,
     });
     if (!signature.ok) return res.status(403).json({ error: signature.reason });
-    res.status(200).json({ received: true });
+    // Processa ANTES do 200: responder primeiro e processar depois pode
+    // perder o evento se o ambiente encerrar a requisição. Reentrega por
+    // demora é deduplicada pelo wamid. Todo ignorado/erro vira evento
+    // visível na Central, nunca silêncio.
     try {
       const parsed = parseZernioWebhook((req.body || {}) as Record<string, unknown>, {
         linkfocoAccountId: process.env.ZERNIO_LINKFOCO_ACCOUNT_ID?.trim() || '',
       });
-      if (parsed.kind === 'ignore') return;
+      if (parsed.kind === 'ignore') {
+        await logCentralEvent({
+          isDemo: false, businessId: null, agentKey: 'monique', stage: 'atendimento',
+          action: 'Webhook Zernio ignorado',
+          result: `${parsed.reason}${parsed.from ? ` Remetente: ${parsed.from}.` : ''}${parsed.accountId ? ` Conta: ${parsed.accountId}.` : ''}`,
+        }).catch(() => undefined);
+        return res.status(200).json({ received: true, ignored: true, reason: parsed.reason });
+      }
       const m = parsed.message;
-      await handleWhatsAppInbound(false, {
+      if (parsed.warning) {
+        await logCentralEvent({
+          isDemo: false, businessId: null, agentKey: 'monique', stage: 'atendimento',
+          action: 'Webhook Zernio aceito com aviso', result: parsed.warning,
+        }).catch(() => undefined);
+      }
+      const result = await handleWhatsAppInbound(false, {
         wamid: m.messageId, from: m.from, text: m.text, type: m.type,
         contactName: m.contactName, channel: 'zernio',
         zernioConversationId: m.conversationId, zernioAccountId: m.accountId,
-      }).catch((error) => {
-        console.error('zernio inbound', deps.safeServerError(error, 'erro'));
       });
+      if (!result.handled) {
+        await logCentralEvent({
+          isDemo: false, businessId: null, agentKey: 'monique', stage: 'atendimento',
+          action: 'Mensagem Zernio sem resposta da IA',
+          result: `${m.from}: "${m.text.slice(0, 160)}" — ${result.reason}`,
+        }).catch(() => undefined);
+      }
+      return res.status(200).json({ received: true, handled: result.handled, reason: result.reason });
     } catch (error) {
       console.error('webhook zernio', deps.safeServerError(error, 'erro'));
+      await logCentralEvent({
+        isDemo: false, businessId: null, agentKey: 'monique', stage: 'atendimento',
+        action: 'Erro no webhook Zernio',
+        result: deps.safeServerError(error, 'Erro interno ao processar a mensagem recebida.'),
+      }).catch(() => undefined);
+      return res.status(200).json({ received: true, handled: false });
     }
   });
 }
