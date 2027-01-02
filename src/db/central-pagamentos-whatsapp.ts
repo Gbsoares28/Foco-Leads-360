@@ -771,7 +771,8 @@ export function registerCentralWebhookRoutes(app: express.Express, deps: Publish
       if (parsed.kind === 'ignore') {
         await logCentralEvent({
           isDemo: false, businessId: null, agentKey: 'monique', stage: 'atendimento',
-          action: 'Webhook Zernio ignorado',
+          // IDs no título: visíveis na lista da Central sem abrir o detalhe.
+          action: `Webhook Zernio ignorado${parsed.accountIds?.length ? ` · conta ${parsed.accountIds.join(', ')}` : parsed.accountId ? ` · conta ${parsed.accountId}` : ''}${parsed.accountPhone ? ` · tel ${parsed.accountPhone}` : ''}`,
           result: `${parsed.reason}${parsed.from ? ` Remetente: ${parsed.from}.` : ''}${parsed.accountIds?.length ? ` IDs de conta recebidos: ${parsed.accountIds.join(', ')}.` : parsed.accountId ? ` Conta: ${parsed.accountId}.` : ''}${parsed.accountPhone ? ` Telefone da conta: ${parsed.accountPhone}.` : ''}`,
         }).catch(() => undefined);
         return res.status(200).json({ received: true, ignored: true, reason: parsed.reason });

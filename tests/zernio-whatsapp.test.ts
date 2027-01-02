@@ -166,3 +166,38 @@ test('zernio: accountId em qualquer campo documentado; username é nome', () => 
     assert.equal(outra.accountPhone, '5521988887777');
   }
 });
+
+test('zernio: payload real 2027-01-02 aceita pelo username, qualquer Secret', () => {
+  // Fato real: account.id/account.accountId = 6b388cafc322441c408f62aa,
+  // account.username = +55 21 96691-6592, profileId diferente. Mesmo com
+  // Secret divergente (ou phoneNumber divergente escondendo o username),
+  // o telefone da conta manda.
+  const real = {
+    id: 'evt_real', type: 'message.received', apiVersion: 2,
+    data: {
+      object: {
+        id: 'wamid.real', conversationId: 'conv-real', platform: 'whatsapp',
+        direction: 'incoming', message: 'Oi', profileId: 'perfil-diferente',
+      },
+      sender: { id: 's-real', name: 'Cliente', phoneNumber: '5521999990000' },
+      conversation: { id: 'conv-real', participantId: '5521999990000' },
+      account: {
+        id: '6b388cafc322441c408f62aa', accountId: '6b388cafc322441c408f62aa',
+        platform: 'whatsapp', username: '+55 21 96691-6592',
+        phoneNumber: '15556635076', profileId: 'perfil-diferente',
+      },
+    },
+  };
+  for (const secret of ['6b388cafc322441c408f62aa', 'outro-id-qualquer', '']) {
+    const r = parseZernioWebhook(real, { linkfocoAccountId: secret });
+    assert.equal(r.kind, 'inbound', `secret=${secret || 'vazio'}`);
+  }
+  // Trava do adestramento continua: username do adestramento ignora.
+  const adestramento = structuredClone(real);
+  adestramento.data.account.username = '+55 21 96510-7060';
+  adestramento.data.account.phoneNumber = '5521965107060';
+  assert.equal(parseZernioWebhook(adestramento, { linkfocoAccountId: '6b388cafc322441c408f62aa' }).kind, 'ignore');
+  // IDs no título do evento ignorado, visíveis na lista da Central.
+  const central = readFileSync(new URL('../src/db/central-pagamentos-whatsapp.ts', import.meta.url), 'utf8');
+  assert.match(central, /Webhook Zernio ignorado\$\{parsed\.accountIds/);
+});
