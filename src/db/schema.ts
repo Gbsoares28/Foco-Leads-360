@@ -244,7 +244,7 @@ export const operatorSettings = pgTable('operator_settings', {
     .unique(),
   operatorName: text('operator_name').default(''),
   operatorCity: text('operator_city').default(''),
-  sitePriceLabel: text('site_price_label').default('R$ 97/mês'),
+  sitePriceLabel: text('site_price_label').default('planos a partir de R$ 34,90/mês'),
   platePriceLabel: text('plate_price_label').default('R$ 79,00'),
   baseDomain: text('base_domain').default('focoleads360.com.br'),
   whatsappConnected: boolean('whatsapp_connected').notNull().default(false),

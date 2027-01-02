@@ -93,7 +93,7 @@ export function CrmPipelineView({ onNavigate }: { onNavigate: (path: string) => 
   const [settings, setSettings] = useState<OperatorSettings>({
     operatorName: '',
     operatorCity: '',
-    sitePriceLabel: 'R$ 97/mês',
+    sitePriceLabel: 'planos a partir de R$ 34,90/mês',
     platePriceLabel: 'R$ 79,00',
     baseDomain: 'linkfoco.com.br',
     whatsappConnected: false,

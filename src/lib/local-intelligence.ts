@@ -2,7 +2,7 @@
 // Reaproveita google-health (saúde da ficha) e plans (catálogo/valores reais).
 // Regra de ouro: dado indisponível = "nao_verificavel", nunca ausência inventada.
 import { analyzeGoogleHealth, type GoogleHealthInput, type GoogleHealthItem } from './google-health.ts';
-import { PLANS } from './plans.ts';
+import { PLANS, formatBRLFromCents, planQuote } from './plans.ts';
 
 export const clamp100 = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 export const norm = (s?: string | null) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -298,11 +298,11 @@ export interface ReportInput {
   confidence: number; problems: AuditProblem[]; services: ReturnType<typeof recommendServices>;
   competitors?: CompetitorRow[]; geoDisclaimer?: string;
 }
-export const PLAN_SALES = [
-  { pixLabel: 'R$ 33,16/mês no Pix (5% OFF)', benefits: ['1 página comercial, até 10 blocos', 'Botões de WhatsApp, rota, horário e redes sociais', 'Avaliação no Google, Pix e Wi-Fi incluídos', 'QR Code estático pronto para impressão', 'Hospedagem, SSL e manutenção técnica incluídos', 'Assinatura discreta LinkFoco'] },
-  { pixLabel: 'R$ 56,91/mês no Pix (5% OFF)', benefits: ['1 página comercial, até 20 blocos', 'Catálogo com até 10 produtos ou serviços, com pedido no WhatsApp', 'Formulário de contato e sem assinatura LinkFoco no rodapé', '2 QR Codes dinâmicos ativos incluídos', '1 solicitação simples de edição por mês pela equipe', 'Hospedagem, SSL e manutenção técnica incluídos'] },
-  { pixLabel: 'R$ 94,91/mês no Pix (5% OFF)', benefits: ['1 página comercial, até 35 blocos', 'Catálogo com até 30 produtos ou serviços, com pedido no WhatsApp', 'Formulário de contato e sem assinatura LinkFoco no rodapé', '5 QR Codes dinâmicos ativos incluídos', '3 solicitações simples de edição por mês pela equipe', 'Hospedagem, SSL e manutenção técnica incluídos'] },
-];
+// Catálogo oficial de vendas vem de plans.ts (fonte única do Sprint 1).
+export const PLAN_SALES = PLANS.map((plan) => ({
+  pixLabel: `${formatBRLFromCents(planQuote(plan.id).monthlyPixCents)}/mês no Pix (5% OFF)`,
+  benefits: plan.sales.salesBenefits,
+}));
 export function buildReportText(r: ReportInput): string {
   const lines = [
     `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco 🙂`,
@@ -316,7 +316,7 @@ export function buildReportText(r: ReportInput): string {
     ...r.services.map((s) => `${s.service}, no plano ${s.plan} por ${s.priceLabel}. Resolve: ${s.problem}.`),
   ];
   if (r.competitors?.length) lines.push('', 'Olhando os concorrentes da região:', ...r.competitors.map((c) => `${c.name}: nota ${c.rating ?? 'sem nota'}, ${c.reviews ?? 0} avaliações, site ${c.hasWebsite ? 'sim' : 'não'}.`));
-  lines.push('', 'Os planos da LinkFoco começam em R$ 34,90 por mês, com 5% de desconto no Pix ou até 12x no cartão. Hospedagem, SSL e manutenção técnica já estão incluídos.',
+  lines.push('', 'Os planos da LinkFoco começam em R$ 34,90 por mês, com 5% de desconto no Pix ou até 12x no cartão, com juros da operadora. Hospedagem, SSL e manutenção técnica já estão incluídos.',
     '', 'Posso montar uma prévia sem compromisso pra você ver como ficaria?',
     '', 'Gabriel Soares, LinkFoco, um produto da Feed em Foco 360. WhatsApp (21) 96691-6592, @feedemfoco360.');
   return lines.join('\n');
@@ -330,7 +330,7 @@ export function buildProposals(r: ReportInput) {
     text: [
       `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco 🙂`,
       '',
-      `Montei a proposta ${['Essencial', 'Intermediária', 'Completa'][i]} pra ${r.businessName}, no plano ${plan.label} por ${plan.priceLabel} por mês (${PLAN_SALES[i].pixLabel}, ou até 12x no cartão). No anual sai por 10 meses.`,
+      `Montei a proposta ${['Essencial', 'Intermediária', 'Completa'][i]} pra ${r.businessName}, no plano ${plan.label} por ${plan.priceLabel} por mês (${PLAN_SALES[i].pixLabel}, ou até 12x no cartão com juros da operadora). No anual sai por 10 meses.`,
       `No diagnóstico, a saúde digital ficou em ${r.healthScore} de 100. Os pontos que mais pesam hoje: ${r.problems.filter((p) => ['critico', 'alta'].includes(p.priority)).slice(0, 3).map((p) => p.label.toLowerCase()).join(', ') || 'oportunidades de melhoria que identifiquei na análise'}.`,
       `Nesse plano entra: ${PLAN_SALES[i].benefits.join('; ')}.`,
       'Se fizer sentido pra você, eu já monto uma prévia sem compromisso pra você ver como ficaria antes de decidir.',

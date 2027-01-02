@@ -3,7 +3,7 @@
 // cobranças, reuniões e notificações seguem as regras do brief do Gabriel.
 // Notificação ao dono: SOMENTE reunião confirmada que exija a participação
 // dele (e mudanças/cancelamentos dela). Todo o resto fica na central.
-import { PLANS, normalizePlanId, type PlanId } from './plans.ts';
+import { PLANS, normalizePlanId, planCatalogText, type PlanId } from './plans.ts';
 
 export type AgentKey =
   | 'arthur' | 'aurora' | 'monique' | 'ana-clara'
@@ -307,10 +307,10 @@ export interface CommercialSheet {
 }
 
 export const DEFAULT_COMMERCIAL_SHEET: CommercialSheet = {
-  plansText: PLANS.map((p) => `${p.label}: R$ ${(p.priceCents / 100).toFixed(2).replace('.', ',')}/mês ou R$ ${(p.priceCents * 10 / 100).toFixed(2).replace('.', ',')}/ano (anual = 10 meses)`).join(' · '),
+  plansText: planCatalogText(),
   deadlines: 'Prévia privada para aprovação antes da publicação; publicação após aceite, versão aprovada e pagamento confirmado.',
   scope: 'Página LinkFoco com WhatsApp, serviços, fotos/vídeos, avaliações, horários, localização e QR Code, conforme o plano.',
-  conditions: 'Pix com 5% de desconto e cartão em até 12x pela InfinitePay (condições da página comercial). Renovação mensal ou anual conforme o plano aceito.',
+  conditions: 'Pix com 5% de desconto, anual por 10 meses com Pix cumulativo e cartão em até 12x com juros da operadora, calculados no checkout. Renovação mensal ou anual conforme o plano aceito.',
 };
 
 export const PIPELINE_STAGES = [
