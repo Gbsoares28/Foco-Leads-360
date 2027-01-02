@@ -154,7 +154,7 @@ test('textos humanos: sem travessao, sem frase excluida, precos do site', () => 
     assert.ok(!t.includes('—'), t);
     assert.ok(!t.includes('Posso te mostrar como ficaria a ficha atualizada'), t);
   }
-  assert.match(texts[1], /Oi, tudo bem\? Aqui é o Gabriel Soares, de Rio de Janeiro/);
+  assert.match(texts[1], /Oi, tudo bem\? Aqui é o Gabriel, da LinkFoco/);
   assert.match(texts[1], /Posso montar uma prévia sem compromisso pra você ver como ficaria\?/);
   const proposals = buildProposals(sampleReportInput);
   assert.equal(proposals[0].pixLabel, 'R$ 33,16/mês no Pix (5% OFF)');

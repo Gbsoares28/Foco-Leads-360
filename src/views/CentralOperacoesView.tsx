@@ -1,11 +1,12 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, Building2, CalendarClock, CheckCircle2, List, Pause, Play, Plug, RefreshCw, Send, Users, X } from 'lucide-react';
+import { AlertTriangle, Bell, Building2, CalendarClock, CheckCircle2, List, Pause, Play, Plug, RefreshCw, Send, Users, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   AGENT_STATUS_LABELS, CONTRACT_STATUS_LABELS, STAGE_LABELS,
   deriveContractStatus, formatBRL, isInRenewalQueue, type AgentStatus,
 } from '../lib/central-operacoes';
 import { PLANS } from '../lib/plans';
+import { daysUntilDue, isRenewalAlert, renewalChargeScript, renewalDueLabel, whatsappChargeUrl } from '../lib/renovacao-alerta';
 import { EscritorioVivo } from '../components/EscritorioVivo';
 
 // Cena 3D (Three.js) carregada sob demanda para não pesar o painel;
@@ -49,6 +50,7 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [forms, setForms] = useState<Record<string, string>>({});
+  const [copiedScript, setCopiedScript] = useState<number | null>(null);
   const set = (k: string, v: string) => setForms((f) => ({ ...f, [k]: v }));
 
   const load = useCallback(async () => {
@@ -97,6 +99,8 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
     ...c, derived: deriveContractStatus(c as never, now, renewalLeadDays),
     inQueue: isInRenewalQueue(c as never, now, renewalLeadDays),
   })).sort((a: Rec, b: Rec) => String(a.nextDueAt || '9999').localeCompare(String(b.nextDueAt || '9999'))), [state, renewalLeadDays]);
+
+  const renewalAlerts = renewals.filter((c) => isRenewalAlert(c, now, renewalLeadDays));
 
   if (loading && !state) return <div className="p-8 text-sm text-slate-600">Carregando a Central de Operações…</div>;
 
@@ -393,6 +397,56 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
         </div>
         <span className="rounded-full bg-amber-100 text-amber-900 text-xs font-bold px-3 py-1.5">{renewals.filter((r) => r.inQueue).length} na fila de renovação</span>
       </div>
+      {renewalAlerts.length > 0 && (
+        <div className="mt-4 space-y-3">
+          {renewalAlerts.map((c) => {
+            const days = daysUntilDue(c.nextDueAt, now);
+            const openOrder = (state?.orders || []).find((o) => Number(o.contractId) === c.id && o.status === 'pendente');
+            const script = forms[`renov-script-${c.id}`] ?? renewalChargeScript(c, { checkoutUrl: openOrder?.checkoutUrl || null, now });
+            const waUrl = whatsappChargeUrl(c, script);
+            const overdue = days != null && days < 0;
+            return (
+              <div key={`alerta-${c.id}`} className={`rounded-2xl border p-4 ${overdue ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50'}`}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <p className={`font-bold flex items-center gap-2 ${overdue ? 'text-red-800' : 'text-amber-900'}`}>
+                    <AlertTriangle className="w-4 h-4" />
+                    {overdue ? 'Renovação vencida' : 'Renovação chegando'}: {c.businessName}
+                  </p>
+                  <span className={`rounded-full text-[11px] font-bold px-2.5 py-1 ${overdue ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'}`}>{renewalDueLabel(days)}</span>
+                </div>
+                <p className="text-sm text-slate-700 mt-1">
+                  Plano {c.planLabel} · {c.periodicity} · {formatBRL(Number(c.amountCents))} · vencimento {fmtDate(c.nextDueAt)}
+                  {c.contact ? ` · contato ${c.contact}` : ''}
+                </p>
+                <label className="block mt-3 text-xs font-semibold text-slate-600">Sugestão de abordagem no WhatsApp (revise antes de enviar)
+                  <textarea className={inputCls + ' mt-1 min-h-[150px]'} value={script}
+                    onChange={(e) => set(`renov-script-${c.id}`, e.target.value)} />
+                </label>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {!openOrder && (
+                    <button className={btnCls} disabled={busy} onClick={() => act({ action: 'preparar-cobranca', contractId: c.id })}>
+                      Emitir nova cobrança (Priscila)
+                    </button>
+                  )}
+                  {openOrder?.checkoutUrl && (
+                    <a className={btnCls} href={openOrder.checkoutUrl} target="_blank" rel="noopener noreferrer">Abrir checkout InfinitePay</a>
+                  )}
+                  {waUrl ? (
+                    <a className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700" href={waUrl} target="_blank" rel="noopener noreferrer">
+                      <Send className="w-3.5 h-3.5" /> Abrir WhatsApp preenchido
+                    </a>
+                  ) : (
+                    <span className="text-xs text-slate-500 self-center">Sem telefone de contato cadastrado para abrir o WhatsApp.</span>
+                  )}
+                  <button className={ghostCls} onClick={() => { navigator.clipboard?.writeText(script); setCopiedScript(c.id); setTimeout(() => setCopiedScript(null), 1800); }}>
+                    {copiedScript === c.id ? 'Script copiado' : 'Copiar script'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <table className="w-full text-sm mt-4 min-w-[820px]">
         <thead><tr className="text-left text-xs text-slate-500 border-b border-slate-200">
           <th className="py-2 pr-2">Empresa</th><th className="pr-2">Contato</th><th className="pr-2">Plano</th>
@@ -638,6 +692,15 @@ export function CentralOperacoesView({ initialTab = 'escritorio' }: { initialTab
         ))}
         {newNotifications.length > 0 && <span className="rounded-full bg-amber-100 text-amber-900 px-3 py-2 text-xs font-bold flex items-center gap-1"><Bell className="w-3.5 h-3.5" /> {newNotifications.length} reunião(ões) com você</span>}
       </div>
+      {tab !== 'renovacoes' && renewalAlerts.length > 0 && (
+        <button onClick={() => setTab('renovacoes')}
+          className="mt-4 w-full text-left rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm p-3.5 cursor-pointer flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span><strong>{renewalAlerts.length} {renewalAlerts.length === 1 ? 'renovação chegando' : 'renovações chegando'}:</strong>{' '}
+          {renewalAlerts.map((c) => `${c.businessName} (${renewalDueLabel(daysUntilDue(c.nextDueAt, now))})`).join(' · ')}.
+          Toque para emitir a cobrança e ver o script de WhatsApp pronto.</span>
+        </button>
+      )}
       {error && <div className="mt-4 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-sm p-3.5">{error}</div>}
       {notice && <div className="mt-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm p-3.5">{notice}</div>}
       <div className="mt-4">

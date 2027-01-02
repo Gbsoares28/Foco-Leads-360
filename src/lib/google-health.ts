@@ -348,7 +348,7 @@ export function buildGoogleHealthReportText(params: {
 }): string {
   const selected = params.items.filter((i) => params.selectedIds.includes(i.id));
   const lines: string[] = [];
-  lines.push('Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro 🙂');
+  lines.push('Oi, tudo bem? Aqui é o Gabriel, da LinkFoco 🙂');
   lines.push('');
   lines.push(`Dei uma olhada na ficha da ${params.businessName} no Google e preparei um diagnóstico rápido pra você. Hoje a saúde da ficha está em ${params.score} de 100 (${params.gradeLabel.toLowerCase()}).`);
   if (selected.length > 0) {

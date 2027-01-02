@@ -80,7 +80,7 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   const proposal = (a.proposals || []).find((p: any) => p.tier === input.proposalTier) || (a.proposals || [])[1] || (a.proposals || [])[0];
   const title = semTravessao(input.edits?.title) || `Diagnóstico digital da ${businessName}`;
   const summary = semTravessao(input.edits?.summary) ||
-    `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro. Dei uma olhada na presença digital da ${businessName} e preparei este diagnóstico com o que já está funcionando, o que vale ajustar e o caminho mais simples para transformar quem encontra vocês na internet em cliente no WhatsApp.`;
+    `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco. Dei uma olhada na presença digital da ${businessName} e preparei este diagnóstico com o que já está funcionando, o que vale ajustar e o caminho mais simples para transformar quem encontra vocês na internet em cliente no WhatsApp.`;
   const waUrl = whatsappReturnUrl(businessName);
 
   const pages: Page[] = [];
@@ -89,7 +89,7 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   let y = MARGIN; // distância do topo
 
   const footer = (p: Page) => {
-    const fy = PAGE_H - 30;
+    const fy = 30;
     p.ops.push(`${rgb(BORDER)} RG 0.7 w ${MARGIN} ${fy + 14} m ${PAGE_W - MARGIN} ${fy + 14} l S`);
     p.ops.push(`BT /F1 8 Tf ${rgb(SLATE)} rg ${MARGIN} ${fy} Td (${pdfText(`LinkFoco, um produto da Feed em Foco 360 · ${LINKFOCO_CONTACT.instagram}`)}) Tj ET`);
     const right = `Gabriel · ${LINKFOCO_CONTACT.phoneLabel}`;
@@ -131,8 +131,16 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
       y += size * leading;
     }
   };
+  // Desenha em posicao fixa (dentro de cartao ja reservado) e devolve a altura usada.
+  const paragraphAt = (value: unknown, x: number, top: number, width: number, size = 10.5, color = SLATE, bold = false, leading = 1.45) => {
+    const lines = wrap(value, width, size, bold);
+    lines.forEach((line, i) => text(line, x, top + i * size * leading, size, bold, color));
+    return lines.length * size * leading;
+  };
+  const paragraphHeight = (value: unknown, width: number, size = 10.5, bold = false, leading = 1.45) =>
+    wrap(value, width, size, bold).length * size * leading;
   const heading = (value: string) => {
-    ensure(30);
+    ensure(64);
     rect(MARGIN, y + 2, 5, 17, RED, null, 2);
     text(value, MARGIN + 13, y, 14, true, NAVY);
     y += 28;
@@ -152,39 +160,49 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
     });
     y += 70;
   };
-  const whatsappButton = (label = 'Falar no WhatsApp') => {
-    ensure(58);
+  const whatsappButtonAt = (top: number, label = 'Falar no WhatsApp') => {
     const w = 250;
     const x = MARGIN + (CONTENT_W - w) / 2;
-    rect(x, y, w, 42, GREEN, null, 21);
-    text(label, x + w / 2 - label.length * 3.4, y + 12, 12.5, true, [1, 1, 1]);
-    page.annots.push({ rect: [x, PAGE_H - y - 42, x + w, PAGE_H - y], url: waUrl });
+    rect(x, top, w, 42, GREEN, null, 21);
+    text(label, x + w / 2 - label.length * 3.4, top + 12, 12.5, true, [1, 1, 1]);
+    page.annots.push({ rect: [x, PAGE_H - top - 42, x + w, PAGE_H - top], url: waUrl });
+  };
+  const whatsappButton = (label = 'Falar no WhatsApp') => {
+    ensure(84);
+    whatsappButtonAt(y, label);
     y += 54;
-    const phoneLine = `Gabriel Soares · ${LINKFOCO_CONTACT.phoneLabel} · ${LINKFOCO_CONTACT.instagram}`;
+    const phoneLine = `Gabriel · LinkFoco · ${LINKFOCO_CONTACT.phoneLabel} · ${LINKFOCO_CONTACT.instagram}`;
     text(phoneLine, MARGIN + CONTENT_W / 2 - phoneLine.length * 2.5, y, 9.5, false, SLATE);
     y += 20;
   };
 
-  // Capa
+  // Capa: altura calculada pelo conteudo, logo oficial proporcional,
+  // titulo inteiro dentro da faixa (nada cortado entre cores).
   if (sel.capa) {
-    rect(MARGIN, y, CONTENT_W, 196, NAVY, null, 18);
-    rect(MARGIN, y + 128, CONTENT_W, 68, BLUE, null, 0);
-    rect(MARGIN + 24, y + 22, 196, 62, [1, 1, 1], null, 12);
-    if (input.logoJpeg) {
-      const ih = 50;
-      const iw = Math.min(180, ih * (input.logoJpeg.width / Math.max(1, input.logoJpeg.height)));
-      page.ops.push(`q ${iw.toFixed(1)} 0 0 ${ih} ${(MARGIN + 32).toFixed(1)} ${(PAGE_H - y - 22 - 56).toFixed(1)} cm /Logo Do Q`);
-    } else {
-      text('Link', MARGIN + 40, y + 38, 24, true, BLUE);
-      text('Foco', MARGIN + 92, y + 38, 24, true, RED);
-      text('Um produto da Feed em Foco 360', MARGIN + 40, y + 64, 8, false, SLATE);
-    }
-    const titleLines = wrap(title, CONTENT_W - 48, 22, true).slice(0, 2);
-    titleLines.forEach((line, i) => text(line, MARGIN + 24, y + 96 + i * 27, 22, true, [1, 1, 1]));
+    const titleSize = title.length > 52 ? 19 : 22;
+    const titleLines = wrap(title, CONTENT_W - 48, titleSize, true).slice(0, 3);
     const sub = [place.category, [place.neighborhood, place.city].filter(Boolean).join(', '), input.dateLabel].filter(Boolean).join(' · ');
-    text(sub, MARGIN + 24, y + 96 + titleLines.length * 27 + 4, 10, false, [0.85, 0.9, 1]);
-    rect(MARGIN + 24, y + 178, 64, 5, RED, null, 2);
-    y += 214;
+    const logoH = 44;
+    const logoW = input.logoJpeg
+      ? Math.min(190, logoH * (input.logoJpeg.width / Math.max(1, input.logoJpeg.height)))
+      : 168;
+    const coverH = 24 + (logoH + 16) + 18 + titleLines.length * (titleSize + 6) + (sub ? 22 : 6) + 20;
+    ensure(coverH + 18);
+    const top = y;
+    rect(MARGIN, top, CONTENT_W, coverH, NAVY, null, 18);
+    rect(MARGIN + 24, top + 24, logoW + 24, logoH + 16, [1, 1, 1], null, 12);
+    if (input.logoJpeg) {
+      page.ops.push(`q ${logoW.toFixed(1)} 0 0 ${logoH} ${(MARGIN + 36).toFixed(1)} ${(PAGE_H - top - 24 - 8 - logoH).toFixed(1)} cm /Logo Do Q`);
+    } else {
+      text('Link', MARGIN + 40, top + 38, 24, true, BLUE);
+      text('Foco', MARGIN + 92, top + 38, 24, true, RED);
+      text('Um produto da Feed em Foco 360', MARGIN + 40, top + 64, 8, false, SLATE);
+    }
+    let ty = top + 24 + logoH + 16 + 18;
+    titleLines.forEach((line) => { text(line, MARGIN + 24, ty, titleSize, true, [1, 1, 1]); ty += titleSize + 6; });
+    if (sub) { text(sub, MARGIN + 24, ty + 2, 10, false, [0.85, 0.9, 1]); ty += 22; }
+    rect(MARGIN + 24, ty + 2, 64, 5, RED, null, 2);
+    y = top + coverH + 18;
   } else {
     heading(title);
   }
@@ -245,6 +263,12 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
       const body = `${semTravessao(p.evidence)} Como resolvemos: ${semTravessao(p.recommendation)}`;
       const lines = wrap(body, CONTENT_W - 28, 10);
       const h = 30 + lines.length * 14.5;
+      if (h > PAGE_H - 140) {
+        paragraph(semTravessao(p.label), MARGIN, CONTENT_W, 11, NAVY, true);
+        paragraph(body, MARGIN, CONTENT_W, 10, SLATE);
+        y += 8;
+        continue;
+      }
       ensure(h + 10);
       rect(MARGIN, y, CONTENT_W, h, [1, 1, 1], BORDER, 10);
       rect(MARGIN, y, 5, h, ['critico', 'alta'].includes(p.priority) ? RED : AMBER, null, 2);
@@ -294,21 +318,27 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   if (sel.proposta && proposal) {
     heading('Proposta');
     const benefits: string[] = proposal.benefits || [];
-    const h = 118 + benefits.length * 17;
-    ensure(Math.min(h, 300));
-    rect(MARGIN, y, CONTENT_W, h, LIGHT, BLUE, 14);
-    text(`PROPOSTA ${String(proposal.tier).toUpperCase()}`, MARGIN + 20, y + 14, 10, true, RED);
-    text(`Plano ${semTravessao(proposal.planLabel)} por ${semTravessao(proposal.priceLabel)}`, MARGIN + 20, y + 34, 17, true, NAVY);
-    paragraph(`${semTravessao(proposal.pixLabel || '')}${proposal.pixLabel ? ' · ' : ''}ou ${semTravessao(proposal.annualLabel)}. Hospedagem, SSL e manutenção técnica já estão incluídos.`, MARGIN + 20, CONTENT_W - 40, 10, SLATE);
-    y += 6;
-    for (const b of benefits) {
-      ensure(18);
-      text('•', MARGIN + 22, y, 10, true, BLUE);
-      const lines = wrap(b, CONTENT_W - 66, 10.5);
-      lines.forEach((line, i) => text(line, MARGIN + 38, y + i * 15, 10.5, false, SLATE));
-      y += Math.max(17, lines.length * 15);
-    }
-    y += 22;
+    const planTitle = `Plano ${semTravessao(proposal.planLabel)} por ${semTravessao(proposal.priceLabel)}`;
+    const priceText = `${semTravessao(proposal.pixLabel || '')}${proposal.pixLabel ? ' · ' : ''}ou ${semTravessao(proposal.annualLabel)}. Hospedagem, SSL e manutenção técnica já estão incluídos.`;
+    const titleH = paragraphHeight(planTitle, CONTENT_W - 40, 17, true, 1.25);
+    const priceH = paragraphHeight(priceText, CONTENT_W - 40, 10, false, 1.45);
+    const benefitLines = benefits.map((b) => wrap(b, CONTENT_W - 66, 10.5));
+    const benefitsH = benefitLines.reduce((sum, lines) => sum + Math.max(17, lines.length * 15), 0);
+    const h = 16 + 20 + titleH + 6 + priceH + 10 + benefitsH + 16;
+    ensure(h + 14);
+    const top = y;
+    rect(MARGIN, top, CONTENT_W, h, LIGHT, BLUE, 14);
+    let cy = top + 16;
+    text(`PROPOSTA ${String(proposal.tier).toUpperCase()}`, MARGIN + 20, cy, 10, true, RED);
+    cy += 20;
+    cy += paragraphAt(planTitle, MARGIN + 20, cy, CONTENT_W - 40, 17, NAVY, true, 1.25) + 6;
+    cy += paragraphAt(priceText, MARGIN + 20, cy, CONTENT_W - 40, 10, SLATE) + 10;
+    benefitLines.forEach((lines) => {
+      text('•', MARGIN + 22, cy, 10, true, BLUE);
+      lines.forEach((line, i) => text(line, MARGIN + 38, cy + i * 15, 10.5, false, SLATE));
+      cy += Math.max(17, lines.length * 15);
+    });
+    y = top + h + 14;
   }
 
   if (sel.plano) {
@@ -338,17 +368,22 @@ export function buildDiagnosticPdf(input: DiagnosticPdfInput): Uint8Array {
   }
 
   if (sel.contato) {
-    ensure(170);
-    rect(MARGIN, y, CONTENT_W, 158, NAVY, null, 16);
     const contactTitle = 'Quer ver a prévia pronta?';
-    text(contactTitle, MARGIN + CONTENT_W / 2 - contactTitle.length * 5.4, y + 18, 16, true, [1, 1, 1]);
     const contactText = semTravessao(input.edits?.contact) ||
       `Me chama no WhatsApp que eu monto uma prévia sem compromisso pra você ver como ficaria. Atendo ${LINKFOCO_CONTACT.region}.`;
-    wrap(contactText, CONTENT_W - 70, 10.5).slice(0, 3).forEach((line, i) =>
-      text(line, MARGIN + CONTENT_W / 2 - line.length * 2.65, y + 46 + i * 15, 10.5, false, [0.85, 0.9, 1]));
-    y += 92;
-    whatsappButton('Falar no WhatsApp');
-    y += 6;
+    const textLines = wrap(contactText, CONTENT_W - 70, 10.5).slice(0, 3);
+    const h = 20 + 28 + textLines.length * 15 + 16 + 42 + 14 + 16 + 18;
+    ensure(h + 10);
+    const top = y;
+    rect(MARGIN, top, CONTENT_W, h, NAVY, null, 16);
+    text(contactTitle, MARGIN + CONTENT_W / 2 - contactTitle.length * 5.4, top + 20, 16, true, [1, 1, 1]);
+    textLines.forEach((line, i) =>
+      text(line, MARGIN + CONTENT_W / 2 - line.length * 2.65, top + 52 + i * 15, 10.5, false, [0.85, 0.9, 1]));
+    const btnTop = top + 52 + textLines.length * 15 + 14;
+    whatsappButtonAt(btnTop, 'Falar no WhatsApp');
+    const phoneLine = `Gabriel · LinkFoco · ${LINKFOCO_CONTACT.phoneLabel} · ${LINKFOCO_CONTACT.instagram}`;
+    text(phoneLine, MARGIN + CONTENT_W / 2 - phoneLine.length * 2.5, btnTop + 56, 9.5, false, [0.85, 0.9, 1]);
+    y = top + h + 10;
   } else {
     whatsappButton('Falar no WhatsApp');
   }

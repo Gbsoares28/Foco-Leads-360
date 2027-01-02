@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Building2,
   Check,
   Copy,
   Download,
@@ -10,11 +11,13 @@ import {
   Plus,
   QrCode,
   Save,
+  Search,
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { buildPublicMinisiteUrl } from '../lib/slug-utils';
 import { buildQrArtSvg, QR_ART_TEMPLATES, type QrArtTemplate } from '../lib/qr-art';
+import { filterQrCodes, groupQrCodesByBusiness } from '../lib/qr-groups';
 
 interface QrCodeItem {
   id: number;
@@ -105,6 +108,8 @@ export function QrCodesView() {
   const [editUrl, setEditUrl] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [qrQuery, setQrQuery] = useState('');
+  const [qrBusiness, setQrBusiness] = useState('todas');
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const loadData = useCallback(async () => {
@@ -433,8 +438,45 @@ export function QrCodesView() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {items.map((item) => {
+        <div className="space-y-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-end gap-3">
+            <div className="min-w-[200px] flex-1">
+              <label className="block text-xs font-semibold text-[#10253D] mb-1">Buscar QR Code ou empresa</label>
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input value={qrQuery} onChange={(e) => setQrQuery(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  placeholder="Ex.: Placa Balcão, nome da empresa, slug do minisite" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#10253D] mb-1">Empresa</label>
+              <select value={qrBusiness} onChange={(e) => setQrBusiness(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white">
+                <option value="todas">Todas as empresas</option>
+                {groupQrCodesByBusiness(items).map((g) => (
+                  <option key={g.key} value={g.key}>{g.businessName} ({g.items.length})</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {groupQrCodesByBusiness(filterQrCodes(items, qrQuery, qrBusiness)).length === 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+              Nenhum QR Code encontrado para essa busca.
+            </div>
+          )}
+          {groupQrCodesByBusiness(filterQrCodes(items, qrQuery, qrBusiness)).map((group) => (
+            <section key={group.key} className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Building2 className="w-4 h-4 text-[#0B5FFF]" />
+                <h3 className="text-sm font-bold text-[#10253D]">{group.businessName}</h3>
+                {group.minisiteSlug && <span className="text-xs text-slate-500">/{group.minisiteSlug}</span>}
+                <span className="rounded-full bg-blue-50 text-[#0B5FFF] text-[11px] font-bold px-2 py-0.5">
+                  {group.items.length} {group.items.length === 1 ? 'QR Code' : 'QR Codes'} · {group.totalScans} leituras
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {group.items.map((item) => {
             const shortUrl = `${window.location.origin}/q/${item.code}`;
             const isEditing = editingId === item.id;
             return (
@@ -615,6 +657,9 @@ export function QrCodesView() {
               </div>
             );
           })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
     </div>

@@ -44,7 +44,7 @@ export function buildPremiumReportHtml(input: ReportBuildInput): string {
   const excellent = (a.audit?.problems || []).filter((p: any) => p.priority === 'conforme').length;
   const proposal = (a.proposals || []).find((p: any) => p.tier === input.proposalTier) || (a.proposals || [])[1] || (a.proposals || [])[0];
   const title = input.edits?.title || `Diagnóstico digital da ${a.businessName || place.name || 'Empresa'}`;
-  const summary = input.edits?.summary || `Oi, tudo bem? Aqui é o Gabriel Soares, de Rio de Janeiro. Dei uma olhada na presença digital da ${a.businessName || 'empresa'} e preparei este diagnóstico com o que já está funcionando, o que vale ajustar e o caminho mais simples para transformar quem encontra vocês na internet em cliente no WhatsApp.`;
+  const summary = input.edits?.summary || `Oi, tudo bem? Aqui é o Gabriel, da LinkFoco. Dei uma olhada na presença digital da ${a.businessName || 'empresa'} e preparei este diagnóstico com o que já está funcionando, o que vale ajustar e o caminho mais simples para transformar quem encontra vocês na internet em cliente no WhatsApp.`;
   const sec = (id: ReportSectionId, html: string) => sel[id] ? html : '';
   const card = (inner: string) => `<section style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:22px 24px;margin:0 0 16px;box-shadow:0 8px 24px rgba(16,37,61,.06)">${inner}</section>`;
   const h2 = (t: string) => `<h2 style="margin:0 0 12px;font-size:19px;color:#10253D">${esc(t)}</h2>`;
