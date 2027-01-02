@@ -70,28 +70,32 @@ export function parseZernioWebhook(
   ].map(cleanId).filter(Boolean))];
   const expected = cleanId(opts.linkfocoAccountId);
   const accountId = (expected && accountIds.includes(expected)) ? expected : (accountIds[0] || '');
-  // Trava dura: conta/número do adestramento nunca passa, mesmo sem filtro.
-  // account.username costuma ser o nome de exibição, não o telefone: olhar
-  // também phoneNumber/displayName e campos do objeto/conversa.
-  const accountPhone = [
-    account.phoneNumber, object.accountPhoneNumber, account.username,
+  // Telefone da conta em TODOS os campos candidatos, sem parar no primeiro:
+  // payload real traz account.username = "+55 21 96691-6592" e outro campo
+  // (phoneNumber/displayName) pode trazer dígitos diferentes e esconder o
+  // username se só o primeiro com 12+ dígitos for lido.
+  const accountPhones = [...new Set([
+    account.username, account.phoneNumber, object.accountPhoneNumber,
     account.displayName, conversation.accountPhoneNumber, object.recipientPhoneNumber,
     data.accountPhoneNumber,
-  ].map(digits).find((d) => d.length >= 12) || '';
-  if (accountPhone === ADIESTRAMENTO_PHONE) {
-    return { kind: 'ignore', reason: 'Número do adestramento: rota LinkFoco não responde.', accountId, accountIds, accountPhone };
+  ].map(digits).filter((d) => d.length >= 12))];
+  const accountPhone = accountPhones.includes(LINKFOCO_PHONE)
+    ? LINKFOCO_PHONE : (accountPhones[0] || '');
+  // Trava dura: conta/número do adestramento nunca passa, mesmo sem filtro.
+  if (accountPhones.includes(ADIESTRAMENTO_PHONE) && accountPhone !== LINKFOCO_PHONE) {
+    return { kind: 'ignore', reason: 'Número do adestramento: rota LinkFoco não responde.', accountId, accountIds, accountPhone: ADIESTRAMENTO_PHONE };
   }
-  // Filtro da conta: se o telefone da conta é o número LinkFoco, aceita
-  // mesmo se o Secret ZERNIO_LINKFOCO_ACCOUNT_ID divergir do payload
-  // (ID copiado de outra tela) e avisa para corrigir o Secret. Sem essa
-  // prova, accountId diferente continua ignorado.
+  // Aceitação definitiva pelo telefone da conta: se qualquer campo
+  // (account.username inclusive) é o número LinkFoco, aceita
+  // INDEPENDENTEMENTE do accountId/Secret (assinatura já validada antes).
+  // Sem essa prova e sem ID batendo, continua ignorado.
   let warning: string | undefined;
-  if (expected && !accountIds.includes(expected)) {
-    if (accountPhone === LINKFOCO_PHONE) {
-      warning = 'accountId do payload difere do Secret ZERNIO_LINKFOCO_ACCOUNT_ID, mas o telefone da conta é o número LinkFoco: aceito. Corrija o Secret para o ID desta conta.';
-    } else {
-      return { kind: 'ignore', reason: 'Conta Zernio diferente da conta LinkFoco configurada.', accountId, accountIds, accountPhone };
+  if (accountPhone === LINKFOCO_PHONE) {
+    if (expected && !accountIds.includes(expected)) {
+      warning = `Telefone da conta é o número LinkFoco: aceito mesmo com accountId divergente do Secret ZERNIO_LINKFOCO_ACCOUNT_ID. IDs recebidos: ${accountIds.join(', ') || 'nenhum'}.`;
     }
+  } else if (expected && !accountIds.includes(expected)) {
+    return { kind: 'ignore', reason: 'Conta Zernio diferente da conta LinkFoco configurada.', accountId, accountIds, accountPhone };
   }
   const from = digits(sender.phoneNumber || object.senderPhoneNumber || conversation.participantId || object.senderId);
   if (!from) return { kind: 'ignore', reason: 'Mensagem sem telefone do remetente.', accountId, accountIds, accountPhone };
