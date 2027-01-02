@@ -448,6 +448,14 @@ export const opsConversations = pgTable('ops_conversations', { ...centralCommonC
 export const opsMessages = pgTable('ops_messages', { ...centralCommonColumns },
   (t) => [index('idx_ops_messages_scope').on(t.isDemo, t.businessId, t.createdAt)]);
 
+// LinkFoco Local Intelligence: análises (auditoria/score/geogrid/concorrentes/
+// reputação/protect) e conteúdos, na mesma empresa (business_id) e mesmo
+// padrão payload jsonb da Central. No schema para o provisionamento criar.
+export const intelligenceAnalyses = pgTable('intelligence_analyses', { ...centralCommonColumns },
+  (t) => [index('idx_intelligence_analyses_scope').on(t.isDemo, t.businessId, t.createdAt)]);
+export const intelligenceContents = pgTable('intelligence_contents', { ...centralCommonColumns },
+  (t) => [index('idx_intelligence_contents_scope').on(t.isDemo, t.businessId, t.status)]);
+
 // Relations
 export const businessesRelations = relations(businesses, ({ many, one }) => ({
   minisites: many(minisites),

@@ -553,6 +553,10 @@ export function MinisiteEditorPreview({
                   b.content.selectedReviewKeys !== undefined
                     ? b.content.selectedReviewKeys
                     : res.reviewBlockContent.selectedReviewKeys,
+                onlyFiveStars:
+                  b.content.onlyFiveStars !== undefined
+                    ? b.content.onlyFiveStars
+                    : res.reviewBlockContent.onlyFiveStars,
               },
             };
           }
@@ -2859,6 +2863,21 @@ export function MinisiteEditorPreview({
                                     />
                                     Mostrar média geral (nota)
                                   </label>
+                                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={c.onlyFiveStars !== false}
+                                      onChange={(e) =>
+                                        updateBlockContent(index, { onlyFiveStars: e.target.checked })
+                                      }
+                                    />
+                                    Mostrar só avaliações 5 estrelas
+                                  </label>
+                                  {c.onlyFiveStars !== false && (
+                                    <span className="text-[11px] text-slate-500">
+                                      Avaliações abaixo de 5 estrelas ficam ocultas. Desmarque para mostrar todas.
+                                    </span>
+                                  )}
                                   {c.showRatingAverage === false && (
                                     <span className="text-[11px] text-slate-500">
                                       Média oculta: o site mostra só as avaliações escolhidas.

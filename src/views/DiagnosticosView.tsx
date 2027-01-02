@@ -8,6 +8,7 @@ import {
   Send,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { LocalIntelligencePanel } from './LocalIntelligencePanel';
 import {
   buildGoogleHealthReportText,
   buildWhatsappSendUrl,
@@ -168,6 +169,7 @@ export function DiagnosticosView({ onNavigate }: { onNavigate: (path: string) =>
 
   return (
     <div className="space-y-6">
+      <LocalIntelligencePanel onNavigate={onNavigate} />
       <div>
         <div className="text-xs font-semibold text-[#1677F2]">Diagnósticos</div>
         <h1 className="mt-1 text-2xl font-bold text-[#10253D] tracking-tight">

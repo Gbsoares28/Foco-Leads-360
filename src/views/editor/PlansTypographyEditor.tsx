@@ -32,6 +32,8 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
   const [placeQuery, setPlaceQuery] = useState('');
   const [placeCandidates, setPlaceCandidates] = useState<Array<{ placeId: string; name: string; formattedAddress?: string }>>([]);
   const [kitTemplate, setKitTemplate] = useState<QrArtTemplate>('divulgacao');
+  const [regenState, setRegenState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [regenMsg, setRegenMsg] = useState('');
   const patchHours = (next: BusinessHoursConfig) => patch({ businessHours: next });
   const syncHours = async (placeId?: string, force = false) => {
     setHoursBusy(true); setHoursMsg('');
@@ -264,12 +266,27 @@ export function PlansTypographyEditor({ theme, setTheme, markDirty, seo, setSeo,
             </div>
           );
         })()}
-        <button type="button"
-          onClick={() => patch({ sectionTexts: generateSectionTexts({ name: businessName || slug, category: businessCategory, services: sectionTextServices }) })}
-          className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer break-words">
-          Regenerar textos a partir do negócio
+        <button type="button" disabled={regenState === 'loading'}
+          onClick={() => {
+            setRegenState('loading'); setRegenMsg('');
+            try {
+              const current = Number(String(theme.sectionTexts?.generatedFrom || '').split(':')[1] || 0);
+              const next = generateSectionTexts({ name: businessName || slug, category: businessCategory, services: sectionTextServices, variant: current + 1 });
+              patch({ sectionTexts: next });
+              setRegenState('success');
+              setRegenMsg(`Textos regenerados: “${next.tilesTitle}”. Confira na prévia e salve para publicar. Clique de novo para outra variação.`);
+            } catch {
+              setRegenState('error');
+              setRegenMsg('Não foi possível regenerar agora. Tente novamente; seu texto atual foi preservado.');
+            }
+          }}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer break-words disabled:opacity-60">
+          {regenState === 'loading' ? 'Regenerando…' : 'Regenerar textos a partir do negócio'}
         </button>
         <span className="text-[11px] text-slate-500 ml-2">Texto editado manualmente é preservado até você regenerar.</span>
+        {regenMsg && (
+          <p className={`text-xs rounded-lg px-3 py-2 break-words ${regenState === 'error' ? 'text-rose-700 bg-rose-50 border border-rose-200' : 'text-emerald-700 bg-emerald-50 border border-emerald-200'}`}>{regenMsg}</p>
+        )}
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">

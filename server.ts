@@ -70,6 +70,7 @@ import {
   updateOperation,
 } from './src/db/operations-repositories.ts';
 import { registerCentralRoutes } from './src/db/central-actions.ts';
+import { registerIntelligenceRoutes } from './src/db/intelligence-actions.ts';
 import { registerCentralWebhookRoutes, infinitepayConfigured, whatsappConfigured } from './src/db/central-pagamentos-whatsapp.ts';
 import {
   candidateUrlsForDetection,
@@ -4805,6 +4806,14 @@ registerCentralRoutes(app, {
 });
 // Webhooks públicos: InfinitePay (confirmação pela consulta oficial) e
 // WhatsApp Cloud API (assinatura X-Hub-Signature-256 quando configurada).
+// LinkFoco Local Intelligence (Discovery/Audit/Score/GeoGrid/Spy/Reputation/
+// Content/Protect/Reports) reaproveitando Buscar, Empresas e CRM existentes.
+registerIntelligenceRoutes(app, {
+  requireAuth,
+  optionalAuthOrDemo,
+  safeServerError,
+  fetchPublicPage,
+});
 registerCentralWebhookRoutes(app, {
   publishMinisiteSnapshot,
   resolvePublicMinisiteLookup,

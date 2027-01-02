@@ -74,6 +74,7 @@ import {
   resolveVideosTitle,
   selectGoogleReviews,
   showRatingAverage,
+  onlyFiveStars,
   tileIconPalette,
   servicesTileLabel,
   splitBrandTitle,
@@ -633,6 +634,7 @@ export function MinisiteRenderer({
   // geral aparece (desligada = só as avaliações, sem "4,6" em lugar nenhum).
   const reviewsControlContent =
     reviewsBlock?.content?.showRatingAverage !== undefined ||
+    reviewsBlock?.content?.onlyFiveStars !== undefined ||
     Array.isArray(reviewsBlock?.content?.selectedReviewKeys)
       ? reviewsBlock?.content
       : googleReviewsBlock?.content;
@@ -640,7 +642,7 @@ export function MinisiteRenderer({
   const selectedReviewKeys = Array.isArray(reviewsControlContent?.selectedReviewKeys)
     ? (reviewsControlContent!.selectedReviewKeys as string[])
     : undefined;
-  const reviewItems = selectGoogleReviews(allReviewItems, selectedReviewKeys);
+  const reviewItems = selectGoogleReviews(allReviewItems, selectedReviewKeys, onlyFiveStars(reviewsControlContent));
 
   const hoursBlock = visible.find((b) => b.blockType === 'horarios');
   const weekdayDescriptions: string[] = Array.isArray(hoursBlock?.content?.weekdayDescriptions)
