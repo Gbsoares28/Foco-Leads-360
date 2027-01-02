@@ -1,6 +1,13 @@
 // Adaptador Zernio (coexistência) para o WhatsApp autônomo LinkFoco.
 // Envelope v2: { id, type, apiVersion: 2, createdAt, data: { object, sender,
-// conversation, account } }; v1 legado: { id, event, data: {...} }.
+// conversation, account } }.
+// Envelope v1 REAL (entrega de 2027-01-02): sem data/object, tudo no topo:
+// { id, event: 'message.received', version: 1, timestamp,
+//   message: { id, conversationId, platform, platformMessageId,
+//     direction: 'incoming', text, sender: { id, name, phoneNumber },
+//     metadata: { whatsapp: { from, to, phoneNumberId } } },
+//   conversation: { id, accountId, participantId, participantName },
+//   account: { id, accountId, platform, username, displayName, profileId } }.
 // Docs: https://docs.zernio.com/webhooks e /webhooks/inbox/message-received
 // Segredos só nos Secrets do backend: ZERNIO_API_KEY (envio),
 // ZERNIO_WEBHOOK_SECRET (assinatura, opcional até existir) e
@@ -47,11 +54,15 @@ export function parseZernioWebhook(
   if (eventType !== 'message.received') {
     return { kind: 'ignore', reason: `Evento ${eventType || 'sem tipo'} não é mensagem recebida.` };
   }
+  // Normaliza v1 (topo) e v2 (data.*): sem isso o v1 real caía com conta
+  // vazia e era ignorado como "conta diferente" mesmo com Secret certo.
   const data = obj(body.data);
-  const object = obj(data.object ?? data.message ?? data);
-  const sender = obj(data.sender);
-  const conversation = obj(data.conversation);
-  const account = obj(data.account);
+  const root = Object.keys(data).length ? data : body;
+  const object = obj(root.object ?? root.message ?? root);
+  const sender = obj(root.sender ?? object.sender);
+  const conversation = obj(root.conversation ?? object.conversation);
+  const account = obj(root.account ?? object.account);
+  const waMeta = obj(obj(object.metadata).whatsapp);
   const platform = String(object.platform || account.platform || 'whatsapp').toLowerCase();
   if (platform !== 'whatsapp') return { kind: 'ignore', reason: `Plataforma ${platform} fora desta rota.` };
   const direction = String(object.direction || 'incoming').toLowerCase();
@@ -65,7 +76,7 @@ export function parseZernioWebhook(
   // era ignorada como "diferente" mesmo com o Secret correto.
   const cleanId = (v: unknown) => String(v ?? '').trim().replace(/^["']|["']$/g, '');
   const accountIds = [...new Set([
-    object.accountId, account.id, data.accountId, conversation.accountId,
+    object.accountId, account.id, root.accountId, conversation.accountId,
     object.account_id, account.accountId,
   ].map(cleanId).filter(Boolean))];
   const expected = cleanId(opts.linkfocoAccountId);
@@ -75,9 +86,9 @@ export function parseZernioWebhook(
   // (phoneNumber/displayName) pode trazer dígitos diferentes e esconder o
   // username se só o primeiro com 12+ dígitos for lido.
   const accountPhones = [...new Set([
-    account.username, account.phoneNumber, object.accountPhoneNumber,
+    account.username, waMeta.to, account.phoneNumber, object.accountPhoneNumber,
     account.displayName, conversation.accountPhoneNumber, object.recipientPhoneNumber,
-    data.accountPhoneNumber,
+    root.accountPhoneNumber,
   ].map(digits).filter((d) => d.length >= 12))];
   const accountPhone = accountPhones.includes(LINKFOCO_PHONE)
     ? LINKFOCO_PHONE : (accountPhones[0] || '');
@@ -97,7 +108,7 @@ export function parseZernioWebhook(
   } else if (expected && !accountIds.includes(expected)) {
     return { kind: 'ignore', reason: 'Conta Zernio diferente da conta LinkFoco configurada.', accountId, accountIds, accountPhone };
   }
-  const from = digits(sender.phoneNumber || object.senderPhoneNumber || conversation.participantId || object.senderId);
+  const from = digits(sender.phoneNumber || waMeta.from || object.senderPhoneNumber || conversation.participantId || object.senderId);
   if (!from) return { kind: 'ignore', reason: 'Mensagem sem telefone do remetente.', accountId, accountIds, accountPhone };
   if (from === LINKFOCO_PHONE || from === ADIESTRAMENTO_PHONE) {
     return { kind: 'ignore', reason: 'Remetente é número próprio (LinkFoco/adestramento).', accountId, from };
@@ -109,13 +120,13 @@ export function parseZernioWebhook(
     warning,
     message: {
       eventId: String(body.id || ''),
-      messageId: String(object.id || data.zernioMessageId || body.id || ''),
+      messageId: String(object.platformMessageId || object.id || root.zernioMessageId || body.id || ''),
       conversationId: String(object.conversationId || conversation.id || ''),
       accountId,
       from,
       text,
       type: text ? 'text' : String(attachments[0]?.type || 'media'),
-      contactName: String(sender.name || object.senderName || ''),
+      contactName: String(sender.name || object.senderName || conversation.participantName || ''),
     },
   };
 }

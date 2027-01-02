@@ -201,3 +201,54 @@ test('zernio: payload real 2027-01-02 aceita pelo username, qualquer Secret', ()
   const central = readFileSync(new URL('../src/db/central-pagamentos-whatsapp.ts', import.meta.url), 'utf8');
   assert.match(central, /Webhook Zernio ignorado\$\{parsed\.accountIds/);
 });
+
+test('zernio: payload v1 real no topo (sem data/object) vira inbound handled', () => {
+  // Entrega real de 2027-01-02: version 1, tudo no topo. Remetente fictício.
+  const v1 = {
+    id: 'evt_v1', event: 'message.received', version: 1,
+    timestamp: '2027-01-02T07:20:00.000Z',
+    message: {
+      id: 'msg_v1', conversationId: 'conv_v1', platform: 'whatsapp',
+      platformMessageId: 'wamid.v1', direction: 'incoming',
+      text: 'Oi, quero saber dos planos',
+      sender: { id: 's_v1', name: 'Cliente Teste', phoneNumber: '5521999990000' },
+      metadata: { whatsapp: { from: '5521999990000', to: '5521966916592', phoneNumberId: 'pn1' } },
+    },
+    conversation: {
+      id: 'conv_v1', accountId: '6b388cafc322441c408f62aa',
+      participantId: '5521999990000', participantName: 'Cliente Teste',
+    },
+    account: {
+      id: '6b388cafc322441c408f62aa', accountId: '6b388cafc322441c408f62aa',
+      platform: 'whatsapp', username: '+55 21 96691-6592',
+      displayName: 'Gabriel Soares Feed em Foco 360', profileId: 'perfil-x',
+    },
+  };
+  const r = parseZernioWebhook(v1, { linkfocoAccountId: '6b388cafc322441c408f62aa' });
+  assert.equal(r.kind, 'inbound');
+  if (r.kind === 'inbound') {
+    assert.equal(r.message.from, '5521999990000');
+    assert.equal(r.message.text, 'Oi, quero saber dos planos');
+    assert.equal(r.message.conversationId, 'conv_v1');
+    assert.equal(r.message.accountId, '6b388cafc322441c408f62aa');
+    assert.equal(r.message.messageId, 'wamid.v1');
+    assert.equal(r.message.contactName, 'Cliente Teste');
+    assert.equal(r.message.type, 'text');
+  }
+  // Aceita também sem Secret (telefone da conta em username/metadata.to).
+  assert.equal(parseZernioWebhook(v1).kind, 'inbound');
+  // Outgoing v1 (echo/própria) continua ignorado.
+  const out = structuredClone(v1); out.message.direction = 'outgoing';
+  assert.equal(parseZernioWebhook(out).kind, 'ignore');
+  // Trava do adestramento no v1: conta/to do adestramento ignora.
+  const ad = structuredClone(v1);
+  ad.account.username = '+55 21 96510-7060';
+  ad.message.metadata.whatsapp.to = '5521965107060';
+  assert.equal(parseZernioWebhook(ad, { linkfocoAccountId: '6b388cafc322441c408f62aa' }).kind, 'ignore');
+  // Rota: inbound alimenta handleWhatsAppInbound (handled) e há resposta
+  // gerada com fallback determinístico, nunca silêncio.
+  const central = readFileSync(new URL('../src/db/central-pagamentos-whatsapp.ts', import.meta.url), 'utf8');
+  assert.match(central, /handled: result\.handled/);
+  assert.match(central, /Fallback determinístico quando a IA não responde/);
+  assert.match(central, /sendZernioText/);
+});
