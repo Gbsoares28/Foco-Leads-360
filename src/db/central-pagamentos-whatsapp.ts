@@ -22,7 +22,8 @@ import {
   buildInfinitepayCheckoutPayload, detectIntent, formatSlotBR, isOptOutMessage,
   meetingConflicts, normalizeAgenda, normalizeInfinitepayHandle,
   parseInfinitepayCheck, parseInfinitepayWebhook, parseWhatsAppWebhook,
-  validateInfinitepayAmount, whatsappWindowOpen,
+  validateInfinitepayAmount, whatsappSetupSteps, whatsappWindowOpen,
+  WHATSAPP_SECRET_NAMES, WHATSAPP_WEBHOOK_URL,
 } from '../lib/central-integracoes.ts';
 
 export interface PublishDeps {
@@ -42,6 +43,57 @@ export function infinitepayConfigured(): boolean {
 export function whatsappConfigured(): boolean {
   return Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim() && process.env.WHATSAPP_PHONE_NUMBER_ID?.trim());
 }
+export function whatsappSetup() {
+  const present: Record<string, boolean> = {};
+  for (const name of WHATSAPP_SECRET_NAMES) present[name] = Boolean(process.env[name]?.trim());
+  return {
+    configured: whatsappConfigured(),
+    missing: whatsappMissing(),
+    webhookUrl: WHATSAPP_WEBHOOK_URL,
+    steps: whatsappSetupSteps(present),
+  };
+}
+
+// Teste real de conexão: o backend consulta o número na Meta com o token
+// dos Secrets. Nenhum segredo volta para o navegador.
+export async function testWhatsAppConnection(): Promise<{
+  ok: boolean; message: string; displayPhoneNumber?: string;
+  verifiedName?: string; qualityRating?: string; missing?: string[];
+}> {
+  const missing = whatsappMissing();
+  if (!whatsappConfigured()) {
+    return {
+      ok: false, missing,
+      message: `Ainda não dá para testar: faltam ${missing.join(', ')} nos Secrets do backend. Siga as etapas de configuração acima.`,
+    };
+  }
+  const version = process.env.WHATSAPP_GRAPH_VERSION?.trim() || process.env.META_GRAPH_API_VERSION?.trim() || 'v21.0';
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID!.trim();
+  try {
+    const response = await fetch(
+      `https://graph.facebook.com/${version}/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating`,
+      { headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN!.trim()}` }, signal: AbortSignal.timeout(15000) },
+    );
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) {
+      const err = (data.error || {}) as Record<string, unknown>;
+      return {
+        ok: false,
+        message: `A Meta recusou a consulta do número (HTTP ${response.status}${err.code ? `, código ${err.code}` : ''}). Confira se o token é de usuário do sistema com permissão whatsapp_business_messaging e se o Phone Number ID é o do número cadastrado.`,
+      };
+    }
+    return {
+      ok: true,
+      message: 'Conexão confirmada na Meta pelo backend. Envie uma mensagem para o número e veja a IA responder na aba WhatsApp com IA.',
+      displayPhoneNumber: String(data.display_phone_number || ''),
+      verifiedName: String(data.verified_name || ''),
+      qualityRating: String(data.quality_rating || ''),
+    };
+  } catch {
+    return { ok: false, message: 'Falha de rede ao consultar a Meta agora. Tente de novo em instantes.' };
+  }
+}
+
 export function whatsappMissing(): string[] {
   const missing: string[] = [];
   if (!process.env.WHATSAPP_ACCESS_TOKEN?.trim()) missing.push('WHATSAPP_ACCESS_TOKEN');
